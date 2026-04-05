@@ -13,7 +13,7 @@ dependencies = ["intervaltree"]
 cma = "cancer_mutation_atlas.cli:main"
 
 [dependency-groups]
-dev = ["pytest", "ruff"]
+dev = ["pytest", "ruff", "pyright"]
 
 [build-system]
 requires = ["hatchling"]
@@ -21,6 +21,10 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
 
 [tool.ruff]
 line-length = 100
