@@ -26,6 +26,37 @@ lexicographically by the label (OncoTree type or study name).
 
 Output rows are ordered by genomic coordinate (contig, start).
 
+## Manifest File
+
+The pipeline is driven by a `manifest.json` file that lists the
+studies to include. All file paths are relative to the manifest's
+directory.
+
+```json
+{
+  "name": "example",
+  "description": "Short description of this dataset",
+  "studies": [
+    {
+      "name": "StudyA",
+      "coverage": "studyA/coverage.bed",
+      "mutations": "studyA/mutations.tsv",
+      "samples": "studyA/samples.tsv"
+    }
+  ]
+}
+```
+
+Fields:
+
+- `name` — identifier for this dataset.
+- `description` — brief description.
+- `studies` — array of study entries, each with:
+  - `name` — study name (must match the study column in the samples file).
+  - `coverage` — path to the study's BED3 coverage file.
+  - `mutations` — path to the study's mutation TSV file.
+  - `samples` — path to the study's sample TSV file.
+
 ## Per-study Data Formats
 
 Every study included in the atlas needs the following information to be included in the pipeline:
@@ -43,8 +74,7 @@ Every study included in the atlas needs the following information to be included
    clinical information including both the OncoTree type and the study
    name. The study name is an alphanumeric string identifying the
    study, such as `TCGA`, `Genie`, etc.
-   
-   
+
 ### Study Coverage File
 
 The study coverage file is a BED3 file, which is the following columns:
@@ -57,6 +87,7 @@ The genomic coordinates must use assembly GRCh38. Coordinates are
 half-open, 0-based indexing.
 
 Out of scope for version 1:
+
 - some studies may report coverage drop-out for individual samples at
   individual locations. This format does not accommodate tracking that
   information, but additional columns would allow more precise
@@ -102,6 +133,7 @@ data to meet the following quality requirements:
 - Any more?
 
 Out of scope for version 1:
+
 - germline variants will not be included
 - RNA expression of variants will not be included
 - variant effect prediction will not be included
@@ -160,7 +192,7 @@ performed to generate the output row:
 2. Query the Interval Tree Counts with the sample set and genomic
    coordinates for per-study information, using the same approach
    as for OncoTree aggregation.
-	
+
 ### Construction of the Interval Tree Counts
 
 The interval tree counts consists of two primary data structures:
@@ -195,10 +227,12 @@ similar.
 ## Open Questions and Future Improvements
 
 Open questions:
+
 - What are the standards for study inclusion? In terms of data quality
   (e.g. somatic only, coverage depth, etc.) and data redistribution?
 
 Future improvements:
+
 - OncoTree parent-node rollup: aggregate variant and sample counts up
   the OncoTree hierarchy so that, for example, a LUAD variant also
   contributes to NSCLC and Lung counts. This would allow consumers to
