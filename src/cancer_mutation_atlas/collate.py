@@ -6,10 +6,10 @@ import logging
 from collections import defaultdict
 from pathlib import Path
 
-logger = logging.getLogger(__name__)
-
 from cancer_mutation_atlas.io import read_coverage, read_manifest, read_mutations, read_samples
 from cancer_mutation_atlas.model import IntervalTreeCounts, OutputRow
+
+logger = logging.getLogger(__name__)
 
 
 def load_studies(manifest_path: Path) -> tuple[IntervalTreeCounts, list[tuple[str, int, str, str, str]]]:
