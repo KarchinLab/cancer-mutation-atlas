@@ -1,0 +1,19 @@
+{
+  "name": "basic",
+  "description": "Two studies with overlapping BRAF V600E variant, plus single-study KRAS and EGFR variants",
+  "studies": [
+    {
+      "name": "StudyA",
+      "coverage": "studyA/coverage.bed",
+      "mutations": "studyA/mutations.tsv",
+      "samples": "studyA/samples.tsv"
+    },
+    {
+      "name": "StudyB",
+      "coverage": "studyB/coverage.bed",
+      "mutations": "studyB/mutations.tsv",
+      "samples": "studyB/samples.tsv"
+    }
+  ],
+  "expected_output": "expected_output.tsv"
+}

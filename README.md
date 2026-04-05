@@ -7,40 +7,42 @@ mutations. It tracks prevalence according to the
 
 ## Data Type Definition
 
-The final data format is a tabluar file with the following columns:
+The final data format is a TSV (tab-separated values) file with a
+header row and the following columns:
 
 1. contig
 2. start
 3. reference sequence
 4. mutant sequence
-5. variant classification (according to [Ensembl](http://grch37.ensembl.org/info/genome/variation/prediction/classification.html).)
-6. Gene (MANE transcript)
-7. HGVS notation
-8. OncoTree cancer types
-9. OncoTree variant counts
-10. OncoTree sample counts
-11. Study names
-12. Per-study variant counts
-13. Per-study sample counts
+5. OncoTree cancer types (leaf nodes only)
+6. OncoTree variant counts (samples carrying the variant per OncoTree type)
+7. OncoTree sample counts (samples with coverage at this position per OncoTree type)
+8. Study names
+9. Per-study variant counts
+10. Per-study sample counts (samples with coverage at this position per study)
+
+Columns 5-7 and 8-10 are parallel comma-separated lists, sorted
+lexicographically by the label (OncoTree type or study name).
+
+Output rows are ordered by genomic coordinate (contig, start).
 
 ## Per-study Data Formats
 
 Every study included in the atlas needs the following information to be included in the pipeline:
 
-1. Study name - an alphanumeric string identifying the study, such as
-   `TCGA`, `Genie` etc.
-2. Coverage file - a genomic regions file specifying the parts of the
-   genome where a mutation would be confidentily called if present,
+1. Coverage file - a genomic regions file specifying the parts of the
+   genome where a mutation would be confidently called if present,
    such that if a sample does not have a mutation present, the data
-   supports that the tumor sequence matches the sampl's germline
+   supports that the tumor sequence matches the sample's germline
    sequence.
-3. Mutation file - a file similar to MAF format where each row
+2. Mutation file - a file similar to MAF format where each row
    identifies a somatic mutation and the sample in which it was found,
    which covers all samples in the study.
-4. Sample file - a tabular file where each row corresponds to a sample
+3. Sample file - a tabular file where each row corresponds to a sample
    whose mutations appear in the mutation file, along with relevant
    clinical information including both the OncoTree type and the study
-   name.
+   name. The study name is an alphanumeric string identifying the
+   study, such as `TCGA`, `Genie`, etc.
    
    
 ### Study Coverage File
@@ -56,8 +58,8 @@ half-open, 0-based indexing.
 
 Out of scope for version 1:
 - some studies may report coverage drop-out for individual samples at
-  individual locations. This format does not accomodate tracking that
-  informatinn, but additional columns would allow more precise
+  individual locations. This format does not accommodate tracking that
+  information, but additional columns would allow more precise
   counting. If we encounter a study with enough coverage dropout of
   samples to significantly impact coverage denominators, we should
   revisit this definition.
@@ -71,17 +73,22 @@ and exome sequencing, the following guidelines should be followed:
 
 ### Study Mutation File
 
+The mutation file is a TSV file with a header row and the following
+columns:
+
 1. contig
 2. start
 3. reference sequence
 4. mutation sequence
 5. sample identifier
 
-The genomic coordinates must use assembly GRCh38. Reference and
-mutation sequence should follow the conventions of VCF v4, and indels
-should be left-shifted.
+The genomic coordinates must use assembly GRCh38. Coordinates and
+sequences follow VCF v4 conventions: positions are 1-based, and
+indels should be left-shifted with an anchor base. A sample is
+considered covered at a variant if any BED interval in the sample's
+study overlaps the variant position.
 
-The sample identifier must be present inthe Sample File for the study.
+The sample identifier must be present in the Sample File for the study.
 
 For inclusion into CMA, a publication must have sufficient sequence
 data to meet the following quality requirements:
@@ -105,7 +112,8 @@ The sample file includes a definitive list of all samples used in the
 study, which provides information about the sample counts, the
 denominator for mutation prevalence.
 
-The Study Sample File is a tabular file with the following columns:
+The Study Sample File is a TSV file with a header row and the
+following columns:
 
 1. Sample Identifier - matches the Mutation File
 2. OncoTree cancer type - the closest match in the OncoTree
@@ -139,21 +147,19 @@ coordinate and ref/variant sequence, resulting in a set of sample
 identifiers per variant. For each variant, the following steps are
 performed to generate the output row:
 
-1. Calculate variant class (SNP, insertion, deletion, etc.)
-2. Identify the gene and MANE transcript
-3. Calculate HGVS notation for the variant
-4. Query the Interval Tree Counts with the sample set and genomic
+1. Query the Interval Tree Counts with the sample set and genomic
    coordinates for OncoTree information:
-   - Find OncoTree identifiers for each sample, and aggregate along
-     the labels.
-   - Add OncoTree labels and counts for the OncoTree node of the
-     sample, but also for all nodes of more general cancer types
-   - Use the interval tree to look up the samples covered by a region,
-     and add up the counts of the OncoTree nodes of the samples, and
-     all their parent nodes.
- 5. Query the IntervalTree Counts with the sample set and genomic
-    coordinates for per-study information, as for the OncoTree
-    information
+   - Use the interval tree to find all samples whose coverage
+     overlaps the variant position.
+   - Look up the OncoTree leaf node for each covered sample and
+     aggregate counts by label.
+   - The variant count is the number of samples carrying the variant
+     for each OncoTree label. The sample count is the total number
+     of covered samples for each OncoTree label (the denominator
+     for prevalence).
+2. Query the Interval Tree Counts with the sample set and genomic
+   coordinates for per-study information, using the same approach
+   as for OncoTree aggregation.
 	
 ### Construction of the Interval Tree Counts
 
@@ -173,7 +179,7 @@ each study insertion:
    the Interval Tree with the list of samples.
 
 The per-study uniqueness of samples is enforced during construction of
-the Interval Tree Counts: if a sample identifer is encountered twice
+the Interval Tree Counts: if a sample identifier is encountered twice
 when creating the sample mapping, it should halt the program.
 
 The Interval Tree Counts structure supports the following query operations:
@@ -184,16 +190,23 @@ The Interval Tree Counts structure supports the following query operations:
   associated metadata (e.g. OncoTree node and study name)
 
 This will be implemented with the Python package `intervaltree` or
-simtilar.
+similar.
 
-## To be decided:
+## Open Questions and Future Improvements
 
-- How do we perform gene/MANE transcript lookup given coordinates?
-- How do we take coordinates, transcript, and variant information to
-  calculate HGVS notation for the variant?
-- Are there packages to do Ensemble variant classification already?
+Open questions:
 - What are the standards for study inclusion? In terms of data quality
   (e.g. somatic only, coverage depth, etc.) and data redistribution?
+
+Future improvements:
+- OncoTree parent-node rollup: aggregate variant and sample counts up
+  the OncoTree hierarchy so that, for example, a LUAD variant also
+  contributes to NSCLC and Lung counts. This would allow consumers to
+  query prevalence at any level of the ontology without needing the
+  tree themselves.
+- Per-sample coverage dropout tracking (see Study Coverage File).
+- Variant annotation columns (e.g. variant classification, gene/transcript,
+  HGVS notation).
 
 ## Citations
 
