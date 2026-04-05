@@ -1,0 +1,4 @@
+contig	start	ref	alt	oncotree_types	oncotree_variant_counts	oncotree_sample_counts	studies	study_variant_counts	study_sample_counts
+chr7	140753336	A	T	LUAD,SKCM	2,1	2,1	StudyA,StudyB	2,1	3,2
+chr12	25245347	C	T	LUAD	1	1	StudyA	1	3
+chr7	55181378	T	G	LUAD	1	1	StudyB	1	2
