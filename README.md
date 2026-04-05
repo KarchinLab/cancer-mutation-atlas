@@ -13,15 +13,12 @@ The final data format is a tabluar file with the following columns:
 2. start
 3. reference sequence
 4. mutant sequence
-5. variant classification (according to [Ensembl](http://grch37.ensembl.org/info/genome/variation/prediction/classification.html).)
-6. Gene (MANE transcript)
-7. HGVS notation
-8. OncoTree cancer types
-9. OncoTree variant counts
-10. OncoTree sample counts
-11. Study names
-12. Per-study variant counts
-13. Per-study sample counts
+5. OncoTree cancer types
+6. OncoTree variant counts
+7. OncoTree sample counts
+8. Study names
+9. Per-study variant counts
+10. Per-study sample counts
 
 ## Per-study Data Formats
 
@@ -139,10 +136,7 @@ coordinate and ref/variant sequence, resulting in a set of sample
 identifiers per variant. For each variant, the following steps are
 performed to generate the output row:
 
-1. Calculate variant class (SNP, insertion, deletion, etc.)
-2. Identify the gene and MANE transcript
-3. Calculate HGVS notation for the variant
-4. Query the Interval Tree Counts with the sample set and genomic
+1. Query the Interval Tree Counts with the sample set and genomic
    coordinates for OncoTree information:
    - Find OncoTree identifiers for each sample, and aggregate along
      the labels.
@@ -151,7 +145,7 @@ performed to generate the output row:
    - Use the interval tree to look up the samples covered by a region,
      and add up the counts of the OncoTree nodes of the samples, and
      all their parent nodes.
- 5. Query the IntervalTree Counts with the sample set and genomic
+ 2. Query the IntervalTree Counts with the sample set and genomic
     coordinates for per-study information, as for the OncoTree
     information
 	
@@ -188,10 +182,6 @@ simtilar.
 
 ## To be decided:
 
-- How do we perform gene/MANE transcript lookup given coordinates?
-- How do we take coordinates, transcript, and variant information to
-  calculate HGVS notation for the variant?
-- Are there packages to do Ensemble variant classification already?
 - What are the standards for study inclusion? In terms of data quality
   (e.g. somatic only, coverage depth, etc.) and data redistribution?
 
