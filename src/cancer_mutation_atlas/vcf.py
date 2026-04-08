@@ -6,11 +6,12 @@ import csv
 import gzip
 import logging
 from pathlib import Path
+from typing import IO
 
 logger = logging.getLogger(__name__)
 
 
-def _open_vcf(path: Path):  # noqa: ANN202
+def _open_vcf(path: Path) -> IO[str]:
     """Open a VCF file, handling .gz transparently."""
     if path.name.endswith(".gz"):
         return gzip.open(path, "rt")
