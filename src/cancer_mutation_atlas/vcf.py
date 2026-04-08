@@ -1,0 +1,164 @@
+"""Parse Mutect2 VCF files and convert to CMA mutations format."""
+
+from __future__ import annotations
+
+import csv
+import gzip
+import logging
+from pathlib import Path
+from typing import IO
+
+logger = logging.getLogger(__name__)
+
+
+def _open_vcf(path: Path) -> IO[str]:
+    """Open a VCF file, handling .gz transparently."""
+    if path.name.endswith(".gz"):
+        return gzip.open(path, "rt")
+    return open(path)
+
+
+def parse_mutect2_vcf(
+    path: Path,
+    min_tumor_ad: int = 3,
+) -> tuple[str, list[tuple[str, int, str, str]]]:
+    """Parse a single-sample Mutect2 VCF and extract somatic variants.
+
+    Returns:
+        A tuple of (tumor_sample_name, variants) where variants is a list
+        of (contig, pos, ref, alt) tuples. Positions are 1-based (VCF).
+
+    A variant is included only if:
+    - FILTER is PASS or .
+    - Tumor genotype is non-reference (not 0/0 or ./.)
+    - Normal genotype is reference (0/0)
+    - Tumor alt allelic depth >= min_tumor_ad
+    """
+    tumor_sample: str | None = None
+    normal_sample: str | None = None
+    tumor_col: int | None = None
+    normal_col: int | None = None
+    variants: list[tuple[str, int, str, str]] = []
+
+    with _open_vcf(path) as f:
+        for line in f:
+            line = line.rstrip("\n\r")
+
+            # Metadata lines
+            if line.startswith("##"):
+                if line.startswith("##tumor_sample="):
+                    tumor_sample = line.split("=", 1)[1]
+                elif line.startswith("##normal_sample="):
+                    normal_sample = line.split("=", 1)[1]
+                continue
+
+            # Header line
+            if line.startswith("#CHROM"):
+                cols = line.split("\t")
+                # Find tumor and normal column indices by matching sample names
+                if tumor_sample is None:
+                    raise ValueError(f"No ##tumor_sample found in {path}")
+                if normal_sample is None:
+                    raise ValueError(f"No ##normal_sample found in {path}")
+                for i, col_name in enumerate(cols):
+                    if col_name == tumor_sample:
+                        tumor_col = i
+                    elif col_name == normal_sample:
+                        normal_col = i
+                # Fall back to positional: last two columns are NORMAL, TUMOR
+                if tumor_col is None or normal_col is None:
+                    tumor_col = len(cols) - 1
+                    normal_col = len(cols) - 2
+                continue
+
+            # Data lines
+            if tumor_col is None or normal_col is None:
+                raise ValueError(f"No #CHROM header found before data in {path}")
+
+            fields = line.split("\t")
+            chrom = fields[0]
+            pos = int(fields[1])
+            ref = fields[3]
+            alt_str = fields[4]
+            filt = fields[6]
+            fmt = fields[8]
+
+            # Check FILTER
+            if filt not in ("PASS", "."):
+                continue
+
+            # Parse FORMAT field indices
+            fmt_fields = fmt.split(":")
+            try:
+                gt_idx = fmt_fields.index("GT")
+            except ValueError:
+                continue
+            try:
+                ad_idx = fmt_fields.index("AD")
+            except ValueError:
+                ad_idx = None
+
+            # Parse tumor and normal genotype data
+            tumor_data = fields[tumor_col].split(":")
+            normal_data = fields[normal_col].split(":")
+
+            tumor_gt = tumor_data[gt_idx]
+            normal_gt = normal_data[gt_idx]
+
+            # Normal must be ref (0/0 or 0|0)
+            normal_alleles = normal_gt.replace("|", "/").split("/")
+            if not all(a == "0" for a in normal_alleles):
+                continue
+
+            # Tumor must be non-ref (not 0/0 and not ./.)
+            tumor_alleles = tumor_gt.replace("|", "/").split("/")
+            if all(a == "0" for a in tumor_alleles) or all(a == "." for a in tumor_alleles):
+                continue
+
+            # Get the non-ref allele indices from the tumor GT
+            alt_indices = {int(a) for a in tumor_alleles if a != "0" and a != "."}
+
+            # Parse AD if available and check threshold
+            tumor_ads: list[int] | None = None
+            if ad_idx is not None and ad_idx < len(tumor_data):
+                ad_values = tumor_data[ad_idx]
+                if ad_values != ".":
+                    tumor_ads = [int(x) if x != "." else 0 for x in ad_values.split(",")]
+
+            # Split multi-allelic ALTs
+            alts = alt_str.split(",")
+            for alt_idx_0based, alt in enumerate(alts):
+                alt_idx_1based = alt_idx_0based + 1
+                if alt_idx_1based not in alt_indices:
+                    continue
+
+                # Check tumor AD threshold for this specific alt
+                if tumor_ads is not None:
+                    if alt_idx_1based < len(tumor_ads):
+                        if tumor_ads[alt_idx_1based] < min_tumor_ad:
+                            continue
+                    else:
+                        continue
+
+                variants.append((chrom, pos, ref, alt))
+
+    if tumor_sample is None:
+        raise ValueError(f"No ##tumor_sample found in {path}")
+
+    logger.info("Parsed %d somatic variants from %s (%s)", len(variants), path, tumor_sample)
+    return tumor_sample, variants
+
+
+def vcfs_to_mutations(
+    vcf_paths: list[Path],
+    output_path: Path,
+    min_tumor_ad: int = 3,
+) -> None:
+    """Convert multiple Mutect2 VCFs into a single CMA mutations.tsv."""
+    with open(output_path, "w", newline="") as f:
+        writer = csv.writer(f, delimiter="\t", lineterminator="\n")
+        writer.writerow(["contig", "start", "ref", "alt", "sample"])
+        for vcf_path in vcf_paths:
+            sample_name, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=min_tumor_ad)
+            for contig, pos, ref, alt in variants:
+                writer.writerow([contig, pos, ref, alt, sample_name])
