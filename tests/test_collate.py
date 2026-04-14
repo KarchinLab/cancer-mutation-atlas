@@ -1,6 +1,11 @@
 """Tests for the collation algorithm."""
 
-from cancer_mutation_atlas.collate import collate
+import logging
+from pathlib import Path
+
+import pytest
+
+from cancer_mutation_atlas.collate import _add_panelled_study, collate
 from cancer_mutation_atlas.model import IntervalTreeCounts
 
 
@@ -96,3 +101,56 @@ def test_collate_labels_sorted_lexicographically() -> None:
     # Labels should be sorted: LUAD before SKCM, StudyA before StudyB
     assert rows[0].oncotree_types == ["LUAD", "SKCM"]
     assert rows[0].studies == ["StudyA", "StudyB"]
+
+
+def _write_panel_files(
+    tmp_path: Path,
+    samples_lines: list[str],
+    coverage_lines: list[str],
+) -> dict:
+    """Helper to write temporary samples and coverage files for panel tests."""
+    samples_path = tmp_path / "samples.tsv"
+    samples_path.write_text("\n".join(samples_lines) + "\n")
+    coverage_path = tmp_path / "coverage.bed"
+    coverage_path.write_text("\n".join(coverage_lines) + "\n")
+    return {
+        "samples": samples_path,
+        "coverage": coverage_path,
+    }
+
+
+def test_panel_unknown_panel_raises(tmp_path: Path) -> None:
+    """Samples referencing a panel not in the coverage file should raise ValueError."""
+    study = _write_panel_files(
+        tmp_path,
+        samples_lines=[
+            "sample\toncotree\tstudy\tpanel",
+            "S1\tLUAD\tStudyX\talpha",
+            "S2\tLUAD\tStudyX\tbeta",
+        ],
+        coverage_lines=[
+            "chr1\t100\t200\talpha",
+        ],
+    )
+    itc = IntervalTreeCounts()
+    with pytest.raises(ValueError, match="unknown panels: beta"):
+        _add_panelled_study(itc, study, coverage_panel_col=3, sample_panel_col="panel")
+
+
+def test_panel_unused_coverage_panel_warns(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Coverage panels not referenced by any sample should produce a warning."""
+    study = _write_panel_files(
+        tmp_path,
+        samples_lines=[
+            "sample\toncotree\tstudy\tpanel",
+            "S1\tLUAD\tStudyX\talpha",
+        ],
+        coverage_lines=[
+            "chr1\t100\t200\talpha",
+            "chr2\t300\t400\tbeta",
+        ],
+    )
+    itc = IntervalTreeCounts()
+    with caplog.at_level(logging.WARNING):
+        _add_panelled_study(itc, study, coverage_panel_col=3, sample_panel_col="panel")
+    assert "beta" in caplog.text

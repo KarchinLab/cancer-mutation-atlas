@@ -9,18 +9,30 @@ from pathlib import Path
 from cancer_mutation_atlas.model import OutputRow
 
 
-def read_coverage(path: Path) -> list[tuple[str, int, int]]:
-    """Read a BED3 coverage file (no header).
+def read_coverage(
+    path: Path, panel_col: int | None = None
+) -> list[tuple[str, int, int]] | list[tuple[str, int, int, str]]:
+    """Read a BED coverage file (no header).
 
-    Returns list of (contig, start, end) tuples with integer coordinates.
+    Args:
+        path: Path to the BED file.
+        panel_col: Optional 0-based column index containing a panel identifier.
+
+    Returns:
+        List of (contig, start, end) tuples when *panel_col* is ``None``,
+        or (contig, start, end, panel) tuples when *panel_col* is set.
     """
-    intervals: list[tuple[str, int, int]] = []
+    intervals: list = []
     with open(path, newline="") as f:
         reader = csv.reader(f, delimiter="\t")
         for row in reader:
             if not row or row[0].startswith("#") or row[0].startswith("track"):
                 continue
-            intervals.append((row[0], int(row[1]), int(row[2])))
+            base = (row[0], int(row[1]), int(row[2]))
+            if panel_col is not None:
+                intervals.append((*base, row[panel_col]))
+            else:
+                intervals.append(base)
     return intervals
 
 
@@ -46,16 +58,29 @@ def read_mutations(path: Path) -> list[tuple[str, int, str, str, str]]:
     return mutations
 
 
-def read_samples(path: Path) -> list[tuple[str, str, str]]:
+def read_samples(
+    path: Path, panel_col: str | None = None
+) -> list[tuple[str, str, str]] | list[tuple[str, str, str, str]]:
     """Read a samples TSV file with header.
 
-    Returns list of (sample_id, oncotree, study) tuples.
+    Args:
+        path: Path to the samples TSV file.
+        panel_col: Optional column name containing a panel identifier.
+
+    Returns:
+        List of (sample_id, oncotree, study) tuples when *panel_col* is
+        ``None``, or (sample_id, oncotree, study, panel) tuples when
+        *panel_col* is set.
     """
-    samples: list[tuple[str, str, str]] = []
+    samples: list = []
     with open(path, newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
         for row in reader:
-            samples.append((row["sample"], row["oncotree"], row["study"]))
+            base = (row["sample"], row["oncotree"], row["study"])
+            if panel_col is not None:
+                samples.append((*base, row[panel_col]))
+            else:
+                samples.append(base)
     return samples
 
 

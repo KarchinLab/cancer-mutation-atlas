@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 from cancer_mutation_atlas.io import read_coverage, read_manifest, read_mutations, read_samples
 from cancer_mutation_atlas.model import IntervalTreeCounts, OutputRow
@@ -24,14 +25,61 @@ def load_studies(manifest_path: Path) -> tuple[IntervalTreeCounts, list[tuple[st
     all_mutations: list[tuple[str, int, str, str, str]] = []
 
     for study in manifest["studies"]:
-        samples = read_samples(study["samples"])
-        coverage = read_coverage(study["coverage"])
+        coverage_panel_col: int | None = study.get("coverage_panel_col")
+        sample_panel_col: str | None = study.get("sample_panel_col")
         mutations = read_mutations(study["mutations"])
-
-        itc.add_study(samples, coverage)
         all_mutations.extend(mutations)
 
+        if coverage_panel_col is not None and sample_panel_col is not None:
+            _add_panelled_study(itc, study, coverage_panel_col, sample_panel_col)
+        else:
+            samples = read_samples(study["samples"])
+            coverage = read_coverage(study["coverage"])
+            itc.add_study(samples, coverage)
+
     return itc, all_mutations
+
+
+def _add_panelled_study(
+    itc: IntervalTreeCounts,
+    study: dict[str, Any],
+    coverage_panel_col: int,
+    sample_panel_col: str,
+) -> None:
+    """Group a study's samples and intervals by panel and add each group."""
+    samples_with_panel = read_samples(study["samples"], panel_col=sample_panel_col)
+    coverage_with_panel = read_coverage(study["coverage"], panel_col=coverage_panel_col)
+
+    sample_groups: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
+    for sample_id, oncotree, study_name, panel in samples_with_panel:  # type: ignore[misc]
+        sample_groups[panel].append((sample_id, oncotree, study_name))
+
+    interval_groups: dict[str, list[tuple[str, int, int]]] = defaultdict(list)
+    for contig, start, end, panel in coverage_with_panel:  # type: ignore[misc]
+        interval_groups[panel].append((contig, start, end))
+
+    unused_panels = set(interval_groups) - set(sample_groups)
+    if unused_panels:
+        logger.warning(
+            "Coverage panels defined but not used by any sample: %s",
+            ", ".join(sorted(unused_panels)),
+        )
+
+    unknown_panels = set(sample_groups) - set(interval_groups)
+    if unknown_panels:
+        bad_samples = [
+            sample_id
+            for panel in unknown_panels
+            for sample_id, _, _ in sample_groups[panel]
+        ]
+        raise ValueError(
+            f"Samples assigned to panels with no coverage regions defined: "
+            f"{', '.join(sorted(bad_samples))} "
+            f"(unknown panels: {', '.join(sorted(unknown_panels))})"
+        )
+
+    for panel in sample_groups:
+        itc.add_study(sample_groups[panel], interval_groups[panel])
 
 
 def collate(
