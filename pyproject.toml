@@ -14,6 +14,7 @@ cma = "cancer_mutation_atlas.cli:main"
 
 [dependency-groups]
 dev = ["pytest", "ruff", "pyright"]
+workflow = ["snakemake", "pandas"]
 
 [build-system]
 requires = ["hatchling"]
