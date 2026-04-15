@@ -8,6 +8,8 @@ import logging
 from pathlib import Path
 from typing import IO
 
+from cancer_mutation_atlas.model import Variant
+
 logger = logging.getLogger(__name__)
 
 
@@ -21,7 +23,7 @@ def _open_vcf(path: Path) -> IO[str]:
 def parse_mutect2_vcf(
     path: Path,
     min_tumor_ad: int = 3,
-) -> tuple[str, list[tuple[str, int, str, str]]]:
+) -> tuple[str, list[Variant]]:
     """Parse a single-sample Mutect2 VCF and extract somatic variants.
 
     Returns:
@@ -38,7 +40,7 @@ def parse_mutect2_vcf(
     normal_sample: str | None = None
     tumor_col: int | None = None
     normal_col: int | None = None
-    variants: list[tuple[str, int, str, str]] = []
+    variants: list[Variant] = []
 
     with _open_vcf(path) as f:
         for line in f:
@@ -140,7 +142,7 @@ def parse_mutect2_vcf(
                     else:
                         continue
 
-                variants.append((chrom, pos, ref, alt))
+                variants.append(Variant(chrom, pos, ref, alt))
 
     if tumor_sample is None:
         raise ValueError(f"No ##tumor_sample found in {path}")
@@ -160,5 +162,5 @@ def vcfs_to_mutations(
         writer.writerow(["contig", "start", "ref", "alt", "sample"])
         for vcf_path in vcf_paths:
             sample_name, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=min_tumor_ad)
-            for contig, pos, ref, alt in variants:
-                writer.writerow([contig, pos, ref, alt, sample_name])
+            for v in variants:
+                writer.writerow([v.contig, v.start, v.ref, v.alt, sample_name])

@@ -6,56 +6,68 @@ import csv
 import json
 from pathlib import Path
 
-from cancer_mutation_atlas.model import OutputRow
+from cancer_mutation_atlas.model import Interval, Mutation, OutputRow, Sample
 
 
-def read_coverage(path: Path) -> list[tuple[str, int, int]]:
-    """Read a BED3 coverage file (no header).
+def read_coverage(path: Path, panel_col: int | None = None) -> list[Interval]:
+    """Read a BED coverage file (no header).
 
-    Returns list of (contig, start, end) tuples with integer coordinates.
+    Args:
+        path: Path to the BED file.
+        panel_col: Optional 0-based column index containing a panel identifier.
     """
-    intervals: list[tuple[str, int, int]] = []
+    intervals: list[Interval] = []
     with open(path, newline="") as f:
         reader = csv.reader(f, delimiter="\t")
         for row in reader:
             if not row or row[0].startswith("#") or row[0].startswith("track"):
                 continue
-            intervals.append((row[0], int(row[1]), int(row[2])))
+            panel = row[panel_col] if panel_col is not None else None
+            intervals.append(Interval(row[0], int(row[1]), int(row[2]), panel=panel))
     return intervals
 
 
-def read_mutations(path: Path) -> list[tuple[str, int, str, str, str]]:
+def read_mutations(path: Path) -> list[Mutation]:
     """Read a mutations TSV file with header.
 
-    Returns list of (contig, start, ref, alt, sample) tuples.
     start is the 1-based VCF position as read from the file.
     """
-    mutations: list[tuple[str, int, str, str, str]] = []
+    mutations: list[Mutation] = []
     with open(path, newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
         for row in reader:
             mutations.append(
-                (
-                    row["contig"],
-                    int(row["start"]),
-                    row["ref"],
-                    row["alt"],
-                    row["sample"],
+                Mutation(
+                    contig=row["contig"],
+                    start=int(row["start"]),
+                    ref=row["ref"],
+                    alt=row["alt"],
+                    sample=row["sample"],
                 )
             )
     return mutations
 
 
-def read_samples(path: Path) -> list[tuple[str, str, str]]:
+def read_samples(path: Path, panel_col: str | None = None) -> list[Sample]:
     """Read a samples TSV file with header.
 
-    Returns list of (sample_id, oncotree, study) tuples.
+    Args:
+        path: Path to the samples TSV file.
+        panel_col: Optional column name containing a panel identifier.
     """
-    samples: list[tuple[str, str, str]] = []
+    samples: list[Sample] = []
     with open(path, newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
         for row in reader:
-            samples.append((row["sample"], row["oncotree"], row["study"]))
+            panel = row[panel_col] if panel_col is not None else None
+            samples.append(
+                Sample(
+                    sample_id=row["sample"],
+                    oncotree=row["oncotree"],
+                    study=row["study"],
+                    panel=panel,
+                )
+            )
     return samples
 
 

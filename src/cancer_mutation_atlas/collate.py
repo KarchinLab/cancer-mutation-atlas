@@ -5,58 +5,102 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 from cancer_mutation_atlas.io import read_coverage, read_manifest, read_mutations, read_samples
-from cancer_mutation_atlas.model import IntervalTreeCounts, OutputRow
+from cancer_mutation_atlas.model import Interval, IntervalTreeCounts, Mutation, OutputRow, Sample, Variant
 
 logger = logging.getLogger(__name__)
 
 
-def load_studies(manifest_path: Path) -> tuple[IntervalTreeCounts, list[tuple[str, int, str, str, str]]]:
+def load_studies(manifest_path: Path) -> tuple[IntervalTreeCounts, list[Mutation]]:
     """Load all studies from a manifest file.
 
     Returns:
-        A tuple of (IntervalTreeCounts, all_mutations) where all_mutations
-        is the concatenated list of mutation tuples from all studies.
+        A tuple of (IntervalTreeCounts, all_mutations).
     """
     manifest = read_manifest(manifest_path)
     itc = IntervalTreeCounts()
-    all_mutations: list[tuple[str, int, str, str, str]] = []
+    all_mutations: list[Mutation] = []
 
     for study in manifest["studies"]:
-        samples = read_samples(study["samples"])
-        coverage = read_coverage(study["coverage"])
+        coverage_panel_col: int | None = study.get("coverage_panel_col")
+        sample_panel_col: str | None = study.get("sample_panel_col")
         mutations = read_mutations(study["mutations"])
-
-        itc.add_study(samples, coverage)
         all_mutations.extend(mutations)
+
+        if coverage_panel_col is not None and sample_panel_col is not None:
+            _add_panelled_study(itc, study, coverage_panel_col, sample_panel_col)
+        else:
+            samples = read_samples(study["samples"])
+            coverage = read_coverage(study["coverage"])
+            itc.add_study(samples, coverage)
 
     return itc, all_mutations
 
 
+def _add_panelled_study(
+    itc: IntervalTreeCounts,
+    study: dict[str, Any],
+    coverage_panel_col: int,
+    sample_panel_col: str,
+) -> None:
+    """Group a study's samples and intervals by panel and add each group."""
+    all_samples = read_samples(study["samples"], panel_col=sample_panel_col)
+    all_intervals = read_coverage(study["coverage"], panel_col=coverage_panel_col)
+
+    sample_groups: dict[str, list[Sample]] = defaultdict(list)
+    for s in all_samples:
+        assert s.panel is not None
+        sample_groups[s.panel].append(Sample(s.sample_id, s.oncotree, s.study))
+
+    interval_groups: dict[str, list[Interval]] = defaultdict(list)
+    for iv in all_intervals:
+        assert iv.panel is not None
+        interval_groups[iv.panel].append(Interval(iv.contig, iv.start, iv.end))
+
+    unused_panels = set(interval_groups) - set(sample_groups)
+    if unused_panels:
+        logger.warning(
+            "Coverage panels defined but not used by any sample: %s",
+            ", ".join(sorted(unused_panels)),
+        )
+
+    unknown_panels = set(sample_groups) - set(interval_groups)
+    if unknown_panels:
+        bad_samples = [
+            s.sample_id
+            for panel in unknown_panels
+            for s in sample_groups[panel]
+        ]
+        raise ValueError(
+            f"Samples assigned to panels with no coverage regions defined: "
+            f"{', '.join(sorted(bad_samples))} "
+            f"(unknown panels: {', '.join(sorted(unknown_panels))})"
+        )
+
+    for panel in sample_groups:
+        itc.add_study(sample_groups[panel], interval_groups[panel])
+
+
 def collate(
     itc: IntervalTreeCounts,
-    mutations: list[tuple[str, int, str, str, str]],
+    mutations: list[Mutation],
 ) -> list[OutputRow]:
     """Aggregate mutations into output rows.
-
-    Args:
-        itc: The populated IntervalTreeCounts structure.
-        mutations: List of (contig, start, ref, alt, sample) tuples
-            where start is a 1-based VCF position.
 
     Returns:
         List of OutputRow sorted by genomic coordinate (contig, start).
     """
     # Group mutations by variant key -> set of carrier sample IDs
-    variant_carriers: dict[tuple[str, int, str, str], set[str]] = defaultdict(set)
-    for contig, start, ref, alt, sample in mutations:
-        variant_carriers[(contig, start, ref, alt)].add(sample)
+    variant_carriers: dict[Variant, set[str]] = defaultdict(set)
+    for m in mutations:
+        variant_carriers[m.variant_key()].add(m.sample)
 
     rows: list[OutputRow] = []
 
-    for key in sorted(variant_carriers):
-        contig, start, ref, alt = key
+    for key in sorted(variant_carriers, key=lambda v: (v.contig, v.start, v.ref, v.alt)):
+        contig, start, ref, alt = key.contig, key.start, key.ref, key.alt
         carriers = variant_carriers[key]
 
         # Convert VCF 1-based to BED 0-based for interval tree query

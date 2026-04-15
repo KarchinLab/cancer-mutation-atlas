@@ -7,6 +7,51 @@ from intervaltree import IntervalTree
 
 
 @dataclass(frozen=True)
+class Variant:
+    """A genomic variant (no sample association)."""
+
+    contig: str
+    start: int  # 1-based VCF position
+    ref: str
+    alt: str
+
+
+@dataclass(frozen=True)
+class Mutation:
+    """A variant observed in a specific sample."""
+
+    contig: str
+    start: int  # 1-based VCF position
+    ref: str
+    alt: str
+    sample: str
+
+    def variant_key(self) -> Variant:
+        """Return the variant identity (without sample)."""
+        return Variant(self.contig, self.start, self.ref, self.alt)
+
+
+@dataclass(frozen=True)
+class Interval:
+    """A BED-style genomic interval with optional panel."""
+
+    contig: str
+    start: int  # 0-based
+    end: int  # exclusive
+    panel: str | None = None
+
+
+@dataclass(frozen=True)
+class Sample:
+    """A sample with metadata and optional panel."""
+
+    sample_id: str
+    oncotree: str
+    study: str
+    panel: str | None = None
+
+
+@dataclass(frozen=True)
 class SampleInfo:
     """Metadata for a single sample."""
 
@@ -43,30 +88,26 @@ class IntervalTreeCounts:
 
     def add_study(
         self,
-        samples: list[tuple[str, str, str]],
-        intervals: list[tuple[str, int, int]],
+        samples: list[Sample],
+        intervals: list[Interval],
     ) -> None:
         """Add a study's samples and coverage intervals.
-
-        Args:
-            samples: List of (sample_id, oncotree, study) tuples.
-            intervals: List of (contig, start, end) tuples in BED coordinates.
 
         Raises:
             ValueError: If a sample ID already exists.
         """
         study_sample_ids: set[str] = set()
-        for sample_id, oncotree, study in samples:
-            if sample_id in self.sample_metadata:
-                raise ValueError(f"Duplicate sample identifier: {sample_id}")
-            self.sample_metadata[sample_id] = SampleInfo(oncotree=oncotree, study=study)
-            study_sample_ids.add(sample_id)
+        for s in samples:
+            if s.sample_id in self.sample_metadata:
+                raise ValueError(f"Duplicate sample identifier: {s.sample_id}")
+            self.sample_metadata[s.sample_id] = SampleInfo(oncotree=s.oncotree, study=s.study)
+            study_sample_ids.add(s.sample_id)
 
         sample_set = frozenset(study_sample_ids)
-        for contig, start, end in intervals:
-            if contig not in self.trees:
-                self.trees[contig] = IntervalTree()
-            self.trees[contig].addi(start, end, sample_set)
+        for iv in intervals:
+            if iv.contig not in self.trees:
+                self.trees[iv.contig] = IntervalTree()
+            self.trees[iv.contig].addi(iv.start, iv.end, sample_set)
 
     def samples_at(self, contig: str, position: int) -> set[str]:
         """Return all sample IDs with coverage at a 0-based position."""

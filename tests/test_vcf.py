@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from cancer_mutation_atlas.model import Variant
 from cancer_mutation_atlas.vcf import parse_mutect2_vcf, vcfs_to_mutations
 
 # A minimal Mutect2 VCF with a mix of variants for testing filters.
@@ -48,28 +49,28 @@ def test_tumor_sample_name(vcf_path: Path) -> None:
 def test_pass_filter(vcf_path: Path) -> None:
     """Only FILTER=PASS variants are included; 'germline' at pos 140753338 is excluded."""
     _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=1)
-    positions = {pos for _, pos, _, _ in variants}
+    positions = {v.start for v in variants}
     assert 140753338 not in positions
 
 
 def test_normal_nonref_excluded(vcf_path: Path) -> None:
     """Variants where normal is non-ref (0/1) are excluded (pos 140753339)."""
     _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=1)
-    positions = {pos for _, pos, _, _ in variants}
+    positions = {v.start for v in variants}
     assert 140753339 not in positions
 
 
 def test_tumor_ref_excluded(vcf_path: Path) -> None:
     """Variants where tumor is 0/0 are excluded (pos 140753340)."""
     _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=1)
-    positions = {pos for _, pos, _, _ in variants}
+    positions = {v.start for v in variants}
     assert 140753340 not in positions
 
 
 def test_min_tumor_ad_filter(vcf_path: Path) -> None:
     """With min_tumor_ad=3, pos 140753337 (tumor alt AD=2) is excluded."""
     _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=3)
-    positions = {pos for _, pos, _, _ in variants}
+    positions = {v.start for v in variants}
     assert 140753336 in positions  # AD=25, passes
     assert 140753337 not in positions  # AD=2, below threshold
 
@@ -77,9 +78,9 @@ def test_min_tumor_ad_filter(vcf_path: Path) -> None:
 def test_multiallelic_split(vcf_path: Path) -> None:
     """Multi-allelic ALT at pos 25245347 (C -> T,A) with GT 0/1 produces one row for T."""
     _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=3)
-    chr12_variants = [(c, p, r, a) for c, p, r, a in variants if c == "chr12"]
+    chr12_variants = [v for v in variants if v.contig == "chr12"]
     assert len(chr12_variants) == 1
-    assert chr12_variants[0] == ("chr12", 25245347, "C", "T")
+    assert chr12_variants[0] == Variant("chr12", 25245347, "C", "T")
 
 
 def test_gzipped_vcf(vcf_gz_path: Path) -> None:

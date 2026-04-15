@@ -1,0 +1,15 @@
+{
+  "name": "panels",
+  "description": "Single study with two coverage panels (comprehensive and targeted) testing per-panel sample counting",
+  "studies": [
+    {
+      "name": "PanelStudy",
+      "coverage": "panelStudy/coverage.bed",
+      "mutations": "panelStudy/mutations.tsv",
+      "samples": "panelStudy/samples.tsv",
+      "coverage_panel_col": 3,
+      "sample_panel_col": "panel"
+    }
+  ],
+  "expected_output": "expected_output.tsv"
+}
