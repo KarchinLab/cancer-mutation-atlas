@@ -6,17 +6,17 @@ from pathlib import Path
 import pytest
 
 from cancer_mutation_atlas.collate import _add_panelled_study, collate
-from cancer_mutation_atlas.model import IntervalTreeCounts
+from cancer_mutation_atlas.model import Interval, IntervalTreeCounts, Mutation, Sample
 
 
 def test_collate_single_variant() -> None:
     itc = IntervalTreeCounts()
     itc.add_study(
-        samples=[("S1", "LUAD", "Study1"), ("S2", "LUAD", "Study1")],
-        intervals=[("chr1", 100, 200)],
+        samples=[Sample("S1", "LUAD", "Study1"), Sample("S2", "LUAD", "Study1")],
+        intervals=[Interval("chr1", 100, 200)],
     )
     # VCF 1-based position 150 -> BED 0-based 149, within [100, 200)
-    mutations = [("chr1", 150, "A", "T", "S1")]
+    mutations = [Mutation("chr1", 150, "A", "T", "S1")]
 
     rows = collate(itc, mutations)
     assert len(rows) == 1
@@ -35,13 +35,13 @@ def test_collate_single_variant() -> None:
 def test_collate_multiple_carriers_grouped() -> None:
     itc = IntervalTreeCounts()
     itc.add_study(
-        samples=[("S1", "LUAD", "Study1"), ("S2", "LUAD", "Study1")],
-        intervals=[("chr1", 100, 200)],
+        samples=[Sample("S1", "LUAD", "Study1"), Sample("S2", "LUAD", "Study1")],
+        intervals=[Interval("chr1", 100, 200)],
     )
     # Same variant in two samples should be grouped
     mutations = [
-        ("chr1", 150, "A", "T", "S1"),
-        ("chr1", 150, "A", "T", "S2"),
+        Mutation("chr1", 150, "A", "T", "S1"),
+        Mutation("chr1", 150, "A", "T", "S2"),
     ]
 
     rows = collate(itc, mutations)
@@ -53,13 +53,13 @@ def test_collate_multiple_carriers_grouped() -> None:
 def test_collate_output_sorted_by_coordinate() -> None:
     itc = IntervalTreeCounts()
     itc.add_study(
-        samples=[("S1", "LUAD", "Study1")],
-        intervals=[("chr1", 0, 1000), ("chr2", 0, 1000)],
+        samples=[Sample("S1", "LUAD", "Study1")],
+        intervals=[Interval("chr1", 0, 1000), Interval("chr2", 0, 1000)],
     )
     # Mutations in reverse order
     mutations = [
-        ("chr2", 500, "G", "A", "S1"),
-        ("chr1", 100, "C", "T", "S1"),
+        Mutation("chr2", 500, "G", "A", "S1"),
+        Mutation("chr1", 100, "C", "T", "S1"),
     ]
 
     rows = collate(itc, mutations)
@@ -71,11 +71,11 @@ def test_collate_output_sorted_by_coordinate() -> None:
 def test_collate_skips_variant_outside_coverage() -> None:
     itc = IntervalTreeCounts()
     itc.add_study(
-        samples=[("S1", "LUAD", "Study1")],
-        intervals=[("chr1", 100, 200)],
+        samples=[Sample("S1", "LUAD", "Study1")],
+        intervals=[Interval("chr1", 100, 200)],
     )
     # VCF position 500 -> BED 499, outside [100, 200)
-    mutations = [("chr1", 500, "A", "T", "S1")]
+    mutations = [Mutation("chr1", 500, "A", "T", "S1")]
 
     rows = collate(itc, mutations)
     assert len(rows) == 0
@@ -84,16 +84,16 @@ def test_collate_skips_variant_outside_coverage() -> None:
 def test_collate_labels_sorted_lexicographically() -> None:
     itc = IntervalTreeCounts()
     itc.add_study(
-        samples=[("S1", "SKCM", "StudyB")],
-        intervals=[("chr1", 0, 1000)],
+        samples=[Sample("S1", "SKCM", "StudyB")],
+        intervals=[Interval("chr1", 0, 1000)],
     )
     itc.add_study(
-        samples=[("S2", "LUAD", "StudyA")],
-        intervals=[("chr1", 0, 1000)],
+        samples=[Sample("S2", "LUAD", "StudyA")],
+        intervals=[Interval("chr1", 0, 1000)],
     )
     mutations = [
-        ("chr1", 500, "A", "T", "S1"),
-        ("chr1", 500, "A", "T", "S2"),
+        Mutation("chr1", 500, "A", "T", "S1"),
+        Mutation("chr1", 500, "A", "T", "S2"),
     ]
 
     rows = collate(itc, mutations)

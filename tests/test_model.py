@@ -2,15 +2,15 @@
 
 import pytest
 
-from cancer_mutation_atlas.model import IntervalTreeCounts
+from cancer_mutation_atlas.model import Interval, IntervalTreeCounts, Sample
 
 
 def make_itc() -> IntervalTreeCounts:
     """Build a small IntervalTreeCounts for testing."""
     itc = IntervalTreeCounts()
     itc.add_study(
-        samples=[("S1", "LUAD", "Study1"), ("S2", "COAD", "Study1")],
-        intervals=[("chr1", 100, 200)],
+        samples=[Sample("S1", "LUAD", "Study1"), Sample("S2", "COAD", "Study1")],
+        intervals=[Interval("chr1", 100, 200)],
     )
     return itc
 
@@ -26,8 +26,8 @@ def test_duplicate_sample_raises() -> None:
     itc = make_itc()
     with pytest.raises(ValueError, match="Duplicate sample identifier"):
         itc.add_study(
-            samples=[("S1", "SKCM", "Study2")],
-            intervals=[("chr1", 100, 200)],
+            samples=[Sample("S1", "SKCM", "Study2")],
+            intervals=[Interval("chr1", 100, 200)],
         )
 
 
@@ -67,8 +67,8 @@ def test_samples_at_uncovered_position() -> None:
 def test_multiple_studies_merge() -> None:
     itc = make_itc()
     itc.add_study(
-        samples=[("S3", "SKCM", "Study2")],
-        intervals=[("chr1", 150, 300)],
+        samples=[Sample("S3", "SKCM", "Study2")],
+        intervals=[Interval("chr1", 150, 300)],
     )
     # Position 175 is covered by both studies
     samples = itc.samples_at("chr1", 175)
