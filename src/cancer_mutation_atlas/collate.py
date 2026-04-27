@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from cancer_mutation_atlas.io import read_coverage, read_manifest, read_mutations, read_samples
-from cancer_mutation_atlas.model import CoverageIndex, Interval, Mutation, OutputRow, Sample, Variant
+from cancer_mutation_atlas.model import CoverageIndex, Interval, Mutation, OutputRow, Sample, UncoveredVariant, Variant
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +88,7 @@ def _add_panelled_study(
 def collate(
     itc: CoverageIndex,
     mutations: list[Mutation],
-) -> list[OutputRow]:
+) -> tuple[list[OutputRow], list[UncoveredVariant]]:
     """Aggregate mutations into output rows.
 
     Returns:
@@ -100,6 +100,7 @@ def collate(
         variant_carriers[m.variant_key()].add(m.sample)
 
     rows: list[OutputRow] = []
+    uncovered: list[UncoveredVariant] = []
     total = len(variant_carriers)
     log_interval = 500_000
 
@@ -129,13 +130,7 @@ def collate(
         oncotree_total, study_total, active_groups = _last_agg  # type: ignore[misc]
 
         if not study_total:
-            logger.warning(
-                "Skipping variant %s:%d %s>%s — no samples have coverage at this position",
-                contig,
-                start,
-                ref,
-                alt,
-            )
+            uncovered.append(UncoveredVariant(contig, start, ref, alt, tuple(carriers)))
             continue
 
         # Count carrier contributions — iterate only carriers (typically 1–5 per variant)
@@ -146,6 +141,13 @@ def collate(
                 meta = itc.get_metadata(sample_id)
                 oncotree_variant[meta.oncotree] += 1
                 study_variant[meta.study] += 1
+
+        # Skip variants where no carrier falls within any coverage region.
+        # This happens when a mutation is called outside its study's coverage BED
+        # but the position is incidentally covered by another study.
+        if not study_variant:
+            uncovered.append(UncoveredVariant(contig, start, ref, alt, tuple(carriers)))
+            continue
 
         # Only include OncoTree types with at least one carrier
         oncotree_labels = sorted(t for t in oncotree_variant if oncotree_variant[t] > 0)
@@ -165,4 +167,4 @@ def collate(
             study_sample_counts=[study_total[s] for s in study_labels],
         ))
 
-    return rows
+    return rows, uncovered

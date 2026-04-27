@@ -338,6 +338,7 @@ rule collate:
     input:
         f"{OUT}/manifest.json",
     output:
-        f"{OUT}/atlas.tsv",
+        atlas=f"{OUT}/atlas.tsv",
+        uncovered=f"{OUT}/uncovered.tsv",
     shell:
-        "cma collate --manifest {input} --output {output}"
+        "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered}"

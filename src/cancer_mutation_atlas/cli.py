@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from cancer_mutation_atlas.collate import collate, load_studies
-from cancer_mutation_atlas.io import write_output
+from cancer_mutation_atlas.io import write_output, write_uncovered
 from cancer_mutation_atlas.vcf import vcfs_to_mutations
 
 
@@ -21,11 +21,18 @@ def _cmd_collate(args: argparse.Namespace) -> None:
         len(mutations),
     )
 
-    rows = collate(itc, mutations)
-    logging.info("Collated %d unique variants", len(rows))
+    rows, uncovered = collate(itc, mutations)
+    logging.info("Collated %d unique variants (%d uncovered)", len(rows), len(uncovered))
 
     write_output(args.output, rows)
     logging.info("Wrote output to %s", args.output)
+
+    if uncovered:
+        if args.uncovered:
+            write_uncovered(args.uncovered, uncovered)
+            logging.info("Wrote %d uncovered variants to %s", len(uncovered), args.uncovered)
+        else:
+            logging.warning("%d variants had no carriers within any coverage region (use --uncovered to save them)", len(uncovered))
 
 
 def _cmd_vcf2mutations(args: argparse.Namespace) -> None:
@@ -61,6 +68,12 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         required=True,
         help="Path for the output TSV file.",
+    )
+    p_collate.add_argument(
+        "--uncovered",
+        type=Path,
+        default=None,
+        help="Optional path for a TSV of variants whose carriers fall outside all coverage regions.",
     )
     p_collate.set_defaults(func=_cmd_collate)
 

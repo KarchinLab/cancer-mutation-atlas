@@ -60,6 +60,17 @@ class SampleInfo:
     study: str
 
 
+@dataclass(frozen=True)
+class UncoveredVariant:
+    """A variant whose carriers all fall outside any study's coverage regions."""
+
+    contig: str
+    start: int  # 1-based VCF position
+    ref: str
+    alt: str
+    carriers: tuple[str, ...]
+
+
 @dataclass
 class OutputRow:
     """One row of the final CMA output file."""
