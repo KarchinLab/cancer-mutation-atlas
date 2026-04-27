@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
 from pathlib import Path
 
-from cancer_mutation_atlas.model import Interval, Mutation, OutputRow, Sample, UncoveredVariant
+from cancer_mutation_atlas.model import CollateStats, Interval, Mutation, OutputRow, Sample, UncoveredVariant
 
 
 def read_coverage(path: Path, panel_col: int | None = None) -> list[Interval]:
@@ -112,6 +113,13 @@ def write_uncovered(path: Path, variants: list[UncoveredVariant]) -> None:
         writer.writerow(["contig", "start", "ref", "alt", "carriers"])
         for v in variants:
             writer.writerow([v.contig, v.start, v.ref, v.alt, ",".join(sorted(v.carriers))])
+
+
+def write_stats(path: Path, stats: CollateStats) -> None:
+    """Write CollateStats as a formatted JSON file."""
+    with open(path, "w") as f:
+        json.dump(dataclasses.asdict(stats), f, indent=2)
+        f.write("\n")
 
 
 def write_output(path: Path, rows: list[OutputRow]) -> None:

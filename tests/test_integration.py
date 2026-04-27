@@ -19,7 +19,7 @@ MANIFESTS = sorted(TEST_DATA_DIR.glob("*/manifest.json"))
 )
 def test_full_pipeline(manifest_path: Path, tmp_path: Path) -> None:
     itc, mutations = load_studies(manifest_path)
-    rows, _ = collate(itc, mutations)
+    rows, *_ = collate(itc, mutations)
 
     output_path = tmp_path / "output.tsv"
     write_output(output_path, rows)

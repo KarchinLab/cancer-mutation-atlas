@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import bisect
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -85,6 +85,76 @@ class OutputRow:
     studies: list[str]
     study_variant_counts: list[int]
     study_sample_counts: list[int]
+
+
+@dataclass
+class VariantTypeStats:
+    """Counts of variant classes, plus Ti/Tv ratio for SNPs."""
+
+    snp: int = 0
+    insertion: int = 0
+    deletion: int = 0
+    mnp: int = 0
+    other: int = 0
+    titv_ratio: float | None = None
+
+
+@dataclass
+class SampleVariantDistribution:
+    """Summary statistics for covered-variant counts per sample."""
+
+    samples_with_zero: int
+    min: int
+    p25: float
+    median: float
+    mean: float
+    p75: float
+    p95: float
+    max: int
+
+
+@dataclass
+class StudyStats:
+    """Per-study QC statistics."""
+
+    total_samples: int
+    samples_with_any_mutation: int
+    samples_with_covered_mutation: int
+    total_mutation_records: int
+    unique_variants: int
+    covered_unique_variants: int
+    coverage_bp: int
+    variant_types: VariantTypeStats = field(default_factory=VariantTypeStats)
+
+
+@dataclass
+class TopVariantEntry:
+    """One entry in a top-variant frequency table."""
+
+    contig: str
+    start: int
+    ref: str
+    alt: str
+    carrier_count: int
+    covered_samples: int
+    fraction: float
+
+
+@dataclass
+class CollateStats:
+    """QC statistics for a collation run."""
+
+    per_study: dict[str, StudyStats]
+    unknown_samples_in_mutations: int
+    total_unique_variants: int
+    covered_unique_variants: int
+    uncovered_unique_variants: int
+    oncotree_sample_counts: dict[str, int]
+    oncotree_covered_variant_counts: dict[str, int]
+    variant_types: VariantTypeStats
+    covered_variants_per_sample: SampleVariantDistribution
+    top_variants: list[TopVariantEntry]
+    top_variants_by_oncotree: dict[str, list[TopVariantEntry]]
 
 
 class _CoverageIndex:
@@ -268,3 +338,12 @@ class CoverageIndex:
     def get_metadata(self, sample_id: str) -> SampleInfo:
         """Look up metadata for a sample."""
         return self.sample_metadata[sample_id]
+
+    def coverage_bp_by_study(self) -> dict[str, int]:
+        """Return total interval base pairs per study (may include overlaps within a study)."""
+        study_bp: dict[str, int] = defaultdict(int)
+        for contig_intervals in self._pending.values():
+            for start, end, _oc, sc, _gid in contig_intervals:
+                for study_name in sc:
+                    study_bp[study_name] += end - start
+        return dict(study_bp)

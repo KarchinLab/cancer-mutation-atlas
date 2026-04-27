@@ -8,20 +8,15 @@ import sys
 from pathlib import Path
 
 from cancer_mutation_atlas.collate import collate, load_studies
-from cancer_mutation_atlas.io import write_output, write_uncovered
+from cancer_mutation_atlas.io import write_output, write_stats, write_uncovered
 from cancer_mutation_atlas.vcf import vcfs_to_mutations
 
 
 def _cmd_collate(args: argparse.Namespace) -> None:
     logging.info("Loading studies from %s", args.manifest)
     itc, mutations = load_studies(args.manifest)
-    logging.info(
-        "Loaded %d samples and %d mutation records",
-        len(itc.sample_metadata),
-        len(mutations),
-    )
 
-    rows, uncovered = collate(itc, mutations)
+    rows, uncovered, stats = collate(itc, mutations)
     logging.info("Collated %d unique variants (%d uncovered)", len(rows), len(uncovered))
 
     write_output(args.output, rows)
@@ -33,6 +28,10 @@ def _cmd_collate(args: argparse.Namespace) -> None:
             logging.info("Wrote %d uncovered variants to %s", len(uncovered), args.uncovered)
         else:
             logging.warning("%d variants had no carriers within any coverage region (use --uncovered to save them)", len(uncovered))
+
+    if args.stats:
+        write_stats(args.stats, stats)
+        logging.info("Wrote QC stats to %s", args.stats)
 
 
 def _cmd_vcf2mutations(args: argparse.Namespace) -> None:
@@ -74,6 +73,12 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         default=None,
         help="Optional path for a TSV of variants whose carriers fall outside all coverage regions.",
+    )
+    p_collate.add_argument(
+        "--stats",
+        type=Path,
+        default=None,
+        help="Optional path for a JSON file of QC statistics.",
     )
     p_collate.set_defaults(func=_cmd_collate)
 

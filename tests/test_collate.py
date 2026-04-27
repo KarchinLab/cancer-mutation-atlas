@@ -18,7 +18,7 @@ def test_collate_single_variant() -> None:
     # VCF 1-based position 150 -> BED 0-based 149, within [100, 200)
     mutations = [Mutation("chr1", 150, "A", "T", "S1")]
 
-    rows, _ = collate(itc, mutations)
+    rows, *_ = collate(itc, mutations)
     assert len(rows) == 1
 
     row = rows[0]
@@ -44,7 +44,7 @@ def test_collate_multiple_carriers_grouped() -> None:
         Mutation("chr1", 150, "A", "T", "S2"),
     ]
 
-    rows, _ = collate(itc, mutations)
+    rows, *_ = collate(itc, mutations)
     assert len(rows) == 1
     assert rows[0].oncotree_variant_counts == [2]
     assert rows[0].oncotree_sample_counts == [2]
@@ -62,7 +62,7 @@ def test_collate_output_sorted_by_coordinate() -> None:
         Mutation("chr1", 100, "C", "T", "S1"),
     ]
 
-    rows, _ = collate(itc, mutations)
+    rows, *_ = collate(itc, mutations)
     assert len(rows) == 2
     assert rows[0].contig == "chr1"
     assert rows[1].contig == "chr2"
@@ -77,7 +77,7 @@ def test_collate_skips_variant_outside_coverage() -> None:
     # VCF position 500 -> BED 499, outside [100, 200)
     mutations = [Mutation("chr1", 500, "A", "T", "S1")]
 
-    rows, _ = collate(itc, mutations)
+    rows, *_ = collate(itc, mutations)
     assert len(rows) == 0
 
 
@@ -96,7 +96,7 @@ def test_collate_labels_sorted_lexicographically() -> None:
         Mutation("chr1", 500, "A", "T", "S2"),
     ]
 
-    rows, _ = collate(itc, mutations)
+    rows, *_ = collate(itc, mutations)
     assert len(rows) == 1
     # Labels should be sorted: LUAD before SKCM, StudyA before StudyB
     assert rows[0].oncotree_types == ["LUAD", "SKCM"]
