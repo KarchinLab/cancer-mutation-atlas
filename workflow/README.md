@@ -2,11 +2,11 @@
 
 This snakemake workflow processes already-downloaded datasets into the CMA.
 
-# Setup
+## Setup
 
 The base directory should have downloads in this structure:
 
-```
+```text
 <base_dir>
 ├── data
 │   ├── AACR_genie
@@ -43,12 +43,20 @@ wget https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.ch
 
 ## Running the workflow
 
-To try a dry run from this directory, do
+To see a dry run of all commands that would be run, without running any of them, run this command with the working directory set to the same directory that contains this README.md and the Snakefile.
 
+```bash
+snakemake -n -p
 ```
-snakemake -n
+
+The default `config.yaml` defines the base_directory to be `../../..`, which was the case for the initial runs on discover. If any of the required input files are not there, the dry run will fail to launch.
+
+To create the atlas, run:
+
+```bash
+snakemake -j 1
 ```
 
-The default `config.yaml` defines the base_directory to be `../../..`, which was the case for the initial runs on discover.
+## Dependency graph
 
-
+![Dependency graph of all rules in the snakefile](atlas_workflow.svg)

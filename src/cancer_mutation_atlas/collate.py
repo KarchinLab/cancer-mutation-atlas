@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from operator import attrgetter
 from pathlib import Path
 from typing import Any
 
@@ -102,7 +103,15 @@ def collate(
     total = len(variant_carriers)
     log_interval = 500_000
 
-    for i, key in enumerate(sorted(variant_carriers, key=lambda v: (v.contig, v.start, v.ref, v.alt))):
+    # attrgetter is C-implemented and faster than a lambda for the sort key
+    _sort_key = attrgetter("contig", "start", "ref", "alt")
+
+    # Cache the last query_at result so variants at the same position
+    # (multi-allelic sites) skip the bisect lookup entirely.
+    _last_bed_key: tuple[str, int] | None = None
+    _last_agg: tuple | None = None
+
+    for i, key in enumerate(sorted(variant_carriers, key=_sort_key)):
         if i > 0 and i % log_interval == 0:
             logger.info("Collating variants: %d / %d (%.0f%%)", i, total, 100 * i / total)
         contig, start, ref, alt = key.contig, key.start, key.ref, key.alt
@@ -111,8 +120,13 @@ def collate(
         # Convert VCF 1-based to BED 0-based for interval tree query
         bed_pos = start - 1
 
-        # Pre-aggregated totals: O(intervals_at_position), not O(samples_at_position)
-        oncotree_total, study_total = itc.aggregate_at(contig, bed_pos)
+        # One O(log B) bisect query per unique position; cache across same-position
+        # variants (multi-allelic sites) so we never query the same position twice.
+        bed_key = (contig, bed_pos)
+        if bed_key != _last_bed_key:
+            _last_agg = itc.query_at(contig, bed_pos)
+            _last_bed_key = bed_key
+        oncotree_total, study_total, active_groups = _last_agg  # type: ignore[misc]
 
         if not study_total:
             logger.warning(
@@ -128,7 +142,7 @@ def collate(
         oncotree_variant: dict[str, int] = defaultdict(int)
         study_variant: dict[str, int] = defaultdict(int)
         for sample_id in carriers:
-            if itc.is_covered(sample_id, contig, bed_pos):
+            if itc.is_covered_from_groups(sample_id, active_groups):
                 meta = itc.get_metadata(sample_id)
                 oncotree_variant[meta.oncotree] += 1
                 study_variant[meta.study] += 1
