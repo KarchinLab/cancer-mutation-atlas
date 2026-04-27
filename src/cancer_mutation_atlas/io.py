@@ -86,7 +86,8 @@ def read_manifest(path: Path) -> dict:
         study["mutations"] = base_dir / study["mutations"]
         study["samples"] = base_dir / study["samples"]
 
-    manifest["expected_output"] = base_dir / manifest["expected_output"]
+    if "expected_output" in manifest:
+        manifest["expected_output"] = base_dir / manifest["expected_output"]
     return manifest
 
 
