@@ -37,7 +37,7 @@ OUT = "prepared"
 # ---------------------------------------------------------------------------
 rule all:
     input:
-        f"{OUT}/manifest.json"
+        f"{OUT}/atlas.tsv"
 
 
 # ---------------------------------------------------------------------------
@@ -331,3 +331,13 @@ rule manifest:
         with open(output[0], "w") as f:
             json.dump(manifest, f, indent=2)
             f.write("\n")
+
+
+rule collate:
+    """Run CMA collation across all studies to produce the final atlas TSV."""
+    input:
+        f"{OUT}/manifest.json",
+    output:
+        f"{OUT}/atlas.tsv",
+    shell:
+        "cma collate --manifest {input} --output {output}"
