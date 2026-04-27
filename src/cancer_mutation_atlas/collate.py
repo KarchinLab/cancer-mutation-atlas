@@ -20,6 +20,7 @@ from cancer_mutation_atlas.model import (
     Sample,
     SampleVariantDistribution,
     StudyStats,
+    TmbDistribution,
     TopVariantEntry,
     UncoveredVariant,
     Variant,
@@ -31,6 +32,19 @@ _TOP_N_ONCOTREE = 20
 _TOP_ONCOTREE_TYPES = 5
 
 _TRANSITIONS = frozenset({("A", "G"), ("G", "A"), ("C", "T"), ("T", "C")})
+
+_WILSON_Z = 1.96  # 95% CI
+
+
+def _wilson_lower(k: int, n: int) -> float:
+    """Lower bound of the Wilson score confidence interval for k successes in n trials."""
+    if n == 0:
+        return 0.0
+    p = k / n
+    z2 = _WILSON_Z * _WILSON_Z
+    return (p + z2 / (2 * n) - _WILSON_Z * (p * (1 - p) / n + z2 / (4 * n * n)) ** 0.5) / (
+        1 + z2 / n
+    )
 
 
 def _classify_variant(ref: str, alt: str) -> tuple[str, bool | None]:
@@ -94,6 +108,28 @@ def _sample_variant_distribution(
         p95=_pct(0.95),
         max=s[-1],
     )
+
+def _tmb_distribution(values: list[float]) -> TmbDistribution | None:
+    """Compute muts/Mb distribution summary from per-sample TMB values."""
+    if not values:
+        return None
+    s = sorted(values)
+    n = len(s)
+
+    def _pct(p: float) -> float:
+        return s[max(0, min(n - 1, int(n * p)))]
+
+    return TmbDistribution(
+        n_samples=n,
+        min=s[0],
+        p25=_pct(0.25),
+        median=float(statistics.median(s)),
+        mean=statistics.mean(s),
+        p75=_pct(0.75),
+        p95=_pct(0.95),
+        max=s[-1],
+    )
+
 
 logger = logging.getLogger(__name__)
 
@@ -282,6 +318,14 @@ def collate(
 
     coverage_bp = itc.coverage_bp_by_study()
 
+    study_sample_tmbs: dict[str, list[float]] = defaultdict(list)
+    for sid, info in itc.sample_metadata.items():
+        bp = coverage_bp.get(info.study, 0)
+        if bp > 0:
+            study_sample_tmbs[info.study].append(
+                sample_covered_count.get(sid, 0) / (bp / 1_000_000)
+            )
+
     all_study_names = set(study_sample_totals) | set(study_mutation_records)
     per_study: dict[str, StudyStats] = {}
     for study_name in sorted(all_study_names):
@@ -300,6 +344,7 @@ def collate(
             covered_unique_variants=len(covered_v),
             coverage_bp=coverage_bp.get(study_name, 0),
             variant_types=_compute_variant_types((v.ref, v.alt) for v in covered_v),
+            tmb_per_mb=_tmb_distribution(study_sample_tmbs.get(study_name, [])),
         )
 
     # Distribution of covered variants per sample (all registered samples)
@@ -325,7 +370,7 @@ def collate(
         for r in heapq.nlargest(
             _TOP_N_GLOBAL,
             rows,
-            key=lambda r: sum(r.study_variant_counts) / max(sum(r.study_sample_counts), 1),
+            key=lambda r: _wilson_lower(sum(r.study_variant_counts), sum(r.study_sample_counts)),
         )
     ]
 
@@ -335,12 +380,12 @@ def collate(
     )[:_TOP_ONCOTREE_TYPES]
     top_oncotree_set = set(top_oncotree)
 
-    # Collect (fraction, carrier_count, covered_samples, row) per oncotree type
+    # Collect (wilson_lower, carrier_count, covered_samples, row) per oncotree type
     oncotree_candidates: dict[str, list[tuple[float, int, int, OutputRow]]] = defaultdict(list)
     for row in rows:
         for t, vc, sc in zip(row.oncotree_types, row.oncotree_variant_counts, row.oncotree_sample_counts):
             if t in top_oncotree_set and sc > 0:
-                oncotree_candidates[t].append((vc / sc, vc, sc, row))
+                oncotree_candidates[t].append((_wilson_lower(vc, sc), vc, sc, row))
 
     top_variants_by_oncotree: dict[str, list[TopVariantEntry]] = {
         t: [

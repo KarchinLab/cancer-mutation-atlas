@@ -33,6 +33,11 @@ def _cmd_collate(args: argparse.Namespace) -> None:
         write_stats(args.stats, stats)
         logging.info("Wrote QC stats to %s", args.stats)
 
+    if args.report:
+        from cancer_mutation_atlas.report import generate_report
+        generate_report(stats, args.report)
+        logging.info("Wrote QC report to %s", args.report)
+
 
 def _cmd_vcf2mutations(args: argparse.Namespace) -> None:
     vcf_paths = [Path(p) for p in args.vcfs]
@@ -79,6 +84,12 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         default=None,
         help="Optional path for a JSON file of QC statistics.",
+    )
+    p_collate.add_argument(
+        "--report",
+        type=Path,
+        default=None,
+        help="Optional path for a self-contained HTML QC report.",
     )
     p_collate.set_defaults(func=_cmd_collate)
 

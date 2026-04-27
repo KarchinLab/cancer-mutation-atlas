@@ -114,6 +114,20 @@ class SampleVariantDistribution:
 
 
 @dataclass
+class TmbDistribution:
+    """Distribution of mutations-per-megabase across samples within a study."""
+
+    n_samples: int
+    min: float
+    p25: float
+    median: float
+    mean: float
+    p75: float
+    p95: float
+    max: float
+
+
+@dataclass
 class StudyStats:
     """Per-study QC statistics."""
 
@@ -125,6 +139,7 @@ class StudyStats:
     covered_unique_variants: int
     coverage_bp: int
     variant_types: VariantTypeStats = field(default_factory=VariantTypeStats)
+    tmb_per_mb: TmbDistribution | None = field(default=None)
 
 
 @dataclass
