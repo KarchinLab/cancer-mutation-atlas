@@ -23,7 +23,8 @@ def load_studies(manifest_path: Path) -> tuple[IntervalTreeCounts, list[Mutation
     itc = IntervalTreeCounts()
     all_mutations: list[Mutation] = []
 
-    for study in manifest["studies"]:
+    for i, study in enumerate(manifest["studies"], 1):
+        logger.info("Loading study %d/%d: %s", i, len(manifest["studies"]), study["mutations"])
         coverage_panel_col: int | None = study.get("coverage_panel_col")
         sample_panel_col: str | None = study.get("sample_panel_col")
         mutations = read_mutations(study["mutations"])
@@ -98,8 +99,12 @@ def collate(
         variant_carriers[m.variant_key()].add(m.sample)
 
     rows: list[OutputRow] = []
+    total = len(variant_carriers)
+    log_interval = 500_000
 
-    for key in sorted(variant_carriers, key=lambda v: (v.contig, v.start, v.ref, v.alt)):
+    for i, key in enumerate(sorted(variant_carriers, key=lambda v: (v.contig, v.start, v.ref, v.alt))):
+        if i > 0 and i % log_interval == 0:
+            logger.info("Collating variants: %d / %d (%.0f%%)", i, total, 100 * i / total)
         contig, start, ref, alt = key.contig, key.start, key.ref, key.alt
         carriers = variant_carriers[key]
 

@@ -92,7 +92,8 @@ def main(argv: list[str] | None = None) -> None:
 
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(levelname)s: %(message)s",
+        format="%(asctime)s %(levelname)s: %(message)s",
+        datefmt="%H:%M:%S",
     )
 
     args.func(args)
