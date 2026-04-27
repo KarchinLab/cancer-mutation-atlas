@@ -85,10 +85,8 @@ class _CoverageIndex:
     once at build time.  Point queries run in O(log B) via bisect, with no
     per-query iteration over intervals or dict accumulation.
 
-    The intervaltree library degrades to O(N) per query when multiple intervals
-    share identical (begin, end) coordinates — common in GENIE panel data where
-    many panels cover the same canonical exon boundaries.  This class avoids
-    that entirely.
+    avoids the O(N) degradation that occurs when many intervals share identical
+    (begin, end) coordinates — common in GENIE panel data.
     """
 
     __slots__ = ("_bp", "_agg", "_groups")
@@ -162,7 +160,7 @@ class _CoverageIndex:
         return cls(breakpoints, aggs, groups)
 
 
-class IntervalTreeCounts:
+class CoverageIndex:
     """Coverage index mapping genomic positions to covered samples.
 
     All coordinates are 0-based half-open (BED convention).

@@ -7,7 +7,7 @@ authors = [
     { name = "Charlie Vaske", email = "charlie@seavaske.com" }
 ]
 requires-python = ">=3.9"
-dependencies = ["intervaltree"]
+dependencies = []
 
 [project.scripts]
 cma = "cancer_mutation_atlas.cli:main"

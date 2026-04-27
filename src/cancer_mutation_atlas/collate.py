@@ -9,19 +9,19 @@ from pathlib import Path
 from typing import Any
 
 from cancer_mutation_atlas.io import read_coverage, read_manifest, read_mutations, read_samples
-from cancer_mutation_atlas.model import Interval, IntervalTreeCounts, Mutation, OutputRow, Sample, Variant
+from cancer_mutation_atlas.model import CoverageIndex, Interval, Mutation, OutputRow, Sample, Variant
 
 logger = logging.getLogger(__name__)
 
 
-def load_studies(manifest_path: Path) -> tuple[IntervalTreeCounts, list[Mutation]]:
+def load_studies(manifest_path: Path) -> tuple[CoverageIndex, list[Mutation]]:
     """Load all studies from a manifest file.
 
     Returns:
-        A tuple of (IntervalTreeCounts, all_mutations).
+        A tuple of (CoverageIndex, all_mutations).
     """
     manifest = read_manifest(manifest_path)
-    itc = IntervalTreeCounts()
+    itc = CoverageIndex()
     all_mutations: list[Mutation] = []
 
     for i, study in enumerate(manifest["studies"], 1):
@@ -42,7 +42,7 @@ def load_studies(manifest_path: Path) -> tuple[IntervalTreeCounts, list[Mutation
 
 
 def _add_panelled_study(
-    itc: IntervalTreeCounts,
+    itc: CoverageIndex,
     study: dict[str, Any],
     coverage_panel_col: int,
     sample_panel_col: str,
@@ -86,7 +86,7 @@ def _add_panelled_study(
 
 
 def collate(
-    itc: IntervalTreeCounts,
+    itc: CoverageIndex,
     mutations: list[Mutation],
 ) -> list[OutputRow]:
     """Aggregate mutations into output rows.

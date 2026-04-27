@@ -2,12 +2,12 @@
 
 import pytest
 
-from cancer_mutation_atlas.model import Interval, IntervalTreeCounts, Sample
+from cancer_mutation_atlas.model import Interval, CoverageIndex, Sample
 
 
-def make_itc() -> IntervalTreeCounts:
-    """Build a small IntervalTreeCounts for testing."""
-    itc = IntervalTreeCounts()
+def make_itc() -> CoverageIndex:
+    """Build a small CoverageIndex for testing."""
+    itc = CoverageIndex()
     itc.add_study(
         samples=[Sample("S1", "LUAD", "Study1"), Sample("S2", "COAD", "Study1")],
         intervals=[Interval("chr1", 100, 200)],
