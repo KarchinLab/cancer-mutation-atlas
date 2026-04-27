@@ -236,18 +236,57 @@ rule rebc_samples:
         }).to_csv(output[0], sep="\t", index=False)
 
 
-# --- Coverage: WGS placeholder --------------------------------------------
-# TODO: Generate whole-genome coverage BED for hg38.
-# Options:
-#   - Download hg38 chrom sizes from UCSC, subtract gap regions
-#   - Use only autosomes + X/Y (exclude alt/random/Un contigs)
+# --- Coverage: hg38 whole-genome minus UCSC gaps --------------------------
 
 rule rebc_coverage:
-    """Placeholder: generate WGS coverage BED from hg38 chromosome sizes."""
+    """WGS coverage BED: hg38 autosomes + X/Y minus UCSC assembly gap regions."""
     output:
         f"{OUT}/REBC/coverage.bed",
-    shell:
-        'echo "ERROR: REBC WGS coverage.bed not yet implemented" >&2 && false'
+    run:
+        import urllib.request, gzip
+        from collections import defaultdict
+
+        STANDARD = {f"chr{i}" for i in range(1, 23)} | {"chrX", "chrY"}
+
+        def chrom_key(c):
+            n = c[3:]  # strip "chr"
+            return (0, int(n), "") if n.isdigit() else (1, 0, n)
+
+        with urllib.request.urlopen(
+            "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes"
+        ) as r:
+            chrom_sizes = {}
+            for line in r.read().decode().splitlines():
+                chrom, size = line.split()
+                if chrom in STANDARD:
+                    chrom_sizes[chrom] = int(size)
+
+        gaps = defaultdict(list)
+        with urllib.request.urlopen(
+            "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/gap.txt.gz"
+        ) as r:
+            for line in gzip.decompress(r.read()).decode().splitlines():
+                fields = line.split("\t")
+                chrom, start, end = fields[1], int(fields[2]), int(fields[3])
+                if chrom in STANDARD:
+                    gaps[chrom].append((start, end))
+
+        with open(output[0], "w") as f:
+            for chrom in sorted(chrom_sizes, key=chrom_key):
+                regions = [(0, chrom_sizes[chrom])]
+                for gstart, gend in sorted(gaps[chrom]):
+                    clipped = []
+                    for rstart, rend in regions:
+                        if gend <= rstart or gstart >= rend:
+                            clipped.append((rstart, rend))
+                        else:
+                            if rstart < gstart:
+                                clipped.append((rstart, gstart))
+                            if gend < rend:
+                                clipped.append((gend, rend))
+                    regions = clipped
+                for start, end in regions:
+                    f.write(f"{chrom}\t{start}\t{end}\n")
 
 
 # ===========================================================================
