@@ -105,28 +105,11 @@ def collate(
 
         # Convert VCF 1-based to BED 0-based for interval tree query
         bed_pos = start - 1
-        covered_samples = itc.samples_at(contig, bed_pos)
 
-        # Aggregate by OncoTree type
-        oncotree_variant: dict[str, int] = defaultdict(int)
-        oncotree_total: dict[str, int] = defaultdict(int)
-        for sample_id in covered_samples:
-            meta = itc.get_metadata(sample_id)
-            oncotree_total[meta.oncotree] += 1
-            if sample_id in carriers:
-                oncotree_variant[meta.oncotree] += 1
+        # Pre-aggregated totals: O(intervals_at_position), not O(samples_at_position)
+        oncotree_total, study_total = itc.aggregate_at(contig, bed_pos)
 
-        # Aggregate by study
-        study_variant: dict[str, int] = defaultdict(int)
-        study_total: dict[str, int] = defaultdict(int)
-        for sample_id in covered_samples:
-            meta = itc.get_metadata(sample_id)
-            study_total[meta.study] += 1
-            if sample_id in carriers:
-                study_variant[meta.study] += 1
-
-        # Skip variants with no covered samples (outside all coverage regions)
-        if not covered_samples:
+        if not study_total:
             logger.warning(
                 "Skipping variant %s:%d %s>%s — no samples have coverage at this position",
                 contig,
@@ -135,6 +118,15 @@ def collate(
                 alt,
             )
             continue
+
+        # Count carrier contributions — iterate only carriers (typically 1–5 per variant)
+        oncotree_variant: dict[str, int] = defaultdict(int)
+        study_variant: dict[str, int] = defaultdict(int)
+        for sample_id in carriers:
+            if itc.is_covered(sample_id, contig, bed_pos):
+                meta = itc.get_metadata(sample_id)
+                oncotree_variant[meta.oncotree] += 1
+                study_variant[meta.study] += 1
 
         # Only include OncoTree types with at least one carrier
         oncotree_labels = sorted(t for t in oncotree_variant if oncotree_variant[t] > 0)
