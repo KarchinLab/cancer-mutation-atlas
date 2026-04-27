@@ -179,9 +179,10 @@ rule rebc_metadata:
         manifest=f"{MANIFEST_DIR}/gdc_manifest.REBC.txt",
         mapping=ancient(f"{workflow.basedir}/oncotree_mapping.REBC.csv"),
     output:
-        f"{METADATA_DIR}/metadata.REBC.txt",
+        metadata=f"{METADATA_DIR}/metadata.REBC.txt",
+        dropped=f"{METADATA_DIR}/dropped.REBC.csv",
     shell:
-        "python {SCRIPTS}/gdc-uuid-oncotree.py {input.manifest} {output} {input.mapping}"
+        "python {SCRIPTS}/gdc-uuid-oncotree.py {input.manifest} {output.metadata} {input.mapping} {output.dropped}"
 
 
 # --- Filter for MuTect2 raw SNV VCFs --------------------------------------

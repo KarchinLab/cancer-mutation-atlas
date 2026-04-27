@@ -45,20 +45,25 @@ for i in range(0, len(file_ids), 500):
             })
 
 df = pd.DataFrame(rows)
+dropped = []
 
 # Drop files with no case/diagnosis metadata in GDC
 no_diag = df["primary_diagnosis"].isna() & df["primary_site"].isna()
 if no_diag.any():
-    print(f"WARNING: dropping {no_diag.sum()} file(s) with no diagnosis metadata in GDC:", file=sys.stderr)
-    print(df.loc[no_diag, ["file_id", "file_name"]].to_string(index=False), file=sys.stderr)
+    print(f"WARNING: dropping {no_diag.sum()} file(s) with no diagnosis metadata in GDC", file=sys.stderr)
+    dropped.append(df.loc[no_diag].assign(reason="no_diagnosis_metadata"))
     df = df[~no_diag]
 
 # Drop files with no submitter_id (would produce anonymous samples downstream)
 no_id = df["submitter_id"].isna()
 if no_id.any():
-    print(f"WARNING: dropping {no_id.sum()} file(s) with no submitter_id in GDC:", file=sys.stderr)
-    print(df.loc[no_id, ["file_id", "file_name"]].to_string(index=False), file=sys.stderr)
+    print(f"WARNING: dropping {no_id.sum()} file(s) with no submitter_id in GDC", file=sys.stderr)
+    dropped.append(df.loc[no_id].assign(reason="no_submitter_id"))
     df = df[~no_id]
+
+if len(sys.argv) > 4:
+    log = pd.concat(dropped) if dropped else pd.DataFrame(columns=[*df.columns, "reason"])
+    log.to_csv(sys.argv[4], index=False)
 
 # Fallback 1: query GDC cases API for case_ids still missing oncotree_id
 missing = df["oncotree_code"].isna()
