@@ -174,11 +174,11 @@ rule rebc_metadata:
     """Query GDC API for file metadata and map disease types to OncoTree."""
     input:
         manifest=f"{MANIFEST_DIR}/gdc_manifest.REBC.txt",
-        oncotree=f"{OUT}/oncotree.json",
+        mapping=ancient(f"{workflow.basedir}/oncotree_mapping.REBC.csv"),
     output:
         f"{METADATA_DIR}/metadata.REBC.txt",
     shell:
-        "scripts/gdc-uuid-oncotree.py {input.manifest} {output} {input.oncotree}"
+        "python scripts/gdc-uuid-oncotree.py {input.manifest} {output} {input.mapping}"
 
 
 # --- Filter for MuTect2 raw SNV VCFs --------------------------------------
