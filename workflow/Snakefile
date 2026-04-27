@@ -11,7 +11,10 @@ Usage (from the repo root):
   snakemake --snakefile workflow/Snakefile --config base_dir=/other/path
 """
 
+from pathlib import Path
 import pandas as pd
+
+SCRIPTS = Path(workflow.basedir).parent / "scripts"
 
 # ---------------------------------------------------------------------------
 # Config
@@ -178,7 +181,7 @@ rule rebc_metadata:
     output:
         f"{METADATA_DIR}/metadata.REBC.txt",
     shell:
-        "python scripts/gdc-uuid-oncotree.py {input.manifest} {output} {input.mapping}"
+        "python {SCRIPTS}/gdc-uuid-oncotree.py {input.manifest} {output} {input.mapping}"
 
 
 # --- Filter for MuTect2 raw SNV VCFs --------------------------------------
