@@ -6,7 +6,7 @@ import csv
 import json
 from pathlib import Path
 
-from cancer_mutation_atlas.model import Interval, Mutation, OutputRow, Sample
+from cancer_mutation_atlas.model import Interval, Mutation, OutputRow, Sample, UncoveredVariant
 
 
 def read_coverage(path: Path, panel_col: int | None = None) -> list[Interval]:
@@ -86,7 +86,8 @@ def read_manifest(path: Path) -> dict:
         study["mutations"] = base_dir / study["mutations"]
         study["samples"] = base_dir / study["samples"]
 
-    manifest["expected_output"] = base_dir / manifest["expected_output"]
+    if "expected_output" in manifest:
+        manifest["expected_output"] = base_dir / manifest["expected_output"]
     return manifest
 
 
@@ -102,6 +103,15 @@ OUTPUT_HEADER = [
     "study_variant_counts",
     "study_sample_counts",
 ]
+
+
+def write_uncovered(path: Path, variants: list[UncoveredVariant]) -> None:
+    """Write uncovered variants (no carrier within any coverage region) as TSV."""
+    with open(path, "w", newline="") as f:
+        writer = csv.writer(f, delimiter="\t", lineterminator="\n")
+        writer.writerow(["contig", "start", "ref", "alt", "carriers"])
+        for v in variants:
+            writer.writerow([v.contig, v.start, v.ref, v.alt, ",".join(sorted(v.carriers))])
 
 
 def write_output(path: Path, rows: list[OutputRow]) -> None:

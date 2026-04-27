@@ -4,7 +4,7 @@ Each subdirectory is a test instance containing input studies and an expected ou
 
 ## Structure
 
-```
+```text
 <instance>/
   manifest.json
   expected_output.tsv

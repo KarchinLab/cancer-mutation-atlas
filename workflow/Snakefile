@@ -1,0 +1,344 @@
+"""
+Snakefile — convert downloaded study data into CMA collate format.
+
+Studies:
+  1. AACR-GENIE  (MAF + panel coverage + clinical samples, hg19 → hg38 liftover)
+  2. REBC         (GDC MuTect2 VCFs + metadata API, hg38 native, WGS)
+
+Usage (from the repo root):
+  snakemake --snakefile workflow/Snakefile -n                # dry run
+  snakemake --snakefile workflow/Snakefile -j4               # run with 4 cores
+  snakemake --snakefile workflow/Snakefile --config base_dir=/other/path
+"""
+
+from pathlib import Path
+import pandas as pd
+
+SCRIPTS = Path(workflow.basedir).parent / "scripts"
+
+# ---------------------------------------------------------------------------
+# Config
+# ---------------------------------------------------------------------------
+configfile: "config.yaml"
+
+BASE           = config["base_dir"]
+LIFTOVER_BIN   = f"{BASE}/{config['liftover_bin']}"
+LIFTOVER_CHAIN = f"{BASE}/{config['liftover_chain']}"
+
+GENIE_DIR      = f"{BASE}/data/AACR_genie"
+REBC_DATA_DIR  = f"{BASE}/data/REBC"
+MANIFEST_DIR   = f"{BASE}/Manifests"
+METADATA_DIR   = f"{BASE}/Metadata"
+
+OUT = "prepared"
+
+# ---------------------------------------------------------------------------
+# Top-level target
+# ---------------------------------------------------------------------------
+rule all:
+    input:
+        f"{OUT}/atlas.tsv"
+
+
+# ---------------------------------------------------------------------------
+# Shared resources
+# ---------------------------------------------------------------------------
+
+rule oncotree:
+    """Download the OncoTree tumor type taxonomy from MSK."""
+    output:
+        f"{OUT}/oncotree.json",
+    shell:
+        'curl -fSs "https://oncotree.mskcc.org/api/tumorTypes" -o {output}'
+
+
+# ===========================================================================
+# Study 1: AACR-GENIE (hg19 input — requires liftover)
+# ===========================================================================
+
+# --- Mutations: extract from MAF, liftover hg19 → hg38 --------------------
+
+rule genie_mutations_hg19:
+    """Extract contig/start/ref/alt/sample from GENIE MAF into a BED for
+    liftOver (0-based) plus a sidecar with allele metadata keyed by line."""
+    input:
+        maf=f"{GENIE_DIR}/data_mutations_extended.txt",
+    output:
+        bed=temp(f"{OUT}/AACR_genie/mutations_hg19.bed"),
+        meta=temp(f"{OUT}/AACR_genie/mutations_hg19.meta.tsv"),
+    run:
+        df = pd.read_csv(input.maf, sep="\t", dtype=str)
+        with open(output.bed, "w") as bed_f, open(output.meta, "w") as meta_f:
+            for i, row in df.iterrows():
+                chrom = f"chr{row['Chromosome']}"
+                pos1 = int(row["Start_Position"])  # 1-based
+                bed_f.write(f"{chrom}\t{pos1 - 1}\t{pos1}\t{i}\n")
+                meta_f.write(
+                    f"{i}\t{row['Reference_Allele']}\t"
+                    f"{row['Tumor_Seq_Allele2']}\t"
+                    f"{row['Tumor_Sample_Barcode']}\n"
+                )
+
+
+rule genie_liftover_mutations:
+    """Lift mutation positions from hg19 to hg38."""
+    input:
+        bed=f"{OUT}/AACR_genie/mutations_hg19.bed",
+        chain=LIFTOVER_CHAIN,
+    output:
+        mapped=temp(f"{OUT}/AACR_genie/mutations_hg38.bed"),
+        unmapped=temp(f"{OUT}/AACR_genie/mutations_unmapped.bed"),
+    shell:
+        "{LIFTOVER_BIN} {input.bed} {input.chain} {output.mapped} {output.unmapped}"
+
+
+rule genie_mutations_tsv:
+    """Rejoin lifted coordinates with allele metadata to produce CMA
+    mutations.tsv (1-based, hg38)."""
+    input:
+        bed=f"{OUT}/AACR_genie/mutations_hg38.bed",
+        meta=f"{OUT}/AACR_genie/mutations_hg19.meta.tsv",
+    output:
+        f"{OUT}/AACR_genie/mutations.tsv",
+    run:
+        lifted = pd.read_csv(
+            input.bed, sep="\t", header=None,
+            names=["contig", "start0", "end", "line_id"],
+        )
+        meta = pd.read_csv(
+            input.meta, sep="\t", header=None,
+            names=["line_id", "ref", "alt", "sample"],
+        )
+        merged = lifted.merge(meta, on="line_id")
+        merged["start"] = merged["start0"] + 1  # back to 1-based
+        merged[["contig", "start", "ref", "alt", "sample"]].to_csv(
+            output[0], sep="\t", index=False,
+        )
+
+
+# --- Coverage: filter includeInPanel, chr-prefix, liftover -----------------
+
+rule genie_coverage_hg19:
+    """Convert GENIE genomic_information.txt to BED4 (chrom, start0, end,
+    panel) filtered to includeInPanel == True."""
+    input:
+        f"{GENIE_DIR}/genomic_information.txt",
+    output:
+        temp(f"{OUT}/AACR_genie/coverage_hg19.bed"),
+    run:
+        df = pd.read_csv(input[0], sep="\t", dtype=str)
+        df = df[df["includeInPanel"].str.strip().str.lower() == "true"]
+        # Convert to BED 0-based coordinates
+        df["start0"] = df["Start_Position"].astype(int) - 1
+        df["chrom"] = "chr" + df["Chromosome"].astype(str)
+        df[["chrom", "start0", "End_Position", "SEQ_ASSAY_ID"]].to_csv(
+            output[0], sep="\t", index=False, header=False,
+        )
+
+
+rule genie_liftover_coverage:
+    """Lift coverage intervals from hg19 to hg38.
+    liftOver preserves the 4th column (panel name) in BED4."""
+    input:
+        bed=f"{OUT}/AACR_genie/coverage_hg19.bed",
+        chain=LIFTOVER_CHAIN,
+    output:
+        mapped=f"{OUT}/AACR_genie/coverage.bed",
+        unmapped=temp(f"{OUT}/AACR_genie/coverage_unmapped.bed"),
+    shell:
+        "{LIFTOVER_BIN} {input.bed} {input.chain} {output.mapped} {output.unmapped}"
+
+
+# --- Samples: skip comment lines, extract columns -------------------------
+
+rule genie_samples:
+    """Convert GENIE clinical sample file to CMA samples.tsv with panel."""
+    input:
+        f"{GENIE_DIR}/data_clinical_sample.txt",
+    output:
+        f"{OUT}/AACR_genie/samples.tsv",
+    run:
+        df = pd.read_csv(input[0], sep="\t", comment="#")
+        pd.DataFrame({
+            "sample": df["SAMPLE_ID"],
+            "oncotree": df["ONCOTREE_CODE"],
+            "study": "AACR_genie",
+            "panel": df["SEQ_ASSAY_ID"],
+        }).to_csv(output[0], sep="\t", index=False)
+
+
+# ===========================================================================
+# Study 2: REBC (hg38 native, WGS)
+# ===========================================================================
+
+# --- Metadata: query GDC API, annotate oncotree codes ---------------------
+
+rule rebc_metadata:
+    """Query GDC API for file metadata and map disease types to OncoTree."""
+    input:
+        manifest=f"{MANIFEST_DIR}/gdc_manifest.REBC.txt",
+        mapping=ancient(f"{workflow.basedir}/oncotree_mapping.REBC.csv"),
+    output:
+        metadata=f"{METADATA_DIR}/metadata.REBC.txt",
+        dropped=f"{METADATA_DIR}/dropped.REBC.csv",
+    shell:
+        "python {SCRIPTS}/gdc-uuid-oncotree.py {input.manifest} {output.metadata} {input.mapping} {output.dropped}"
+
+
+# --- Filter for MuTect2 raw SNV VCFs --------------------------------------
+
+rule rebc_mutect2_list:
+    """Filter metadata to GATK4 MuTect2 raw somatic mutation rows."""
+    input:
+        f"{METADATA_DIR}/metadata.REBC.txt",
+    output:
+        f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
+    shell:
+        r"""awk -F, '$3 == "GATK4 MuTect2" && $4 == "Raw Simple Somatic Mutation"' {input} > {output}"""
+
+
+# --- Mutations: run cma vcf2mutations on downloaded VCFs -------------------
+
+rule rebc_mutations:
+    """Convert MuTect2 VCFs to CMA mutations.tsv.
+    VCF paths: {REBC_DATA_DIR}/<uuid>/<filename> from the filtered CSV."""
+    input:
+        csv=f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
+    output:
+        f"{OUT}/REBC/mutations.tsv",
+    run:
+        df = pd.read_csv(input.csv, header=None)
+        vcf_paths = [
+            f"{REBC_DATA_DIR}/{row.iloc[0]}/{row.iloc[1]}"
+            for _, row in df.iterrows()
+        ]
+        shell(
+            "cma vcf2mutations --output {output} --min-tumor-ad 5 "
+            + " ".join(f"'{p}'" for p in vcf_paths)
+        )
+
+
+# --- Samples: derive from metadata ----------------------------------------
+
+rule rebc_samples:
+    """Build CMA samples.tsv from metadata (one row per unique submitter_id)."""
+    input:
+        f"{METADATA_DIR}/metadata.REBC.txt",
+    output:
+        f"{OUT}/REBC/samples.tsv",
+    run:
+        df = pd.read_csv(input[0])
+        samples = df.drop_duplicates(subset="submitter_id")
+        pd.DataFrame({
+            "sample": samples["submitter_id"],
+            "oncotree": samples["oncotree_code"],
+            "study": "REBC",
+        }).to_csv(output[0], sep="\t", index=False)
+
+
+# --- Coverage: hg38 whole-genome minus UCSC gaps --------------------------
+
+rule rebc_coverage:
+    """WGS coverage BED: hg38 autosomes + X/Y minus UCSC assembly gap regions."""
+    output:
+        f"{OUT}/REBC/coverage.bed",
+    run:
+        import urllib.request, gzip
+        from collections import defaultdict
+
+        STANDARD = {f"chr{i}" for i in range(1, 23)} | {"chrX", "chrY"}
+
+        def chrom_key(c):
+            n = c[3:]  # strip "chr"
+            return (0, int(n), "") if n.isdigit() else (1, 0, n)
+
+        with urllib.request.urlopen(
+            "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.chrom.sizes"
+        ) as r:
+            chrom_sizes = {}
+            for line in r.read().decode().splitlines():
+                chrom, size = line.split()
+                if chrom in STANDARD:
+                    chrom_sizes[chrom] = int(size)
+
+        gaps = defaultdict(list)
+        with urllib.request.urlopen(
+            "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/gap.txt.gz"
+        ) as r:
+            for line in gzip.decompress(r.read()).decode().splitlines():
+                fields = line.split("\t")
+                chrom, start, end = fields[1], int(fields[2]), int(fields[3])
+                if chrom in STANDARD:
+                    gaps[chrom].append((start, end))
+
+        with open(output[0], "w") as f:
+            for chrom in sorted(chrom_sizes, key=chrom_key):
+                regions = [(0, chrom_sizes[chrom])]
+                for gstart, gend in sorted(gaps[chrom]):
+                    clipped = []
+                    for rstart, rend in regions:
+                        if gend <= rstart or gstart >= rend:
+                            clipped.append((rstart, rend))
+                        else:
+                            if rstart < gstart:
+                                clipped.append((rstart, gstart))
+                            if gend < rend:
+                                clipped.append((gend, rend))
+                    regions = clipped
+                for start, end in regions:
+                    f.write(f"{chrom}\t{start}\t{end}\n")
+
+
+# ===========================================================================
+# Manifest: tie all studies together
+# ===========================================================================
+
+rule manifest:
+    """Generate the CMA manifest.json pointing at all prepared study files."""
+    input:
+        # AACR-GENIE
+        f"{OUT}/AACR_genie/mutations.tsv",
+        f"{OUT}/AACR_genie/coverage.bed",
+        f"{OUT}/AACR_genie/samples.tsv",
+        # REBC
+        f"{OUT}/REBC/mutations.tsv",
+        f"{OUT}/REBC/coverage.bed",
+        f"{OUT}/REBC/samples.tsv",
+    output:
+        f"{OUT}/manifest.json",
+    run:
+        import json
+        manifest = {
+            "name": "cancer-mutation-atlas",
+            "description": "Multi-study mutation atlas",
+            "studies": [
+                {
+                    "name": "AACR_genie",
+                    "mutations": "AACR_genie/mutations.tsv",
+                    "coverage": "AACR_genie/coverage.bed",
+                    "samples": "AACR_genie/samples.tsv",
+                    "coverage_panel_col": 3,
+                    "sample_panel_col": "panel",
+                },
+                {
+                    "name": "REBC",
+                    "mutations": "REBC/mutations.tsv",
+                    "coverage": "REBC/coverage.bed",
+                    "samples": "REBC/samples.tsv",
+                },
+            ],
+        }
+        with open(output[0], "w") as f:
+            json.dump(manifest, f, indent=2)
+            f.write("\n")
+
+
+rule collate:
+    """Run CMA collation across all studies to produce the final atlas TSV."""
+    input:
+        f"{OUT}/manifest.json",
+    output:
+        atlas=f"{OUT}/atlas.tsv",
+        uncovered=f"{OUT}/uncovered.tsv",
+    shell:
+        "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered}"

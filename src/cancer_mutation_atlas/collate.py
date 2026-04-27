@@ -4,26 +4,28 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from operator import attrgetter
 from pathlib import Path
 from typing import Any
 
 from cancer_mutation_atlas.io import read_coverage, read_manifest, read_mutations, read_samples
-from cancer_mutation_atlas.model import Interval, IntervalTreeCounts, Mutation, OutputRow, Sample, Variant
+from cancer_mutation_atlas.model import CoverageIndex, Interval, Mutation, OutputRow, Sample, UncoveredVariant, Variant
 
 logger = logging.getLogger(__name__)
 
 
-def load_studies(manifest_path: Path) -> tuple[IntervalTreeCounts, list[Mutation]]:
+def load_studies(manifest_path: Path) -> tuple[CoverageIndex, list[Mutation]]:
     """Load all studies from a manifest file.
 
     Returns:
-        A tuple of (IntervalTreeCounts, all_mutations).
+        A tuple of (CoverageIndex, all_mutations).
     """
     manifest = read_manifest(manifest_path)
-    itc = IntervalTreeCounts()
+    itc = CoverageIndex()
     all_mutations: list[Mutation] = []
 
-    for study in manifest["studies"]:
+    for i, study in enumerate(manifest["studies"], 1):
+        logger.info("Loading study %d/%d: %s", i, len(manifest["studies"]), study["mutations"])
         coverage_panel_col: int | None = study.get("coverage_panel_col")
         sample_panel_col: str | None = study.get("sample_panel_col")
         mutations = read_mutations(study["mutations"])
@@ -40,7 +42,7 @@ def load_studies(manifest_path: Path) -> tuple[IntervalTreeCounts, list[Mutation
 
 
 def _add_panelled_study(
-    itc: IntervalTreeCounts,
+    itc: CoverageIndex,
     study: dict[str, Any],
     coverage_panel_col: int,
     sample_panel_col: str,
@@ -84,9 +86,9 @@ def _add_panelled_study(
 
 
 def collate(
-    itc: IntervalTreeCounts,
+    itc: CoverageIndex,
     mutations: list[Mutation],
-) -> list[OutputRow]:
+) -> tuple[list[OutputRow], list[UncoveredVariant]]:
     """Aggregate mutations into output rows.
 
     Returns:
@@ -98,42 +100,53 @@ def collate(
         variant_carriers[m.variant_key()].add(m.sample)
 
     rows: list[OutputRow] = []
+    uncovered: list[UncoveredVariant] = []
+    total = len(variant_carriers)
+    log_interval = 500_000
 
-    for key in sorted(variant_carriers, key=lambda v: (v.contig, v.start, v.ref, v.alt)):
+    # attrgetter is C-implemented and faster than a lambda for the sort key
+    _sort_key = attrgetter("contig", "start", "ref", "alt")
+
+    # Cache the last query_at result so variants at the same position
+    # (multi-allelic sites) skip the bisect lookup entirely.
+    _last_bed_key: tuple[str, int] | None = None
+    _last_agg: tuple | None = None
+
+    for i, key in enumerate(sorted(variant_carriers, key=_sort_key)):
+        if i > 0 and i % log_interval == 0:
+            logger.info("Collating variants: %d / %d (%.0f%%)", i, total, 100 * i / total)
         contig, start, ref, alt = key.contig, key.start, key.ref, key.alt
         carriers = variant_carriers[key]
 
         # Convert VCF 1-based to BED 0-based for interval tree query
         bed_pos = start - 1
-        covered_samples = itc.samples_at(contig, bed_pos)
 
-        # Aggregate by OncoTree type
+        # One O(log B) bisect query per unique position; cache across same-position
+        # variants (multi-allelic sites) so we never query the same position twice.
+        bed_key = (contig, bed_pos)
+        if bed_key != _last_bed_key:
+            _last_agg = itc.query_at(contig, bed_pos)
+            _last_bed_key = bed_key
+        oncotree_total, study_total, active_groups = _last_agg  # type: ignore[misc]
+
+        if not study_total:
+            uncovered.append(UncoveredVariant(contig, start, ref, alt, tuple(carriers)))
+            continue
+
+        # Count carrier contributions — iterate only carriers (typically 1–5 per variant)
         oncotree_variant: dict[str, int] = defaultdict(int)
-        oncotree_total: dict[str, int] = defaultdict(int)
-        for sample_id in covered_samples:
-            meta = itc.get_metadata(sample_id)
-            oncotree_total[meta.oncotree] += 1
-            if sample_id in carriers:
-                oncotree_variant[meta.oncotree] += 1
-
-        # Aggregate by study
         study_variant: dict[str, int] = defaultdict(int)
-        study_total: dict[str, int] = defaultdict(int)
-        for sample_id in covered_samples:
-            meta = itc.get_metadata(sample_id)
-            study_total[meta.study] += 1
-            if sample_id in carriers:
+        for sample_id in carriers:
+            if itc.is_covered_from_groups(sample_id, active_groups):
+                meta = itc.get_metadata(sample_id)
+                oncotree_variant[meta.oncotree] += 1
                 study_variant[meta.study] += 1
 
-        # Skip variants with no covered samples (outside all coverage regions)
-        if not covered_samples:
-            logger.warning(
-                "Skipping variant %s:%d %s>%s — no samples have coverage at this position",
-                contig,
-                start,
-                ref,
-                alt,
-            )
+        # Skip variants where no carrier falls within any coverage region.
+        # This happens when a mutation is called outside its study's coverage BED
+        # but the position is incidentally covered by another study.
+        if not study_variant:
+            uncovered.append(UncoveredVariant(contig, start, ref, alt, tuple(carriers)))
             continue
 
         # Only include OncoTree types with at least one carrier
@@ -154,4 +167,4 @@ def collate(
             study_sample_counts=[study_total[s] for s in study_labels],
         ))
 
-    return rows
+    return rows, uncovered

@@ -1,0 +1,9 @@
+# Base directory containing data/, Manifests/, Metadata/ directories.
+# Relative to this Snakefile's location.
+# Override with: snakemake --config base_dir=/absolute/path
+base_dir: "../../.."
+
+# UCSC liftOver tool and chain file for hg19 → hg38.
+# Relative to base_dir.
+liftover_bin: "tools/liftOver"
+liftover_chain: "tools/hg19ToHg38.over.chain.gz"
