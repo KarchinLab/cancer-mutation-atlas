@@ -12,9 +12,12 @@ dependencies = ["intervaltree"]
 [project.scripts]
 cma = "cancer_mutation_atlas.cli:main"
 
+[project.optional-dependencies]
+workflow = ["snakemake", "pandas", "requests"]
+
 [dependency-groups]
 dev = ["pytest", "ruff", "pyright"]
-workflow = ["snakemake", "pandas"]
+workflow = ["snakemake", "pandas", "requests"]
 
 [build-system]
 requires = ["hatchling"]
