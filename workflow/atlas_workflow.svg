@@ -1,0 +1,180 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="606pt" height="404pt" viewBox="0.00 0.00 606.00 404.00">
+<g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 400)">
+<title>snakemake_dag</title>
+<polygon fill="white" stroke="none" points="-4,4 -4,-400 601.69,-400 601.69,4 -4,4"/>
+<!-- 0 -->
+<g id="node1" class="node">
+<title>0</title>
+<path fill="none" stroke="#56d88a" stroke-width="2" d="M396.55,-36C396.55,-36 366.55,-36 366.55,-36 360.55,-36 354.55,-30 354.55,-24 354.55,-24 354.55,-12 354.55,-12 354.55,-6 360.55,0 366.55,0 366.55,0 396.55,0 396.55,0 402.55,0 408.55,-6 408.55,-12 408.55,-12 408.55,-24 408.55,-24 408.55,-30 402.55,-36 396.55,-36"/>
+<text xml:space="preserve" text-anchor="middle" x="381.55" y="-15" font-family="sans" font-size="10.00">all</text>
+</g>
+<!-- 1 -->
+<g id="node2" class="node">
+<title>1</title>
+<path fill="none" stroke="#d85656" stroke-width="2" d="M396.55,-108C396.55,-108 366.55,-108 366.55,-108 360.55,-108 354.55,-102 354.55,-96 354.55,-96 354.55,-84 354.55,-84 354.55,-78 360.55,-72 366.55,-72 366.55,-72 396.55,-72 396.55,-72 402.55,-72 408.55,-78 408.55,-84 408.55,-84 408.55,-96 408.55,-96 408.55,-102 402.55,-108 396.55,-108"/>
+<text xml:space="preserve" text-anchor="middle" x="381.55" y="-87" font-family="sans" font-size="10.00">collate</text>
+</g>
+<!-- 1&#45;&gt;0 -->
+<g id="edge1" class="edge">
+<title>1-&gt;0</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M381.55,-71.34C381.55,-64.75 381.55,-57.08 381.55,-49.67"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="385.05,-49.93 381.55,-39.93 378.05,-49.93 385.05,-49.93"/>
+</g>
+<!-- 2 -->
+<g id="node3" class="node">
+<title>2</title>
+<path fill="none" stroke="#88d856" stroke-width="2" stroke-dasharray="5,2" d="M396.55,-180C396.55,-180 366.55,-180 366.55,-180 360.55,-180 354.55,-174 354.55,-168 354.55,-168 354.55,-156 354.55,-156 354.55,-150 360.55,-144 366.55,-144 366.55,-144 396.55,-144 396.55,-144 402.55,-144 408.55,-150 408.55,-156 408.55,-156 408.55,-168 408.55,-168 408.55,-174 402.55,-180 396.55,-180"/>
+<text xml:space="preserve" text-anchor="middle" x="381.55" y="-159" font-family="sans" font-size="10.00">manifest</text>
+</g>
+<!-- 2&#45;&gt;1 -->
+<g id="edge2" class="edge">
+<title>2-&gt;1</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M381.55,-143.34C381.55,-136.75 381.55,-129.08 381.55,-121.67"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="385.05,-121.93 381.55,-111.93 378.05,-121.93 385.05,-121.93"/>
+</g>
+<!-- 3 -->
+<g id="node4" class="node">
+<title>3</title>
+<path fill="none" stroke="#68d856" stroke-width="2" stroke-dasharray="5,2" d="M133.93,-252C133.93,-252 59.17,-252 59.17,-252 53.17,-252 47.17,-246 47.17,-240 47.17,-240 47.17,-228 47.17,-228 47.17,-222 53.17,-216 59.17,-216 59.17,-216 133.93,-216 133.93,-216 139.93,-216 145.93,-222 145.93,-228 145.93,-228 145.93,-240 145.93,-240 145.93,-246 139.93,-252 133.93,-252"/>
+<text xml:space="preserve" text-anchor="middle" x="96.55" y="-231" font-family="sans" font-size="10.00">genie_mutations_tsv</text>
+</g>
+<!-- 3&#45;&gt;2 -->
+<g id="edge3" class="edge">
+<title>3-&gt;2</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M146.92,-218.55C150.17,-217.67 153.41,-216.82 156.55,-216 220.9,-199.31 296.18,-182.03 341.3,-171.91"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="341.79,-175.39 350.79,-169.79 340.26,-168.56 341.79,-175.39"/>
+</g>
+<!-- 4 -->
+<g id="node5" class="node">
+<title>4</title>
+<path fill="none" stroke="#d8bc56" stroke-width="2" stroke-dasharray="5,2" d="M142.82,-324C142.82,-324 50.28,-324 50.28,-324 44.28,-324 38.28,-318 38.28,-312 38.28,-312 38.28,-300 38.28,-300 38.28,-294 44.28,-288 50.28,-288 50.28,-288 142.82,-288 142.82,-288 148.82,-288 154.82,-294 154.82,-300 154.82,-300 154.82,-312 154.82,-312 154.82,-318 148.82,-324 142.82,-324"/>
+<text xml:space="preserve" text-anchor="middle" x="96.55" y="-303" font-family="sans" font-size="10.00">genie_liftover_mutations</text>
+</g>
+<!-- 4&#45;&gt;3 -->
+<g id="edge9" class="edge">
+<title>4-&gt;3</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M96.55,-287.34C96.55,-280.75 96.55,-273.08 96.55,-265.67"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="100.05,-265.93 96.55,-255.93 93.05,-265.93 100.05,-265.93"/>
+</g>
+<!-- 5 -->
+<g id="node6" class="node">
+<title>5</title>
+<path fill="none" stroke="#afd856" stroke-width="2" stroke-dasharray="5,2" d="M95.1,-396C95.1,-396 12,-396 12,-396 6,-396 0,-390 0,-384 0,-384 0,-372 0,-372 0,-366 6,-360 12,-360 12,-360 95.1,-360 95.1,-360 101.1,-360 107.1,-366 107.1,-372 107.1,-372 107.1,-384 107.1,-384 107.1,-390 101.1,-396 95.1,-396"/>
+<text xml:space="preserve" text-anchor="middle" x="53.55" y="-375" font-family="sans" font-size="10.00">genie_mutations_hg19</text>
+</g>
+<!-- 5&#45;&gt;3 -->
+<g id="edge10" class="edge">
+<title>5-&gt;3</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M41.65,-359.25C30.87,-340.78 18.25,-311.34 29.55,-288 34.72,-277.31 43.21,-268.13 52.43,-260.55"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="54.26,-263.56 60.18,-254.77 50.08,-257.94 54.26,-263.56"/>
+</g>
+<!-- 5&#45;&gt;4 -->
+<g id="edge11" class="edge">
+<title>5-&gt;4</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M64.4,-359.34C68.8,-352.18 73.99,-343.73 78.9,-335.73"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="81.72,-337.83 83.97,-327.48 75.75,-334.17 81.72,-337.83"/>
+</g>
+<!-- 6 -->
+<g id="node7" class="node">
+<title>6</title>
+<path fill="none" stroke="#56d86b" stroke-width="2" stroke-dasharray="5,2" d="M267.14,-252C267.14,-252 177.96,-252 177.96,-252 171.96,-252 165.96,-246 165.96,-240 165.96,-240 165.96,-228 165.96,-228 165.96,-222 171.96,-216 177.96,-216 177.96,-216 267.14,-216 267.14,-216 273.14,-216 279.14,-222 279.14,-228 279.14,-228 279.14,-240 279.14,-240 279.14,-246 273.14,-252 267.14,-252"/>
+<text xml:space="preserve" text-anchor="middle" x="222.55" y="-231" font-family="sans" font-size="10.00">genie_liftover_coverage</text>
+</g>
+<!-- 6&#45;&gt;2 -->
+<g id="edge4" class="edge">
+<title>6-&gt;2</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M263.08,-215.15C287.21,-204.53 317.71,-191.11 341.72,-180.54"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="343.1,-183.75 350.84,-176.52 340.28,-177.35 343.1,-183.75"/>
+</g>
+<!-- 7 -->
+<g id="node8" class="node">
+<title>7</title>
+<path fill="none" stroke="#569ad8" stroke-width="2" stroke-dasharray="5,2" d="M264.42,-324C264.42,-324 184.68,-324 184.68,-324 178.68,-324 172.68,-318 172.68,-312 172.68,-312 172.68,-300 172.68,-300 172.68,-294 178.68,-288 184.68,-288 184.68,-288 264.42,-288 264.42,-288 270.42,-288 276.42,-294 276.42,-300 276.42,-300 276.42,-312 276.42,-312 276.42,-318 270.42,-324 264.42,-324"/>
+<text xml:space="preserve" text-anchor="middle" x="224.55" y="-303" font-family="sans" font-size="10.00">genie_coverage_hg19</text>
+</g>
+<!-- 7&#45;&gt;6 -->
+<g id="edge12" class="edge">
+<title>7-&gt;6</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M224.04,-287.34C223.86,-280.75 223.64,-273.08 223.43,-265.67"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="226.93,-265.82 223.15,-255.93 219.93,-266.02 226.93,-265.82"/>
+</g>
+<!-- 8 -->
+<g id="node9" class="node">
+<title>8</title>
+<path fill="none" stroke="#56c1d8" stroke-width="2" stroke-dasharray="5,2" d="M359.99,-252C359.99,-252 309.11,-252 309.11,-252 303.11,-252 297.11,-246 297.11,-240 297.11,-240 297.11,-228 297.11,-228 297.11,-222 303.11,-216 309.11,-216 309.11,-216 359.99,-216 359.99,-216 365.99,-216 371.99,-222 371.99,-228 371.99,-228 371.99,-240 371.99,-240 371.99,-246 365.99,-252 359.99,-252"/>
+<text xml:space="preserve" text-anchor="middle" x="334.55" y="-231" font-family="sans" font-size="10.00">genie_samples</text>
+</g>
+<!-- 8&#45;&gt;2 -->
+<g id="edge5" class="edge">
+<title>8-&gt;2</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M346.41,-215.34C351.27,-208.1 357.02,-199.53 362.45,-191.45"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="365.17,-193.67 367.84,-183.41 359.36,-189.77 365.17,-193.67"/>
+</g>
+<!-- 9 -->
+<g id="node10" class="node">
+<title>9</title>
+<path fill="none" stroke="#56d8a9" stroke-width="2" stroke-dasharray="5,2" d="M455.37,-252C455.37,-252 401.72,-252 401.72,-252 395.72,-252 389.72,-246 389.72,-240 389.72,-240 389.72,-228 389.72,-228 389.72,-222 395.72,-216 401.72,-216 401.72,-216 455.37,-216 455.37,-216 461.37,-216 467.37,-222 467.37,-228 467.37,-228 467.37,-240 467.37,-240 467.37,-246 461.37,-252 455.37,-252"/>
+<text xml:space="preserve" text-anchor="middle" x="428.55" y="-231" font-family="sans" font-size="10.00">rebc_mutations</text>
+</g>
+<!-- 9&#45;&gt;2 -->
+<g id="edge6" class="edge">
+<title>9-&gt;2</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M416.69,-215.34C411.83,-208.1 406.08,-199.53 400.65,-191.45"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="403.74,-189.77 395.26,-183.41 397.93,-193.67 403.74,-189.77"/>
+</g>
+<!-- 10 -->
+<g id="node11" class="node">
+<title>10</title>
+<path fill="none" stroke="#567bd8" stroke-width="2" stroke-dasharray="5,2" d="M445.37,-324C445.37,-324 381.73,-324 381.73,-324 375.73,-324 369.73,-318 369.73,-312 369.73,-312 369.73,-300 369.73,-300 369.73,-294 375.73,-288 381.73,-288 381.73,-288 445.37,-288 445.37,-288 451.37,-288 457.37,-294 457.37,-300 457.37,-300 457.37,-312 457.37,-312 457.37,-318 451.37,-324 445.37,-324"/>
+<text xml:space="preserve" text-anchor="middle" x="413.55" y="-303" font-family="sans" font-size="10.00">rebc_mutect2_list</text>
+</g>
+<!-- 10&#45;&gt;9 -->
+<g id="edge13" class="edge">
+<title>10-&gt;9</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M417.33,-287.34C418.76,-280.67 420.43,-272.89 422.04,-265.39"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="425.41,-266.37 424.08,-255.86 418.56,-264.91 425.41,-266.37"/>
+</g>
+<!-- 11 -->
+<g id="node12" class="node">
+<title>11</title>
+<path fill="none" stroke="#56d8d0" stroke-width="2" stroke-dasharray="5,2" d="M486.7,-396C486.7,-396 436.4,-396 436.4,-396 430.4,-396 424.4,-390 424.4,-384 424.4,-384 424.4,-372 424.4,-372 424.4,-366 430.4,-360 436.4,-360 436.4,-360 486.7,-360 486.7,-360 492.7,-360 498.7,-366 498.7,-372 498.7,-372 498.7,-384 498.7,-384 498.7,-390 492.7,-396 486.7,-396"/>
+<text xml:space="preserve" text-anchor="middle" x="461.55" y="-375" font-family="sans" font-size="10.00">rebc_metadata</text>
+</g>
+<!-- 11&#45;&gt;10 -->
+<g id="edge14" class="edge">
+<title>11-&gt;10</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M449.44,-359.34C444.47,-352.1 438.6,-343.53 433.06,-335.45"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="436.08,-333.67 427.54,-327.4 430.31,-337.62 436.08,-333.67"/>
+</g>
+<!-- 13 -->
+<g id="node14" class="node">
+<title>13</title>
+<path fill="none" stroke="#ced856" stroke-width="2" stroke-dasharray="5,2" d="M533.76,-324C533.76,-324 487.34,-324 487.34,-324 481.34,-324 475.34,-318 475.34,-312 475.34,-312 475.34,-300 475.34,-300 475.34,-294 481.34,-288 487.34,-288 487.34,-288 533.76,-288 533.76,-288 539.76,-288 545.76,-294 545.76,-300 545.76,-300 545.76,-312 545.76,-312 545.76,-318 539.76,-324 533.76,-324"/>
+<text xml:space="preserve" text-anchor="middle" x="510.55" y="-303" font-family="sans" font-size="10.00">rebc_samples</text>
+</g>
+<!-- 11&#45;&gt;13 -->
+<g id="edge15" class="edge">
+<title>11-&gt;13</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M473.91,-359.34C478.98,-352.1 484.98,-343.53 490.63,-335.45"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="493.41,-337.58 496.28,-327.38 487.68,-333.57 493.41,-337.58"/>
+</g>
+<!-- 12 -->
+<g id="node13" class="node">
+<title>12</title>
+<path fill="none" stroke="#d89c56" stroke-width="2" stroke-dasharray="5,2" d="M585.69,-252C585.69,-252 535.4,-252 535.4,-252 529.4,-252 523.4,-246 523.4,-240 523.4,-240 523.4,-228 523.4,-228 523.4,-222 529.4,-216 535.4,-216 535.4,-216 585.69,-216 585.69,-216 591.69,-216 597.69,-222 597.69,-228 597.69,-228 597.69,-240 597.69,-240 597.69,-246 591.69,-252 585.69,-252"/>
+<text xml:space="preserve" text-anchor="middle" x="560.55" y="-231" font-family="sans" font-size="10.00">rebc_coverage</text>
+</g>
+<!-- 12&#45;&gt;2 -->
+<g id="edge7" class="edge">
+<title>12-&gt;2</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M522.59,-218.15C492.82,-206.51 451.52,-190.36 421.3,-178.55"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="422.91,-175.42 412.32,-175.04 420.36,-181.94 422.91,-175.42"/>
+</g>
+<!-- 13&#45;&gt;2 -->
+<g id="edge8" class="edge">
+<title>13-&gt;2</title>
+<path fill="none" stroke="grey" stroke-width="2" d="M507.49,-287.08C503.37,-267.64 494.41,-236.64 476.55,-216 461.85,-199.01 440.3,-186.37 421.44,-177.7"/>
+<polygon fill="grey" stroke="grey" stroke-width="2" points="422.88,-174.51 412.31,-173.77 420.11,-180.94 422.88,-174.51"/>
+</g>
+</g>
+</svg>

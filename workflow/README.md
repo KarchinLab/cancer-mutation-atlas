@@ -2,15 +2,6 @@
 
 This snakemake workflow processes already-downloaded datasets into the CMA.
 
-To try a dry run from this directory, do
-
-```
-snakemake -n
-```
-
-The `config.yaml` defines the base_directory to be `../../..`
-
-
 # Setup
 
 The base directory should have downloads in this structure:
@@ -49,4 +40,15 @@ chmod +x tools/liftOver
 # Chain file
 wget https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz -P tools/
 ```
+
+## Running the workflow
+
+To try a dry run from this directory, do
+
+```
+snakemake -n
+```
+
+The default `config.yaml` defines the base_directory to be `../../..`, which was the case for the initial runs on discover.
+
 
