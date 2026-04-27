@@ -318,9 +318,10 @@ def collate(
 
     coverage_bp = itc.coverage_bp_by_study()
 
+    sample_bp = itc.coverage_bp_per_sample()
     study_sample_tmbs: dict[str, list[float]] = defaultdict(list)
     for sid, info in itc.sample_metadata.items():
-        bp = coverage_bp.get(info.study, 0)
+        bp = sample_bp.get(sid, 0)
         if bp > 0:
             study_sample_tmbs[info.study].append(
                 sample_covered_count.get(sid, 0) / (bp / 1_000_000)

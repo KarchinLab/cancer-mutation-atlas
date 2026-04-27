@@ -362,3 +362,16 @@ class CoverageIndex:
                 for study_name in sc:
                     study_bp[study_name] += end - start
         return dict(study_bp)
+
+    def coverage_bp_per_sample(self) -> dict[str, int]:
+        """Return covered base pairs for each sample's specific panel/group.
+
+        Samples sharing a panel (same add_study call) get the same value.
+        This is more accurate than coverage_bp_by_study() for studies with
+        multiple panels of different sizes.
+        """
+        group_bp: dict[int, int] = defaultdict(int)
+        for contig_intervals in self._pending.values():
+            for start, end, _oc, _sc, gid in contig_intervals:
+                group_bp[gid] += end - start
+        return {sid: group_bp.get(gid, 0) for sid, gid in self._sample_group.items()}

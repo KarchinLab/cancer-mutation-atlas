@@ -224,6 +224,33 @@ def test_collate_stats_tmb_computed() -> None:
     assert tmb.median == pytest.approx(1.5)
 
 
+def test_collate_stats_tmb_uses_per_sample_panel_size() -> None:
+    """Samples on different panels must be divided by their own panel's bp, not the study total."""
+    itc = CoverageIndex()
+    # Two panels added as separate add_study calls (as _add_panelled_study does).
+    # Panel A: 1 Mb.  Panel B: 2 Mb.
+    itc.add_study(
+        samples=[Sample("A1", "LUAD", "Study1")],
+        intervals=[Interval("chr1", 0, 1_000_000)],
+    )
+    itc.add_study(
+        samples=[Sample("B1", "LUAD", "Study1")],
+        intervals=[Interval("chr1", 0, 2_000_000)],
+    )
+    # A1 has 1 mutation over 1 Mb → 1.0 muts/Mb.
+    # B1 has 1 mutation over 2 Mb → 0.5 muts/Mb.
+    # If incorrectly using the study total (3 Mb) both would be ≈ 0.33 muts/Mb.
+    mutations = [
+        Mutation("chr1", 500_000, "A", "T", "A1"),
+        Mutation("chr1", 500_000, "A", "T", "B1"),
+    ]
+    _, _, stats = collate(itc, mutations)
+    tmb = stats.per_study["Study1"].tmb_per_mb
+    assert tmb is not None
+    assert tmb.min == pytest.approx(0.5)
+    assert tmb.max == pytest.approx(1.0)
+
+
 def test_collate_stats_tmb_none_when_no_coverage_bp() -> None:
     itc = CoverageIndex()
     itc.add_study(
