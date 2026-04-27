@@ -194,7 +194,7 @@ rule rebc_mutect2_list:
     output:
         f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
     shell:
-        r"""awk -F, '$3 == "GATK4 MuTect2" && $5 == "Raw Simple Somatic Mutation"' {input} > {output}"""
+        r"""awk -F, '$3 == "GATK4 MuTect2" && $4 == "Raw Simple Somatic Mutation"' {input} > {output}"""
 
 
 # --- Mutations: run cma vcf2mutations on downloaded VCFs -------------------
