@@ -55,7 +55,7 @@ def _variant_label(e: TopVariantEntry) -> str:
 
 
 def _div(fig: go.Figure) -> str:
-    return fig.to_html(full_html=False, include_plotlyjs=False)
+    return fig.to_html(full_html=False, include_plotlyjs=False, config={"responsive": True})
 
 
 def _sec(aid: str, title: str, body: str) -> str:
@@ -151,6 +151,43 @@ def _tmb_figure(stats: CollateStats) -> go.Figure | None:
 
 
 _NA = '<span class="na">—</span>'
+
+
+def _data_quality_section(stats: CollateStats) -> str:
+    """Build the Data Quality section body."""
+    # Global dropout cards
+    cards = (
+        '<div class="cards">'
+        + _card(f"{stats.unknown_mutation_records:,}", "Mutation records — unknown sample")
+        + _card(f"{stats.unknown_samples_in_mutations:,}", "Unique unknown sample IDs")
+        + _card(f"{stats.uncovered_unique_variants:,}", "Variants — no coverage anywhere")
+        + _card(f"{stats.uncovered_carrier_mismatch:,}", "Variants — carrier/coverage mismatch")
+        + "</div>"
+    )
+
+    # Per-study attrition table
+    rows = ""
+    for name, s in sorted(stats.per_study.items()):
+        missing_onco = stats.samples_missing_oncotree.get(name, 0)
+        no_mutation = s.total_samples - s.samples_with_any_mutation
+        has_mut_uncovered = s.samples_with_any_mutation - s.samples_with_covered_mutation
+        rows += (
+            f"<tr><td>{name}</td>"
+            f"<td>{s.total_samples:,}</td>"
+            f"<td>{'—' if not missing_onco else f'<b style=color:#dc2626>{missing_onco:,}</b>'}</td>"
+            f"<td>{no_mutation:,}</td>"
+            f"<td>{has_mut_uncovered:,}</td>"
+            f"<td>{s.samples_with_covered_mutation:,}</td></tr>\n"
+        )
+    table = (
+        "<h3>Sample attrition by study</h3>"
+        "<table><thead><tr>"
+        "<th>Study</th><th>Registered</th><th>Missing oncotree</th>"
+        "<th>No mutations</th><th>Mutations all uncovered</th><th>With covered mutation</th>"
+        f"</tr></thead><tbody>{rows}</tbody></table>"
+    )
+
+    return cards + table
 
 
 def _studies_table(stats: CollateStats) -> str:
@@ -305,6 +342,7 @@ def generate_report(stats: CollateStats, output_path: Path) -> None:
     # Nav
     nav_items = [
         ("summary", "Summary"),
+        ("data-quality", "Data Quality"),
         ("studies", "Studies"),
         ("variant-types", "Variant Types"),
         ("oncotree", "Oncotree"),
@@ -329,6 +367,7 @@ def generate_report(stats: CollateStats, output_path: Path) -> None:
 
     sections = (
         _sec("summary", "Summary", cards)
+        + _sec("data-quality", "Data Quality", _data_quality_section(stats))
         + _sec("studies", "Studies", studies_body)
         + _sec("variant-types", "Variant Types", vtype_body)
         + _sec("oncotree", "Oncotree Distribution", _div(fig_onco))

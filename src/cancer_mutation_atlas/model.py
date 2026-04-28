@@ -171,9 +171,12 @@ class CollateStats:
 
     per_study: dict[str, StudyStats]
     unknown_samples_in_mutations: int
+    unknown_mutation_records: int
+    samples_missing_oncotree: dict[str, int]
     total_unique_variants: int
     covered_unique_variants: int
     uncovered_unique_variants: int
+    uncovered_carrier_mismatch: int
     oncotree_sample_counts: dict[str, int]
     oncotree_covered_variant_counts: dict[str, int]
     variant_types: VariantTypeStats

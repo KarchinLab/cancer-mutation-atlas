@@ -225,6 +225,7 @@ def collate(
     study_all_variants: dict[str, set[Variant]] = defaultdict(set)
     study_samples_with_mutation: dict[str, set[str]] = defaultdict(set)
     unknown_sample_ids: set[str] = set()
+    unknown_mutation_records = 0
 
     for m in mutations:
         if m.sample in itc.sample_metadata:
@@ -234,6 +235,7 @@ def collate(
             study_samples_with_mutation[info.study].add(m.sample)
         else:
             unknown_sample_ids.add(m.sample)
+            unknown_mutation_records += 1
 
     # Group mutations by variant key -> set of carrier sample IDs
     variant_carriers: dict[Variant, set[str]] = defaultdict(set)
@@ -254,6 +256,7 @@ def collate(
     # Stats accumulators
     study_covered_variants: dict[str, set[Variant]] = defaultdict(set)
     sample_covered_count: dict[str, int] = defaultdict(int)
+    uncovered_carrier_mismatch = 0  # position covered somewhere but no carrier is in that study
 
     for i, key in enumerate(sorted(variant_carriers, key=_sort_key)):
         if i > 0 and i % log_interval == 0:
@@ -285,6 +288,7 @@ def collate(
 
         if not study_variant:
             uncovered.append(UncoveredVariant(contig, start, ref, alt, tuple(carriers)))
+            uncovered_carrier_mismatch += 1
             continue
 
         oncotree_labels = sorted(t for t in oncotree_variant if oncotree_variant[t] > 0)
@@ -305,8 +309,12 @@ def collate(
 
     # --- Build CollateStats ---------------------------------------------------
     oncotree_sample_counts: dict[str, int] = defaultdict(int)
+    missing_oncotree: dict[str, int] = defaultdict(int)
     for info in itc.sample_metadata.values():
-        oncotree_sample_counts[info.oncotree] += 1
+        if info.oncotree and info.oncotree.strip():
+            oncotree_sample_counts[info.oncotree] += 1
+        else:
+            missing_oncotree[info.study] += 1
 
     oncotree_covered_variant_counts: dict[str, int] = defaultdict(int)
     for row in rows:
@@ -412,9 +420,12 @@ def collate(
     stats = CollateStats(
         per_study=per_study,
         unknown_samples_in_mutations=len(unknown_sample_ids),
+        unknown_mutation_records=unknown_mutation_records,
+        samples_missing_oncotree=dict(missing_oncotree),
         total_unique_variants=len(variant_carriers),
         covered_unique_variants=len(rows),
         uncovered_unique_variants=len(uncovered),
+        uncovered_carrier_mismatch=uncovered_carrier_mismatch,
         oncotree_sample_counts=dict(sorted(oncotree_sample_counts.items())),
         oncotree_covered_variant_counts=dict(sorted(oncotree_covered_variant_counts.items())),
         variant_types=global_vtype,
