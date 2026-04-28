@@ -26,6 +26,7 @@ section{background:#fff;border-radius:.5rem;padding:1.5rem;margin-bottom:1.5rem;
 h2{margin:0 0 1rem;font-size:1.0625rem;font-weight:600;color:#1e293b}
 h3{margin:1.5rem 0 .5rem;font-size:.9375rem;font-weight:600;color:#334155;border-top:1px solid #f1f5f9;padding-top:1rem}
 h3:first-child{margin-top:0;border-top:none;padding-top:0}
+.ct-select{padding:.375rem .75rem;border:1px solid #e2e8f0;border-radius:.25rem;font-size:.875rem;color:#1e293b;background:#fff;margin-bottom:1rem;cursor:pointer}
 .cards{display:flex;gap:.875rem;flex-wrap:wrap}
 .card{background:#f1f5f9;border-radius:.375rem;padding:.875rem 1.25rem;flex:1;min-width:130px}
 .val{font-size:1.625rem;font-weight:700;color:#2563eb;line-height:1.2}
@@ -278,10 +279,11 @@ def generate_report(stats: CollateStats, output_path: Path) -> None:
     ))
     fig_donut.update_layout(**_base_layout(
         title="Global Variant Types",
+        width=460,
         height=420,
         showlegend=True,
         legend=dict(orientation="h", xanchor="center", x=0.5, y=-0.08),
-        margin=dict(l=20, r=20, t=60, b=60),
+        margin=dict(l=20, r=20, t=60, b=70),
     ))
 
     # Ti/Tv by study
@@ -327,14 +329,48 @@ def generate_report(stats: CollateStats, output_path: Path) -> None:
         stats.top_variants, f"Top {len(stats.top_variants)} Variants — Global"
     )
 
-    # Top variants by oncotree
-    oncotree_body = ""
-    for cancer_type, entries in stats.top_variants_by_oncotree.items():
-        if entries:
-            fig = _top_variants_figure(entries, f"Top {len(entries)} variants — {cancer_type}")
-            oncotree_body += f"<h3>{cancer_type}</h3>" + _div(fig)
-    if not oncotree_body:
+    # Top variants by oncotree — dropdown with one panel visible at a time
+    oncotree_items = [
+        (ct, entries)
+        for ct, entries in stats.top_variants_by_oncotree.items()
+        if entries
+    ]
+    if not oncotree_items:
         oncotree_body = "<p>No data.</p>"
+    else:
+        def _ct_id(ct: str) -> str:
+            return "ct-" + ct.replace(" ", "_").replace("/", "_").replace("+", "_")
+
+        options = "".join(
+            f'<option value="{ct}">{ct}</option>' for ct, _ in oncotree_items
+        )
+        panels = ""
+        for i, (ct, entries) in enumerate(oncotree_items):
+            fig = _top_variants_figure(entries, f"Top {len(entries)} variants — {ct}")
+            display = "block" if i == 0 else "none"
+            panels += (
+                f'<div id="{_ct_id(ct)}" style="display:{display}">'
+                + _div(fig)
+                + "</div>"
+            )
+        oncotree_body = (
+            f'<select class="ct-select" id="ct-select"'
+            f' onchange="cmaShowCt(this.value)">{options}</select>'
+            + panels
+            + """<script>
+function cmaShowCt(val) {
+  document.querySelectorAll('[id^="ct-"]').forEach(function(d) {
+    if (d.id !== 'ct-select') d.style.display = 'none';
+  });
+  var safe = val.replace(/ /g,'_').replace(/\\//g,'_').replace(/\\+/g,'_');
+  var panel = document.getElementById('ct-' + safe);
+  panel.style.display = 'block';
+  panel.querySelectorAll('.plotly-graph-div').forEach(function(el) {
+    Plotly.Plots.resize(el);
+  });
+}
+</script>"""
+        )
 
     # TMB
     fig_tmb = _tmb_figure(stats)
@@ -356,7 +392,7 @@ def generate_report(stats: CollateStats, output_path: Path) -> None:
     # Assemble
     vtype_body = (
         '<div class="plots-row">'
-        f"<div>{_div(fig_donut)}</div>"
+        f'<div style="flex:0 0 auto">{_div(fig_donut)}</div>'
         f"<div>{_div(fig_titv)}</div>"
         "</div>"
     )
