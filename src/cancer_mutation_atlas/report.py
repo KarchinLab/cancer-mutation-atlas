@@ -34,6 +34,7 @@ h3:first-child{margin-top:0;border-top:none;padding-top:0}
 .lbl{font-size:.6875rem;color:#64748b;margin-top:.2rem;text-transform:uppercase;letter-spacing:.04em}
 .plots-row{display:flex;gap:1rem;flex-wrap:wrap}
 .plots-row>div{flex:1;min-width:340px}
+.plots-row-pair{display:flex;gap:1rem;overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:.8125rem}
 th{background:#f8fafc;padding:.5rem .75rem;text-align:left;font-weight:600;border-bottom:2px solid #e2e8f0;white-space:nowrap}
 td{padding:.4375rem .75rem;border-bottom:1px solid #f1f5f9;white-space:nowrap}
@@ -169,8 +170,16 @@ def _wilson_ci(k: int, n: int) -> tuple[float, float]:
     return max(0.0, center - half), min(1.0, center + half)
 
 
+def _shorten_seq(seq: str, max_bases: int = 8) -> str:
+    """Trim a long ref/alt sequence to first4...last4 so labels stay readable."""
+    if len(seq) <= max_bases:
+        return seq
+    half = max_bases // 2
+    return f"{seq[:half]}...{seq[-half:]}"
+
+
 def _variant_label(e: TopVariantEntry) -> str:
-    return f"{e.contig}:{e.start} {e.ref}>{e.alt}"
+    return f"{e.contig}:{e.start} {_shorten_seq(e.ref)}>{_shorten_seq(e.alt)}"
 
 
 def _div(fig: go.Figure) -> str:
@@ -610,7 +619,7 @@ def generate_report(
             ) if count_entries else None
             display = "block" if i == 0 else "none"
             inner = (
-                '<div class="plots-row">'
+                '<div class="plots-row-pair">'
                 + f'<div style="flex:0 0 auto">{_div(fig_frac)}</div>'
                 + (f'<div style="flex:0 0 auto">{_div(fig_cnt)}</div>' if fig_cnt else "")
                 + "</div>"
@@ -675,7 +684,7 @@ function cmaShowCt(val) {
         + _sec(
             "top-variants",
             "Top Variants (Global)",
-            '<div class="plots-row">'
+            '<div class="plots-row-pair">'
             + f'<div style="flex:0 0 auto">{_div(fig_top_global)}</div>'
             + (f'<div style="flex:0 0 auto">{_div(fig_top_global_count)}</div>' if fig_top_global_count else "")
             + "</div>",
