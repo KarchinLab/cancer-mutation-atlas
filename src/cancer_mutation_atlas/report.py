@@ -127,7 +127,7 @@ _D: dict[str, str] = {
         "Red values indicate non-trivial dropout worth investigating."
     ),
     "sec_studies": (
-        "Per-study overview. Coverage for multi-panel studies is the mean panel size (marked avg). "
+        "Per-study overview. Coverage for multi-panel studies is the sample-weighted mean panel size (marked avg). "
         "Full per-panel details including liftover statistics are in the Panels section."
     ),
     "sec_variant_types": (
@@ -393,7 +393,11 @@ def _studies_table(stats: CollateStats) -> str:
         )
         # For panelled studies show average coverage across panels.
         if panelled:
-            avg_mb = s.coverage_bp / len(s.panels) / 1e6
+            avg_mb = (
+                sum(p.coverage_bp * p.n_samples for p in s.panels.values())
+                / sum(p.n_samples for p in s.panels.values())
+                / 1e6
+            )
             cvg_mb = f'{avg_mb:.1f} <span class="na">(avg)</span>'
         else:
             cvg_mb = f"{s.coverage_bp / 1e6:.1f}"
