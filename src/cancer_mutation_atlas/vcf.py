@@ -13,6 +13,15 @@ from cancer_mutation_atlas.model import Variant
 logger = logging.getLogger(__name__)
 
 
+def _normalize_contig(chrom: str) -> str:
+    """Prepend 'chr' if the contig name doesn't already have it.
+
+    GDC VCFs aligned to GRCh38 use bare numeric names ('1', '2', …);
+    UCSC-derived coverage BEDs use the 'chr' prefix ('chr1', 'chr2', …).
+    """
+    return chrom if chrom.startswith("chr") else f"chr{chrom}"
+
+
 def _open_vcf(path: Path) -> IO[str]:
     """Open a VCF file, handling .gz transparently."""
     if path.name.endswith(".gz"):
@@ -78,7 +87,7 @@ def parse_mutect2_vcf(
                 raise ValueError(f"No #CHROM header found before data in {path}")
 
             fields = line.split("\t")
-            chrom = fields[0]
+            chrom = _normalize_contig(fields[0])
             pos = int(fields[1])
             ref = fields[3]
             alt_str = fields[4]

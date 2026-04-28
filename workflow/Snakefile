@@ -37,7 +37,9 @@ OUT = "prepared"
 # ---------------------------------------------------------------------------
 rule all:
     input:
-        f"{OUT}/atlas.tsv"
+        f"{OUT}/atlas.tsv",
+        f"{OUT}/qc_report.html",
+        f"{OUT}/AACR_genie/liftover_stats.json",
 
 
 # ---------------------------------------------------------------------------
@@ -149,6 +151,64 @@ rule genie_liftover_coverage:
         "{LIFTOVER_BIN} {input.bed} {input.chain} {output.mapped} {output.unmapped}"
 
 
+rule genie_liftover_stats:
+    """Compute per-panel bp before/after liftover from hg19 BED and unmapped BED."""
+    input:
+        before=f"{OUT}/AACR_genie/coverage_hg19.bed",
+        unmapped=f"{OUT}/AACR_genie/coverage_unmapped.bed",
+    output:
+        f"{OUT}/AACR_genie/liftover_stats.json",
+    run:
+        from collections import defaultdict
+        import json as _json
+        from cancer_mutation_atlas.model import LiftoverStats, PanelLiftoverStats
+
+        def _sum_bp_by_panel(path):
+            bp = defaultdict(int)
+            with open(path) as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    parts = line.split("\t")
+                    panel = parts[3] if len(parts) > 3 else "__unknown__"
+                    bp[panel] += int(parts[2]) - int(parts[1])
+            return dict(bp)
+
+        bp_before = _sum_bp_by_panel(input.before)
+        # unmapped BED uses liftOver format: lines starting with "#" or "Partially" etc.
+        bp_lost = _sum_bp_by_panel(input.unmapped)
+
+        panels = {}
+        all_panel_names = set(bp_before) | set(bp_lost)
+        for panel in sorted(all_panel_names):
+            before = bp_before.get(panel, 0)
+            lost = bp_lost.get(panel, 0)
+            after = before - lost
+            pct = 100.0 * lost / before if before else 0.0
+            panels[panel] = PanelLiftoverStats(
+                bp_before=before, bp_after=after, bp_lost=lost, pct_lost=pct
+            )
+
+        total_before = sum(bp_before.values())
+        total_lost = sum(bp_lost.values())
+        total_after = total_before - total_lost
+        total_pct = 100.0 * total_lost / total_before if total_before else 0.0
+
+        from cancer_mutation_atlas.io import write_liftover_stats
+        write_liftover_stats(
+            output[0],
+            LiftoverStats(
+                study="AACR_genie",
+                panels=panels,
+                total_bp_before=total_before,
+                total_bp_after=total_after,
+                total_bp_lost=total_lost,
+                total_pct_lost=total_pct,
+            ),
+        )
+
+
 # --- Samples: skip comment lines, extract columns -------------------------
 
 rule genie_samples:
@@ -188,34 +248,54 @@ rule rebc_metadata:
 # --- Filter for MuTect2 raw SNV VCFs --------------------------------------
 
 rule rebc_mutect2_list:
-    """Filter metadata to GATK4 MuTect2 raw somatic mutation rows."""
+    """Filter metadata to GATK4 MuTect2 raw somatic mutation rows (header preserved)."""
     input:
         f"{METADATA_DIR}/metadata.REBC.txt",
     output:
         f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
     shell:
-        r"""awk -F, '$3 == "GATK4 MuTect2" && $4 == "Raw Simple Somatic Mutation"' {input} > {output}"""
+        r"""awk -F, 'NR==1 || ($3 == "GATK4 MuTect2" && $4 == "Raw Simple Somatic Mutation")' {input} > {output}"""
 
 
 # --- Mutations: run cma vcf2mutations on downloaded VCFs -------------------
 
 rule rebc_mutations:
     """Convert MuTect2 VCFs to CMA mutations.tsv.
-    VCF paths: {REBC_DATA_DIR}/<uuid>/<filename> from the filtered CSV."""
+
+    Uses the case-level submitter_id from the metadata as the sample name so
+    that it matches rebc_samples, which also uses submitter_id.  GDC MuTect2
+    VCFs carry an aliquot-level ##tumor_sample= barcode that would otherwise
+    mismatch and cause every REBC mutation to be counted as unknown.
+    """
     input:
         csv=f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
     output:
         f"{OUT}/REBC/mutations.tsv",
     run:
-        df = pd.read_csv(input.csv, header=None)
-        vcf_paths = [
-            f"{REBC_DATA_DIR}/{row.iloc[0]}/{row.iloc[1]}"
-            for _, row in df.iterrows()
-        ]
-        shell(
-            "cma vcf2mutations --output {output} --min-tumor-ad 5 "
-            + " ".join(f"'{p}'" for p in vcf_paths)
-        )
+        import csv as _csv
+        import sys as _sys
+        from pathlib import Path as _Path
+        from cancer_mutation_atlas.vcf import parse_mutect2_vcf
+
+        df = pd.read_csv(input.csv)  # header preserved by updated awk rule
+        if df.empty:
+            raise ValueError(
+                f"No GATK4 MuTect2 / Raw Simple Somatic Mutation rows found in "
+                f"{METADATA_DIR}/metadata.REBC.txt — check workflow_type and data_type values"
+            )
+
+        with open(output[0], "w", newline="") as out_f:
+            writer = _csv.writer(out_f, delimiter="\t", lineterminator="\n")
+            writer.writerow(["contig", "start", "ref", "alt", "sample"])
+            for _, row in df.iterrows():
+                vcf_path = _Path(f"{REBC_DATA_DIR}/{row['file_id']}/{row['file_name']}")
+                case_id = row["submitter_id"]
+                try:
+                    _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=5)
+                    for v in variants:
+                        writer.writerow([v.contig, v.start, v.ref, v.alt, case_id])
+                except Exception as e:
+                    print(f"WARNING: skipping {vcf_path}: {e}", file=_sys.stderr)
 
 
 # --- Samples: derive from metadata ----------------------------------------
@@ -334,11 +414,25 @@ rule manifest:
 
 
 rule collate:
-    """Run CMA collation across all studies to produce the final atlas TSV."""
+    """Run CMA collation across all studies to produce the final atlas TSV and stats."""
     input:
         f"{OUT}/manifest.json",
     output:
         atlas=f"{OUT}/atlas.tsv",
         uncovered=f"{OUT}/uncovered.tsv",
+        stats=f"{OUT}/stats.json",
     shell:
-        "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered}"
+        "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered} --stats {output.stats}"
+
+
+rule report:
+    """Generate the HTML QC report from collation statistics and liftover stats."""
+    input:
+        stats=f"{OUT}/stats.json",
+        liftover_genie=f"{OUT}/AACR_genie/liftover_stats.json",
+    output:
+        f"{OUT}/qc_report.html",
+    shell:
+        "cma report --collate-stats {input.stats}"
+        " --liftover-stats {input.liftover_genie}"
+        " --output {output}"

@@ -14,9 +14,12 @@ cma = "cancer_mutation_atlas.cli:main"
 
 [project.optional-dependencies]
 workflow = ["snakemake", "pandas", "requests"]
+report = [
+    "plotly>=6.7.0",
+]
 
 [dependency-groups]
-dev = ["pytest", "ruff", "pyright"]
+dev = ["pytest", "ruff", "pyright", "plotly>=6.7.0"]
 workflow = ["snakemake", "pandas", "requests"]
 
 [build-system]

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from cancer_mutation_atlas.collate import _add_panelled_study, collate
+from cancer_mutation_atlas.collate import _add_panelled_study, _tmb_distribution, _wilson_lower, collate
 from cancer_mutation_atlas.model import Interval, CoverageIndex, Mutation, Sample
 
 
@@ -18,7 +18,7 @@ def test_collate_single_variant() -> None:
     # VCF 1-based position 150 -> BED 0-based 149, within [100, 200)
     mutations = [Mutation("chr1", 150, "A", "T", "S1")]
 
-    rows, _ = collate(itc, mutations)
+    rows, *_ = collate(itc, mutations)
     assert len(rows) == 1
 
     row = rows[0]
@@ -44,7 +44,7 @@ def test_collate_multiple_carriers_grouped() -> None:
         Mutation("chr1", 150, "A", "T", "S2"),
     ]
 
-    rows, _ = collate(itc, mutations)
+    rows, *_ = collate(itc, mutations)
     assert len(rows) == 1
     assert rows[0].oncotree_variant_counts == [2]
     assert rows[0].oncotree_sample_counts == [2]
@@ -62,7 +62,7 @@ def test_collate_output_sorted_by_coordinate() -> None:
         Mutation("chr1", 100, "C", "T", "S1"),
     ]
 
-    rows, _ = collate(itc, mutations)
+    rows, *_ = collate(itc, mutations)
     assert len(rows) == 2
     assert rows[0].contig == "chr1"
     assert rows[1].contig == "chr2"
@@ -77,7 +77,7 @@ def test_collate_skips_variant_outside_coverage() -> None:
     # VCF position 500 -> BED 499, outside [100, 200)
     mutations = [Mutation("chr1", 500, "A", "T", "S1")]
 
-    rows, _ = collate(itc, mutations)
+    rows, *_ = collate(itc, mutations)
     assert len(rows) == 0
 
 
@@ -96,7 +96,7 @@ def test_collate_labels_sorted_lexicographically() -> None:
         Mutation("chr1", 500, "A", "T", "S2"),
     ]
 
-    rows, _ = collate(itc, mutations)
+    rows, *_ = collate(itc, mutations)
     assert len(rows) == 1
     # Labels should be sorted: LUAD before SKCM, StudyA before StudyB
     assert rows[0].oncotree_types == ["LUAD", "SKCM"]
@@ -154,3 +154,134 @@ def test_panel_unused_coverage_panel_warns(tmp_path: Path, caplog: pytest.LogCap
     with caplog.at_level(logging.WARNING):
         _add_panelled_study(itc, study, coverage_panel_col=3, sample_panel_col="panel")
     assert "beta" in caplog.text
+
+
+# --- Wilson lower bound tests ------------------------------------------------
+
+def test_wilson_lower_zero_n() -> None:
+    assert _wilson_lower(0, 0) == 0.0
+
+
+def test_wilson_lower_penalizes_small_n() -> None:
+    # Both are 100% observed fraction, but n=1 has far more uncertainty than n=100.
+    assert _wilson_lower(1, 1) < _wilson_lower(100, 100)
+
+
+def test_wilson_lower_beats_high_raw_fraction_at_tiny_n() -> None:
+    # 100/200 (50% fraction, large n) should rank above 1/1 (100% fraction, n=1).
+    assert _wilson_lower(1, 1) < _wilson_lower(100, 200)
+
+
+def test_wilson_lower_below_raw_fraction() -> None:
+    # Lower bound must always be <= the observed proportion.
+    for k, n in [(1, 10), (5, 10), (50, 100), (99, 100)]:
+        assert _wilson_lower(k, n) <= k / n
+
+
+# --- _tmb_distribution tests -------------------------------------------------
+
+def test_tmb_distribution_empty_returns_none() -> None:
+    assert _tmb_distribution([]) is None
+
+
+def test_tmb_distribution_single_value() -> None:
+    result = _tmb_distribution([5.0])
+    assert result is not None
+    assert result.n_samples == 1
+    assert result.min == result.max == result.median == result.mean == pytest.approx(5.0)
+
+
+def test_tmb_distribution_summary_stats() -> None:
+    result = _tmb_distribution([2.0, 4.0, 6.0])
+    assert result is not None
+    assert result.n_samples == 3
+    assert result.min == pytest.approx(2.0)
+    assert result.max == pytest.approx(6.0)
+    assert result.median == pytest.approx(4.0)
+    assert result.mean == pytest.approx(4.0)
+
+
+# --- TMB integration into collate() -----------------------------------------
+
+def test_collate_stats_tmb_computed() -> None:
+    itc = CoverageIndex()
+    itc.add_study(
+        samples=[Sample("S1", "LUAD", "Study1"), Sample("S2", "LUAD", "Study1")],
+        intervals=[Interval("chr1", 0, 1_000_000)],  # exactly 1 Mb
+    )
+    # S1 carries two variants, S2 carries one → TMBs are 2.0 and 1.0 muts/Mb.
+    mutations = [
+        Mutation("chr1", 500_000, "A", "T", "S1"),
+        Mutation("chr1", 800_000, "G", "C", "S1"),
+        Mutation("chr1", 500_000, "A", "T", "S2"),
+    ]
+    _, _, stats = collate(itc, mutations)
+    tmb = stats.per_study["Study1"].tmb_per_mb
+    assert tmb is not None
+    assert tmb.n_samples == 2
+    assert tmb.min == pytest.approx(1.0)
+    assert tmb.max == pytest.approx(2.0)
+    assert tmb.median == pytest.approx(1.5)
+
+
+def test_collate_stats_tmb_uses_per_sample_panel_size() -> None:
+    """Samples on different panels must be divided by their own panel's bp, not the study total."""
+    itc = CoverageIndex()
+    # Two panels added as separate add_study calls (as _add_panelled_study does).
+    # Panel A: 1 Mb.  Panel B: 2 Mb.
+    itc.add_study(
+        samples=[Sample("A1", "LUAD", "Study1")],
+        intervals=[Interval("chr1", 0, 1_000_000)],
+    )
+    itc.add_study(
+        samples=[Sample("B1", "LUAD", "Study1")],
+        intervals=[Interval("chr1", 0, 2_000_000)],
+    )
+    # A1 has 1 mutation over 1 Mb → 1.0 muts/Mb.
+    # B1 has 1 mutation over 2 Mb → 0.5 muts/Mb.
+    # If incorrectly using the study total (3 Mb) both would be ≈ 0.33 muts/Mb.
+    mutations = [
+        Mutation("chr1", 500_000, "A", "T", "A1"),
+        Mutation("chr1", 500_000, "A", "T", "B1"),
+    ]
+    _, _, stats = collate(itc, mutations)
+    tmb = stats.per_study["Study1"].tmb_per_mb
+    assert tmb is not None
+    assert tmb.min == pytest.approx(0.5)
+    assert tmb.max == pytest.approx(1.0)
+
+
+def test_collate_stats_tmb_none_when_no_coverage_bp() -> None:
+    itc = CoverageIndex()
+    itc.add_study(
+        samples=[Sample("S1", "LUAD", "Study1")],
+        intervals=[],  # no coverage → coverage_bp == 0 → no TMB
+    )
+    mutations = [Mutation("chr1", 500, "A", "T", "S1")]
+    _, _, stats = collate(itc, mutations)
+    assert stats.per_study["Study1"].tmb_per_mb is None
+
+
+# --- Top-variant Wilson sort order ------------------------------------------
+
+def test_top_variants_wilson_sort_deprioritizes_small_n() -> None:
+    """A 100% variant seen in 1 sample should rank below a 50% variant seen in 200 samples."""
+    itc = CoverageIndex()
+    itc.add_study(
+        samples=[Sample(f"A{i}", "LUAD", "StudyA") for i in range(200)],
+        intervals=[Interval("chr1", 0, 100_000)],
+    )
+    itc.add_study(
+        samples=[Sample("B1", "LUAD", "StudyB")],
+        intervals=[Interval("chr2", 0, 100_000)],
+    )
+    mutations = (
+        [Mutation("chr1", 50_000, "A", "T", f"A{i}") for i in range(100)]  # 100/200
+        + [Mutation("chr2", 50_000, "G", "C", "B1")]                        # 1/1
+    )
+    _, _, stats = collate(itc, mutations)
+
+    assert len(stats.top_variants) == 2
+    # chr1 (100/200, Wilson lower ≈ 0.43) should outrank chr2 (1/1, Wilson lower ≈ 0.21).
+    assert stats.top_variants[0].contig == "chr1"
+    assert stats.top_variants[1].contig == "chr2"

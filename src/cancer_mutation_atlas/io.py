@@ -3,10 +3,26 @@
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
 from pathlib import Path
 
-from cancer_mutation_atlas.model import Interval, Mutation, OutputRow, Sample, UncoveredVariant
+from cancer_mutation_atlas.model import (
+    CollateStats,
+    Interval,
+    LiftoverStats,
+    Mutation,
+    OutputRow,
+    PanelLiftoverStats,
+    PanelStats,
+    Sample,
+    SampleVariantDistribution,
+    StudyStats,
+    TmbDistribution,
+    TopVariantEntry,
+    UncoveredVariant,
+    VariantTypeStats,
+)
 
 
 def read_coverage(path: Path, panel_col: int | None = None) -> list[Interval]:
@@ -112,6 +128,97 @@ def write_uncovered(path: Path, variants: list[UncoveredVariant]) -> None:
         writer.writerow(["contig", "start", "ref", "alt", "carriers"])
         for v in variants:
             writer.writerow([v.contig, v.start, v.ref, v.alt, ",".join(sorted(v.carriers))])
+
+
+def write_stats(path: Path, stats: CollateStats) -> None:
+    """Write CollateStats as a formatted JSON file."""
+    with open(path, "w") as f:
+        json.dump(dataclasses.asdict(stats), f, indent=2)
+        f.write("\n")
+
+
+def write_liftover_stats(path: Path, stats: LiftoverStats) -> None:
+    """Write LiftoverStats as a formatted JSON file."""
+    with open(path, "w") as f:
+        json.dump(dataclasses.asdict(stats), f, indent=2)
+        f.write("\n")
+
+
+def read_liftover_stats(path: Path) -> LiftoverStats:
+    """Read a LiftoverStats object from a JSON file written by write_liftover_stats()."""
+    with open(path) as f:
+        d = json.load(f)
+    return LiftoverStats(
+        study=d["study"],
+        panels={
+            k: PanelLiftoverStats(**v) for k, v in d["panels"].items()
+        },
+        total_bp_before=d["total_bp_before"],
+        total_bp_after=d["total_bp_after"],
+        total_bp_lost=d["total_bp_lost"],
+        total_pct_lost=d["total_pct_lost"],
+    )
+
+
+def _tmb_from_dict(d: dict | None) -> TmbDistribution | None:
+    return TmbDistribution(**d) if d is not None else None
+
+
+def _panel_stats_from_dict(d: dict) -> PanelStats:
+    return PanelStats(
+        n_samples=d["n_samples"],
+        coverage_bp=d["coverage_bp"],
+        tmb_per_mb=_tmb_from_dict(d.get("tmb_per_mb")),
+        samples_below_min_tmb_coverage=d.get("samples_below_min_tmb_coverage", 0),
+    )
+
+
+def _study_stats_from_dict(d: dict) -> StudyStats:
+    return StudyStats(
+        total_samples=d["total_samples"],
+        samples_with_any_mutation=d["samples_with_any_mutation"],
+        samples_with_covered_mutation=d["samples_with_covered_mutation"],
+        total_mutation_records=d["total_mutation_records"],
+        unique_variants=d["unique_variants"],
+        covered_unique_variants=d["covered_unique_variants"],
+        coverage_bp=d["coverage_bp"],
+        variant_types=VariantTypeStats(**d["variant_types"]),
+        tmb_per_mb=_tmb_from_dict(d.get("tmb_per_mb")),
+        panels={k: _panel_stats_from_dict(v) for k, v in d.get("panels", {}).items()},
+    )
+
+
+def read_collate_stats(path: Path) -> CollateStats:
+    """Read a CollateStats object from a JSON file written by write_stats()."""
+    with open(path) as f:
+        d = json.load(f)
+    return CollateStats(
+        per_study={k: _study_stats_from_dict(v) for k, v in d["per_study"].items()},
+        unknown_samples_in_mutations=d["unknown_samples_in_mutations"],
+        unknown_mutation_records=d.get("unknown_mutation_records", 0),
+        samples_missing_oncotree=d.get("samples_missing_oncotree", {}),
+        samples_below_min_tmb_coverage=d.get("samples_below_min_tmb_coverage", {}),
+        total_unique_variants=d["total_unique_variants"],
+        covered_unique_variants=d["covered_unique_variants"],
+        uncovered_unique_variants=d["uncovered_unique_variants"],
+        uncovered_carrier_mismatch=d.get("uncovered_carrier_mismatch", 0),
+        oncotree_sample_counts=d["oncotree_sample_counts"],
+        oncotree_covered_variant_counts=d["oncotree_covered_variant_counts"],
+        variant_types=VariantTypeStats(**d["variant_types"]),
+        covered_variants_per_sample=SampleVariantDistribution(
+            **d["covered_variants_per_sample"]
+        ),
+        top_variants=[TopVariantEntry(**e) for e in d["top_variants"]],
+        top_variants_count=[TopVariantEntry(**e) for e in d.get("top_variants_count", [])],
+        top_variants_by_oncotree={
+            k: [TopVariantEntry(**e) for e in v]
+            for k, v in d["top_variants_by_oncotree"].items()
+        },
+        top_variants_by_oncotree_count={
+            k: [TopVariantEntry(**e) for e in v]
+            for k, v in d.get("top_variants_by_oncotree_count", {}).items()
+        },
+    )
 
 
 def write_output(path: Path, rows: list[OutputRow]) -> None:
