@@ -7,7 +7,7 @@ from pathlib import Path
 
 import plotly.graph_objects as go
 
-from cancer_mutation_atlas.model import CollateStats, LiftoverStats, TopVariantEntry
+from cancer_mutation_atlas.model import CollateStats, LiftoverStats, PanelLiftoverStats, TopVariantEntry
 
 _Z95 = 1.96
 _BLUE = "#2563eb"
@@ -112,11 +112,11 @@ _D: dict[str, str] = {
     "col_panel_excl_tmb": (
         "Samples on this panel excluded from TMB due to < 100 kb coverage."
     ),
-    # --- Liftover table columns ----------------------------------------------
+    # --- Panel details / liftover columns ------------------------------------
     "col_lo_before": "Panel size in source (hg19) coordinates before liftover, in megabases.",
     "col_lo_after": "Panel size in target (hg38) coordinates after successful liftover, in megabases.",
-    "col_lo_lost": "Interval base pairs that failed to map to the target assembly.",
-    "col_lo_pct": "Percentage of panel base pairs lost; values ≥ 5% are highlighted.",
+    "col_lo_lost": "Interval base pairs that failed to map to the target assembly, in megabases.",
+    "col_lo_pct": "Percentage of panel base pairs lost during liftover; values ≥ 5% are highlighted.",
     # --- Section subtitles ---------------------------------------------------
     "sec_summary": (
         '"Covered" means the variant position falls within a sample\'s panel. '
@@ -127,8 +127,8 @@ _D: dict[str, str] = {
         "Red values indicate non-trivial dropout worth investigating."
     ),
     "sec_studies": (
-        "Per-study overview. For studies with multiple panels, Coverage and TMB "
-        "are broken out in the panel table below."
+        "Per-study overview. Coverage for multi-panel studies is the mean panel size (marked avg). "
+        "Full per-panel details including liftover statistics are in the Panels section."
     ),
     "sec_variant_types": (
         "Classification of all covered variants. "
@@ -153,9 +153,10 @@ _D: dict[str, str] = {
         "Distribution of somatic mutation rate per megabase of panel coverage. "
         "Samples with < 100 kb coverage are excluded."
     ),
-    "sec_liftover": (
-        "Coverage lost when panel coordinates were lifted from hg19 to hg38. "
-        "Percentages ≥ 5% are highlighted and may indicate panels that need review."
+    "sec_panels": (
+        "Per-panel coverage, TMB, and (where available) liftover statistics. "
+        "Bold red values indicate potential data quality issues. "
+        "Liftover % lost ≥ 5% may indicate panels that need review."
     ),
 }
 
@@ -390,17 +391,18 @@ def _studies_table(stats: CollateStats) -> str:
             if s.variant_types.titv_ratio is not None
             else _NA
         )
-        # Coverage and TMB are only meaningful per-panel for panelled studies.
-        cvg_mb = _NA if panelled else f"{s.coverage_bp / 1e6:.1f}"
+        # For panelled studies show average coverage across panels.
+        if panelled:
+            avg_mb = s.coverage_bp / len(s.panels) / 1e6
+            cvg_mb = f'{avg_mb:.1f} <span class="na">(avg)</span>'
+        else:
+            cvg_mb = f"{s.coverage_bp / 1e6:.1f}"
         pct = (
             f"{100 * s.samples_with_covered_mutation / s.total_samples:.1f}%"
             if s.total_samples
             else _NA
         )
-        tmb_med = (
-            _NA if panelled
-            else (f"{s.tmb_per_mb.median:.2f}" if s.tmb_per_mb is not None else _NA)
-        )
+        tmb_med = f"{s.tmb_per_mb.median:.2f}" if s.tmb_per_mb is not None else _NA
         rows += (
             f"<tr><td>{name}</td><td>{s.total_samples:,}</td><td>{pct}</td>"
             f"<td>{cvg_mb}</td><td>{s.covered_unique_variants:,}</td>"
@@ -419,82 +421,94 @@ def _studies_table(stats: CollateStats) -> str:
     )
 
 
-def _panels_table(stats: CollateStats) -> str | None:
-    """Return an HTML table of per-panel stats, or None if no panelled studies."""
+def _panels_liftover_table(
+    stats: CollateStats,
+    liftover_stats: list[LiftoverStats] | None,
+) -> str | None:
+    """Combined per-panel stats + liftover table.  Returns None if no panelled studies."""
+    has_panels = any(s.panels for s in stats.per_study.values())
+    if not has_panels:
+        return None
+
+    # Build liftover lookups keyed by study → panel
+    lo_by_panel: dict[str, dict[str, PanelLiftoverStats]] = {}
+    lo_totals: dict[str, LiftoverStats] = {}
+    for ls in liftover_stats or []:
+        lo_by_panel[ls.study] = ls.panels
+        lo_totals[ls.study] = ls
+    has_liftover = bool(lo_by_panel)
+
     rows = ""
     for study_name, s in sorted(stats.per_study.items()):
         if not s.panels:
             continue
+        study_lo = lo_by_panel.get(study_name, {})
         for panel_name, p in sorted(s.panels.items()):
-            tmb_med = (
-                f"{p.tmb_per_mb.median:.2f}" if p.tmb_per_mb is not None else _NA
-            )
+            tmb_med = f"{p.tmb_per_mb.median:.2f}" if p.tmb_per_mb is not None else _NA
             below = (
                 f'<b style="color:#dc2626">{p.samples_below_min_tmb_coverage:,}</b>'
                 if p.samples_below_min_tmb_coverage
                 else "—"
             )
+            lo = study_lo.get(panel_name)
+            if has_liftover:
+                if lo:
+                    warn = lo.pct_lost >= 5.0
+                    pct_cell = (
+                        f'<b style="color:#dc2626">{lo.pct_lost:.2f}%</b>'
+                        if warn else f"{lo.pct_lost:.2f}%"
+                    )
+                    lo_cells = (
+                        f"<td>{lo.bp_before / 1e6:.3f}</td>"
+                        f"<td>{lo.bp_after / 1e6:.3f}</td>"
+                        f"<td>{lo.bp_lost / 1e6:.3f}</td>"
+                        f"<td>{pct_cell}</td>"
+                    )
+                else:
+                    lo_cells = f"<td>{_NA}</td><td>{_NA}</td><td>{_NA}</td><td>{_NA}</td>"
+            else:
+                lo_cells = ""
             rows += (
                 f"<tr><td>{study_name}</td><td>{panel_name}</td>"
                 f"<td>{p.n_samples:,}</td><td>{p.coverage_bp / 1e6:.2f}</td>"
-                f"<td>{tmb_med}</td><td>{below}</td></tr>\n"
+                f"<td>{tmb_med}</td><td>{below}</td>"
+                + lo_cells + "</tr>\n"
             )
-    if not rows:
-        return None
-    return (
-        "<h3>Panel breakdown</h3>"
-        "<table><thead><tr>"
-        + _th("Study")
-        + _th("Panel")
+        # Liftover totals row for this study (across all panels)
+        if study_name in lo_totals:
+            ls = lo_totals[study_name]
+            warn_tot = ls.total_pct_lost >= 5.0
+            pct_tot = (
+                f'<b style="color:#dc2626">{ls.total_pct_lost:.2f}%</b>'
+                if warn_tot else f"{ls.total_pct_lost:.2f}%"
+            )
+            rows += (
+                f'<tr style="font-weight:600;border-top:2px solid #e2e8f0">'
+                f"<td>{study_name}</td><td><em>All panels</em></td>"
+                f"<td>{_NA}</td><td>{_NA}</td><td>{_NA}</td><td>{_NA}</td>"
+                f"<td>{ls.total_bp_before / 1e6:.3f}</td>"
+                f"<td>{ls.total_bp_after / 1e6:.3f}</td>"
+                f"<td>{ls.total_bp_lost / 1e6:.3f}</td>"
+                f"<td>{pct_tot}</td></tr>\n"
+            )
+
+    header = (
+        _th("Study") + _th("Panel")
         + _th("Samples", "samples")
         + _th("Coverage (Mb)", "col_panel_cvg_mb")
         + _th("Median TMB", "col_panel_tmb")
-        + _th("Excluded from TMB", "col_panel_excl_tmb")
-        + f"</tr></thead><tbody>{rows}</tbody></table>"
+        + _th("Excl. from TMB", "col_panel_excl_tmb")
     )
-
-
-def _liftover_section(liftover_stats: list[LiftoverStats]) -> str:
-    """Build an HTML table summarising per-panel liftover results."""
-    rows = ""
-    for ls in sorted(liftover_stats, key=lambda x: x.study):
-        for panel_name, p in sorted(ls.panels.items()):
-            warn = p.pct_lost >= 5.0
-            pct_cell = (
-                f'<b style="color:#dc2626">{p.pct_lost:.2f}%</b>'
-                if warn
-                else f"{p.pct_lost:.2f}%"
-            )
-            rows += (
-                f"<tr><td>{ls.study}</td><td>{panel_name}</td>"
-                f"<td>{p.bp_before / 1e6:.3f}</td>"
-                f"<td>{p.bp_after / 1e6:.3f}</td>"
-                f"<td>{p.bp_lost / 1e6:.3f}</td>"
-                f"<td>{pct_cell}</td></tr>\n"
-            )
-        # Totals row
-        warn_tot = ls.total_pct_lost >= 5.0
-        pct_tot = (
-            f'<b style="color:#dc2626">{ls.total_pct_lost:.2f}%</b>'
-            if warn_tot
-            else f"{ls.total_pct_lost:.2f}%"
+    if has_liftover:
+        header += (
+            _th("Before Liftover (Mb)", "col_lo_before")
+            + _th("After Liftover (Mb)", "col_lo_after")
+            + _th("Liftover Lost (Mb)", "col_lo_lost")
+            + _th("% Lost", "col_lo_pct")
         )
-        rows += (
-            f'<tr style="font-weight:600;border-top:2px solid #e2e8f0">'
-            f"<td>{ls.study}</td><td><em>Total</em></td>"
-            f"<td>{ls.total_bp_before / 1e6:.3f}</td>"
-            f"<td>{ls.total_bp_after / 1e6:.3f}</td>"
-            f"<td>{ls.total_bp_lost / 1e6:.3f}</td>"
-            f"<td>{pct_tot}</td></tr>\n"
-        )
+
     return (
-        "<table><thead><tr>"
-        + _th("Study")
-        + _th("Panel")
-        + _th("Before (Mb)", "col_lo_before")
-        + _th("After (Mb)", "col_lo_after")
-        + _th("Lost (Mb)", "col_lo_lost")
-        + _th("% Lost", "col_lo_pct")
+        "<table><thead><tr>" + header
         + f"</tr></thead><tbody>{rows}</tbody></table>"
     )
 
@@ -659,8 +673,9 @@ function cmaShowCt(val) {
     ]
     if fig_tmb is not None:
         nav_items.append(("tmb", "TMB"))
-    if liftover_stats:
-        nav_items.append(("liftover", "Liftover"))
+    panels_liftover_html = _panels_liftover_table(stats, liftover_stats)
+    if panels_liftover_html:
+        nav_items.append(("panels", "Panels"))
     nav_html = "".join(f'<a href="#{aid}">{label}</a>' for aid, label in nav_items)
 
     # Assemble
@@ -671,9 +686,6 @@ function cmaShowCt(val) {
         "</div>"
     )
     studies_body = _studies_table(stats)
-    panels_html = _panels_table(stats)
-    if panels_html:
-        studies_body += panels_html
 
     sections = (
         _sec("summary", "Summary", cards, "sec_summary")
@@ -694,8 +706,8 @@ function cmaShowCt(val) {
     )
     if fig_tmb is not None:
         sections += _sec("tmb", "Tumor Mutational Burden (muts/Mb)", _div(fig_tmb), "sec_tmb")
-    if liftover_stats:
-        sections += _sec("liftover", "Liftover Statistics (hg19 → hg38)", _liftover_section(liftover_stats), "sec_liftover")
+    if panels_liftover_html:
+        sections += _sec("panels", "Panel Details", panels_liftover_html, "sec_panels")
 
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     html = f"""<!DOCTYPE html>
