@@ -138,13 +138,15 @@ _D: dict[str, str] = {
         "OncoTree codes are supplied in each study's samples file."
     ),
     "sec_top_variants": (
-        "Most frequently mutated positions across all samples, ranked by "
-        "Wilson 95% CI lower bound to penalise variants seen in only a few samples. "
-        "Error bars show the 95% confidence interval."
+        "Left: top variants ranked by frequency (Wilson 95% CI lower bound penalises small sample sizes; "
+        "error bars show the CI). "
+        "Right: independently ranked by raw carrier count."
     ),
     "sec_top_by_type": (
-        "Same ranking restricted to each OncoTree cancer type with > 50 samples. "
-        "Types are ordered by sample count. Use the dropdown to switch between types."
+        "Top variants per OncoTree cancer type (> 50 samples), ordered by sample count. "
+        "Left chart: ranked by frequency (Wilson score). "
+        "Right chart: independently ranked by raw carrier count. "
+        "Use the dropdown to switch cancer types."
     ),
     "sec_tmb": (
         "Distribution of somatic mutation rate per megabase of panel coverage. "
@@ -223,7 +225,7 @@ def _top_variants_figure(entries: list[TopVariantEntry], title: str) -> go.Figur
         hovertemplate=(
             "<b>%{y}</b><br>"
             "Fraction: %{x:.4f}<br>"
-            "Carriers: %{customdata[0]:,} / %{customdata[1]:,}"
+            "Carriers: %{customdata[0]:,} / %{customdata[1]:,} covered"
             "<extra></extra>"
         ),
         customdata=[[e.carrier_count, e.covered_samples] for e in ordered],
@@ -231,7 +233,39 @@ def _top_variants_figure(entries: list[TopVariantEntry], title: str) -> go.Figur
     fig.update_layout(
         **_base_layout(
             title=dict(text=title, font=dict(size=13)),
-            xaxis_title="Fraction of covered samples",
+            xaxis_title="Fraction of samples with coverage at this site",
+            xaxis=dict(range=[0, None], showgrid=True, gridcolor=_GRID),
+            yaxis=dict(showgrid=False),
+            height=max(350, 20 * len(ordered) + 80),
+            margin=dict(l=220, r=60, t=50, b=60),
+        )
+    )
+    return fig
+
+
+def _top_variants_count_figure(entries: list[TopVariantEntry], title: str) -> go.Figure:
+    """Lollipop chart ranked by raw carrier count (descending → top at y-axis top)."""
+    ordered = sorted(entries, key=lambda e: e.carrier_count)  # ascending so top is at chart top
+    labels = [_variant_label(e) for e in ordered]
+    xs = [e.carrier_count for e in ordered]
+
+    fig = go.Figure(go.Scatter(
+        x=xs,
+        y=labels,
+        mode="markers",
+        marker=dict(size=7, color="#16a34a"),
+        hovertemplate=(
+            "<b>%{y}</b><br>"
+            "Carriers: %{x:,}<br>"
+            "Covered samples: %{customdata:,}"
+            "<extra></extra>"
+        ),
+        customdata=[e.covered_samples for e in ordered],
+    ))
+    fig.update_layout(
+        **_base_layout(
+            title=dict(text=title, font=dict(size=13)),
+            xaxis_title="Carrier count",
             xaxis=dict(range=[0, None], showgrid=True, gridcolor=_GRID),
             yaxis=dict(showgrid=False),
             height=max(350, 20 * len(ordered) + 80),
@@ -532,10 +566,13 @@ def generate_report(
     )
     fig_onco.update_xaxes(showgrid=True, gridcolor=_GRID)
 
-    # Top variants — global
+    # Top variants — global (by frequency and by raw count)
     fig_top_global = _top_variants_figure(
-        stats.top_variants, f"Top {len(stats.top_variants)} Variants — Global"
+        stats.top_variants, f"Top {len(stats.top_variants)} by Frequency — Global"
     )
+    fig_top_global_count = _top_variants_count_figure(
+        stats.top_variants_count, f"Top {len(stats.top_variants_count)} by Count — Global"
+    ) if stats.top_variants_count else None
 
     # Top variants by oncotree — dropdown with one panel visible at a time
     oncotree_items = [
@@ -552,18 +589,34 @@ def generate_report(
         options = "".join(
             f'<option value="{ct}">{ct}</option>' for ct, _ in oncotree_items
         )
+        # Prominent labelled dropdown wrapper
+        dropdown_html = (
+            '<div style="display:flex;align-items:center;gap:.75rem;margin-bottom:1.25rem;'
+            'background:#eff6ff;border:1px solid #bfdbfe;border-radius:.375rem;padding:.625rem 1rem">'
+            '<span style="font-size:.875rem;font-weight:600;color:#1e40af;white-space:nowrap">'
+            "Cancer type:</span>"
+            f'<select class="ct-select" id="ct-select" onchange="cmaShowCt(this.value)">'
+            f"{options}</select>"
+            "</div>"
+        )
         panels = ""
         for i, (ct, entries) in enumerate(oncotree_items):
-            fig = _top_variants_figure(entries, f"Top {len(entries)} variants — {ct}")
+            fig_frac = _top_variants_figure(entries, f"Top {len(entries)} by frequency — {ct}")
+            count_entries = stats.top_variants_by_oncotree_count.get(ct, [])
+            fig_cnt = _top_variants_count_figure(
+                count_entries, f"Top {len(count_entries)} by count — {ct}"
+            ) if count_entries else None
             display = "block" if i == 0 else "none"
-            panels += (
-                f'<div id="{_ct_id(ct)}" style="display:{display}">'
-                + _div(fig)
+            inner = (
+                '<div class="plots-row">'
+                + f"<div>{_div(fig_frac)}</div>"
+                + (f"<div>{_div(fig_cnt)}</div>" if fig_cnt else "")
                 + "</div>"
             )
+            panels += f'<div id="{_ct_id(ct)}" style="display:{display}">{inner}</div>'
+
         oncotree_body = (
-            f'<select class="ct-select" id="ct-select"'
-            f' onchange="cmaShowCt(this.value)">{options}</select>'
+            dropdown_html
             + panels
             + """<script>
 function cmaShowCt(val) {
@@ -617,7 +670,15 @@ function cmaShowCt(val) {
         + _sec("studies", "Studies", studies_body, "sec_studies")
         + _sec("variant-types", "Variant Types", vtype_body, "sec_variant_types")
         + _sec("oncotree", "Oncotree Distribution", _div(fig_onco), "sec_oncotree")
-        + _sec("top-variants", "Top Variants (Global)", _div(fig_top_global), "sec_top_variants")
+        + _sec(
+            "top-variants",
+            "Top Variants (Global)",
+            '<div class="plots-row">'
+            + f"<div>{_div(fig_top_global)}</div>"
+            + (f"<div>{_div(fig_top_global_count)}</div>" if fig_top_global_count else "")
+            + "</div>",
+            "sec_top_variants",
+        )
         + _sec("top-by-type", "Top Variants by Cancer Type", oncotree_body, "sec_top_by_type")
     )
     if fig_tmb is not None:

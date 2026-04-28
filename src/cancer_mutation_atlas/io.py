@@ -209,9 +209,14 @@ def read_collate_stats(path: Path) -> CollateStats:
             **d["covered_variants_per_sample"]
         ),
         top_variants=[TopVariantEntry(**e) for e in d["top_variants"]],
+        top_variants_count=[TopVariantEntry(**e) for e in d.get("top_variants_count", [])],
         top_variants_by_oncotree={
             k: [TopVariantEntry(**e) for e in v]
             for k, v in d["top_variants_by_oncotree"].items()
+        },
+        top_variants_by_oncotree_count={
+            k: [TopVariantEntry(**e) for e in v]
+            for k, v in d.get("top_variants_by_oncotree_count", {}).items()
         },
     )
 

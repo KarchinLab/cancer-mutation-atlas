@@ -206,7 +206,9 @@ class CollateStats:
     variant_types: VariantTypeStats
     covered_variants_per_sample: SampleVariantDistribution
     top_variants: list[TopVariantEntry]
+    top_variants_count: list[TopVariantEntry]
     top_variants_by_oncotree: dict[str, list[TopVariantEntry]]
+    top_variants_by_oncotree_count: dict[str, list[TopVariantEntry]]
 
 
 class _CoverageIndex:

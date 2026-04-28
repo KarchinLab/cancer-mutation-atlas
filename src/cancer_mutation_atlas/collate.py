@@ -407,6 +407,15 @@ def collate(
         )
     ]
 
+    top_variants_count = [
+        _row_to_entry(r, sum(r.study_variant_counts), sum(r.study_sample_counts))
+        for r in heapq.nlargest(
+            _TOP_N_GLOBAL,
+            rows,
+            key=lambda r: sum(r.study_variant_counts),
+        )
+    ]
+
     # All oncotree types with enough samples, sorted by descending sample count
     top_oncotree = sorted(
         (t for t in oncotree_sample_counts if oncotree_sample_counts[t] > _MIN_ONCOTREE_SAMPLES),
@@ -430,6 +439,15 @@ def collate(
         for t in top_oncotree
     }
 
+    # Same pool, independently ranked by raw carrier count
+    top_variants_by_oncotree_count: dict[str, list[TopVariantEntry]] = {
+        t: [
+            _row_to_entry(row, vc, sc)
+            for _, vc, sc, row in heapq.nlargest(_TOP_N_ONCOTREE, oncotree_candidates[t], key=lambda x: x[1])
+        ]
+        for t in top_oncotree
+    }
+
     stats = CollateStats(
         per_study=per_study,
         unknown_samples_in_mutations=len(unknown_sample_ids),
@@ -445,7 +463,9 @@ def collate(
         variant_types=global_vtype,
         covered_variants_per_sample=dist,
         top_variants=top_variants,
+        top_variants_count=top_variants_count,
         top_variants_by_oncotree=top_variants_by_oncotree,
+        top_variants_by_oncotree_count=top_variants_by_oncotree_count,
     )
 
     return rows, uncovered, stats
