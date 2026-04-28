@@ -19,7 +19,7 @@ report = [
 ]
 
 [dependency-groups]
-dev = ["pytest", "ruff", "pyright"]
+dev = ["pytest", "ruff", "pyright", "plotly>=6.7.0"]
 workflow = ["snakemake", "pandas", "requests"]
 
 [build-system]

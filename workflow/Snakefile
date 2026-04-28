@@ -37,7 +37,8 @@ OUT = "prepared"
 # ---------------------------------------------------------------------------
 rule all:
     input:
-        f"{OUT}/atlas.tsv"
+        f"{OUT}/atlas.tsv",
+        f"{OUT}/qc_report.html",
 
 
 # ---------------------------------------------------------------------------
@@ -341,5 +342,6 @@ rule collate:
         atlas=f"{OUT}/atlas.tsv",
         uncovered=f"{OUT}/uncovered.tsv",
         stats=f"{OUT}/stats.json",
+        report=f"{OUT}/qc_report.html",
     shell:
-        "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered} --stats {output.stats}"
+        "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered} --stats {output.stats} --report {output.report}"
