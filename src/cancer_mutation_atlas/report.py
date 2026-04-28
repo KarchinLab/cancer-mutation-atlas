@@ -143,8 +143,8 @@ _D: dict[str, str] = {
         "Error bars show the 95% confidence interval."
     ),
     "sec_top_by_type": (
-        "Same ranking restricted to each OncoTree cancer type. "
-        "Use the dropdown to switch between types."
+        "Same ranking restricted to each OncoTree cancer type with > 50 samples. "
+        "Types are ordered by sample count. Use the dropdown to switch between types."
     ),
     "sec_tmb": (
         "Distribution of somatic mutation rate per megabase of panel coverage. "
@@ -469,7 +469,7 @@ def generate_report(
         + _card(f"{total_samples:,}", "Samples", "samples")
         + _card(str(len(stats.per_study)), "Studies", "studies")
         + _card(f"{stats.covered_unique_variants:,}", "Covered variants", "covered_variants")
-        + _card(f"{stats.uncovered_unique_variants:,}", "Outside panel", "uncovered_variants")
+        + _card(f"{stats.uncovered_unique_variants:,}", "Variants outside panel", "uncovered_variants")
         + _card(f"{total_mb:,.0f}", "Coverage (Mb)", "coverage_mb")
         + "</div>"
     )

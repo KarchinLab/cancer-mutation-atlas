@@ -30,7 +30,7 @@ from cancer_mutation_atlas.model import (
 
 _TOP_N_GLOBAL = 50
 _TOP_N_ONCOTREE = 20
-_TOP_ONCOTREE_TYPES = 5
+_MIN_ONCOTREE_SAMPLES = 50  # minimum samples to include a cancer type in per-type top-variants
 
 # Minimum panel coverage to compute TMB.  Panels smaller than this produce
 # wildly unstable mut/Mb estimates (e.g. 1 bp coverage → 10^6 mut/Mb).
@@ -407,10 +407,12 @@ def collate(
         )
     ]
 
-    # Top oncotree types by sample count
+    # All oncotree types with enough samples, sorted by descending sample count
     top_oncotree = sorted(
-        oncotree_sample_counts, key=lambda t: oncotree_sample_counts[t], reverse=True
-    )[:_TOP_ONCOTREE_TYPES]
+        (t for t in oncotree_sample_counts if oncotree_sample_counts[t] > _MIN_ONCOTREE_SAMPLES),
+        key=lambda t: oncotree_sample_counts[t],
+        reverse=True,
+    )
     top_oncotree_set = set(top_oncotree)
 
     # Collect (wilson_lower, carrier_count, covered_samples, row) per oncotree type
