@@ -17,6 +17,7 @@ from cancer_mutation_atlas.model import (
     Interval,
     Mutation,
     OutputRow,
+    PanelStats,
     Sample,
     SampleVariantDistribution,
     StudyStats,
@@ -207,7 +208,7 @@ def _add_panelled_study(
         )
 
     for panel in sample_groups:
-        itc.add_study(sample_groups[panel], interval_groups[panel])
+        itc.add_study(sample_groups[panel], interval_groups[panel], label=panel)
 
 
 def collate(
@@ -320,12 +321,23 @@ def collate(
 
     sample_bp = itc.coverage_bp_per_sample()
     study_sample_tmbs: dict[str, list[float]] = defaultdict(list)
+    panel_sample_tmbs: dict[tuple[str, str], list[float]] = defaultdict(list)
     for sid, info in itc.sample_metadata.items():
         bp = sample_bp.get(sid, 0)
         if bp > 0:
-            study_sample_tmbs[info.study].append(
-                sample_covered_count.get(sid, 0) / (bp / 1_000_000)
-            )
+            tmb = sample_covered_count.get(sid, 0) / (bp / 1_000_000)
+            study_sample_tmbs[info.study].append(tmb)
+            panel_label = itc.sample_panel_label(sid)
+            if panel_label is not None:
+                panel_sample_tmbs[(info.study, panel_label)].append(tmb)
+
+    study_panels: dict[str, dict[str, PanelStats]] = defaultdict(dict)
+    for study, label, n_samples, cov_bp in itc.panel_group_info():
+        study_panels[study][label] = PanelStats(
+            n_samples=n_samples,
+            coverage_bp=cov_bp,
+            tmb_per_mb=_tmb_distribution(panel_sample_tmbs.get((study, label), [])),
+        )
 
     all_study_names = set(study_sample_totals) | set(study_mutation_records)
     per_study: dict[str, StudyStats] = {}
@@ -346,6 +358,7 @@ def collate(
             coverage_bp=coverage_bp.get(study_name, 0),
             variant_types=_compute_variant_types((v.ref, v.alt) for v in covered_v),
             tmb_per_mb=_tmb_distribution(study_sample_tmbs.get(study_name, [])),
+            panels=study_panels.get(study_name, {}),
         )
 
     # Distribution of covered variants per sample (all registered samples)

@@ -150,24 +150,28 @@ def _tmb_figure(stats: CollateStats) -> go.Figure | None:
     return fig
 
 
+_NA = '<span class="na">—</span>'
+
+
 def _studies_table(stats: CollateStats) -> str:
     rows = ""
     for name, s in sorted(stats.per_study.items()):
+        panelled = bool(s.panels)
         titv = (
             f"{s.variant_types.titv_ratio:.2f}"
             if s.variant_types.titv_ratio is not None
-            else '<span class="na">—</span>'
+            else _NA
         )
-        cvg_mb = f"{s.coverage_bp / 1e6:.1f}"
+        # Coverage and TMB are only meaningful per-panel for panelled studies.
+        cvg_mb = _NA if panelled else f"{s.coverage_bp / 1e6:.1f}"
         pct = (
             f"{100 * s.samples_with_covered_mutation / s.total_samples:.1f}%"
             if s.total_samples
-            else '<span class="na">—</span>'
+            else _NA
         )
         tmb_med = (
-            f"{s.tmb_per_mb.median:.2f}"
-            if s.tmb_per_mb is not None
-            else '<span class="na">—</span>'
+            _NA if panelled
+            else (f"{s.tmb_per_mb.median:.2f}" if s.tmb_per_mb is not None else _NA)
         )
         rows += (
             f"<tr><td>{name}</td><td>{s.total_samples:,}</td><td>{pct}</td>"
@@ -178,6 +182,32 @@ def _studies_table(stats: CollateStats) -> str:
         "<table><thead><tr>"
         "<th>Study</th><th>Samples</th><th>% w/ covered mut.</th>"
         "<th>Coverage (Mb)</th><th>Covered variants</th><th>Ti/Tv</th><th>Median TMB</th>"
+        f"</tr></thead><tbody>{rows}</tbody></table>"
+    )
+
+
+def _panels_table(stats: CollateStats) -> str | None:
+    """Return an HTML table of per-panel stats, or None if no panelled studies."""
+    rows = ""
+    for study_name, s in sorted(stats.per_study.items()):
+        if not s.panels:
+            continue
+        for panel_name, p in sorted(s.panels.items()):
+            tmb_med = (
+                f"{p.tmb_per_mb.median:.2f}" if p.tmb_per_mb is not None else _NA
+            )
+            rows += (
+                f"<tr><td>{study_name}</td><td>{panel_name}</td>"
+                f"<td>{p.n_samples:,}</td><td>{p.coverage_bp / 1e6:.2f}</td>"
+                f"<td>{tmb_med}</td></tr>\n"
+            )
+    if not rows:
+        return None
+    return (
+        "<h3>Panel breakdown</h3>"
+        "<table><thead><tr>"
+        "<th>Study</th><th>Panel</th><th>Samples</th>"
+        "<th>Coverage (Mb)</th><th>Median TMB</th>"
         f"</tr></thead><tbody>{rows}</tbody></table>"
     )
 
@@ -205,10 +235,17 @@ def generate_report(stats: CollateStats, output_path: Path) -> None:
         values=[vt.snp, vt.insertion, vt.deletion, vt.mnp, vt.other],
         hole=0.45,
         marker_colors=[_BLUE, "#16a34a", "#dc2626", "#d97706", "#6b7280"],
-        textinfo="label+percent",
-        hovertemplate="%{label}: %{value:,}<extra></extra>",
+        textinfo="percent",
+        textposition="inside",
+        hovertemplate="%{label}: %{value:,} (%{percent})<extra></extra>",
     ))
-    fig_donut.update_layout(**_base_layout(title="Global Variant Types", height=400, showlegend=False))
+    fig_donut.update_layout(**_base_layout(
+        title="Global Variant Types",
+        height=420,
+        showlegend=True,
+        legend=dict(orientation="h", xanchor="center", x=0.5, y=-0.08),
+        margin=dict(l=20, r=20, t=60, b=60),
+    ))
 
     # Ti/Tv by study
     titv_data = [
@@ -285,9 +322,14 @@ def generate_report(stats: CollateStats, output_path: Path) -> None:
         f"<div>{_div(fig_titv)}</div>"
         "</div>"
     )
+    studies_body = _studies_table(stats)
+    panels_html = _panels_table(stats)
+    if panels_html:
+        studies_body += panels_html
+
     sections = (
         _sec("summary", "Summary", cards)
-        + _sec("studies", "Studies", _studies_table(stats))
+        + _sec("studies", "Studies", studies_body)
         + _sec("variant-types", "Variant Types", vtype_body)
         + _sec("oncotree", "Oncotree Distribution", _div(fig_onco))
         + _sec("top-variants", "Top Variants (Global)", _div(fig_top_global))

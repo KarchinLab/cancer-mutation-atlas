@@ -128,6 +128,15 @@ class TmbDistribution:
 
 
 @dataclass
+class PanelStats:
+    """Coverage and TMB statistics for one panel within a panelled study."""
+
+    n_samples: int
+    coverage_bp: int
+    tmb_per_mb: TmbDistribution | None = field(default=None)
+
+
+@dataclass
 class StudyStats:
     """Per-study QC statistics."""
 
@@ -140,6 +149,7 @@ class StudyStats:
     coverage_bp: int
     variant_types: VariantTypeStats = field(default_factory=VariantTypeStats)
     tmb_per_mb: TmbDistribution | None = field(default=None)
+    panels: dict[str, PanelStats] = field(default_factory=dict)
 
 
 @dataclass
@@ -271,6 +281,7 @@ class CoverageIndex:
     def __init__(self) -> None:
         self.sample_metadata: dict[str, SampleInfo] = {}
         self._sample_group: dict[str, int] = {}  # sample_id -> group_id
+        self._group_labels: dict[int, str] = {}  # group_id -> panel label
         self._next_group: int = 0
         self._pending: dict[str, list[tuple[int, int, dict, dict, int]]] = defaultdict(
             list
@@ -282,8 +293,13 @@ class CoverageIndex:
         self,
         samples: list[Sample],
         intervals: list[Interval],
+        label: str | None = None,
     ) -> None:
         """Add a study's samples and coverage intervals.
+
+        Args:
+            label: Optional panel name for panelled studies. When set, the
+                group is included in panel_group_info() results.
 
         Raises:
             ValueError: If a sample ID already exists.
@@ -291,6 +307,8 @@ class CoverageIndex:
         group_id = self._next_group
         self._next_group += 1
         self._built = False
+        if label is not None:
+            self._group_labels[group_id] = label
 
         oc: dict[str, int] = defaultdict(int)
         sc: dict[str, int] = defaultdict(int)
@@ -354,13 +372,31 @@ class CoverageIndex:
         """Look up metadata for a sample."""
         return self.sample_metadata[sample_id]
 
+    def _group_coverage_bp(self) -> dict[int, int]:
+        """Return covered base pairs per group_id."""
+        bp: dict[int, int] = defaultdict(int)
+        for contig_intervals in self._pending.values():
+            for start, end, _oc, _sc, gid in contig_intervals:
+                bp[gid] += end - start
+        return dict(bp)
+
+    def _group_study_names(self) -> dict[int, str]:
+        """Return study name per group_id (resolved from any sample in the group)."""
+        result: dict[int, str] = {}
+        for sid, gid in self._sample_group.items():
+            if gid not in result:
+                result[gid] = self.sample_metadata[sid].study
+        return result
+
     def coverage_bp_by_study(self) -> dict[str, int]:
         """Return total interval base pairs per study (may include overlaps within a study)."""
+        group_bp = self._group_coverage_bp()
+        group_study = self._group_study_names()
         study_bp: dict[str, int] = defaultdict(int)
-        for contig_intervals in self._pending.values():
-            for start, end, _oc, sc, _gid in contig_intervals:
-                for study_name in sc:
-                    study_bp[study_name] += end - start
+        for gid, bp in group_bp.items():
+            study = group_study.get(gid)
+            if study:
+                study_bp[study] += bp
         return dict(study_bp)
 
     def coverage_bp_per_sample(self) -> dict[str, int]:
@@ -370,8 +406,27 @@ class CoverageIndex:
         This is more accurate than coverage_bp_by_study() for studies with
         multiple panels of different sizes.
         """
-        group_bp: dict[int, int] = defaultdict(int)
-        for contig_intervals in self._pending.values():
-            for start, end, _oc, _sc, gid in contig_intervals:
-                group_bp[gid] += end - start
+        group_bp = self._group_coverage_bp()
         return {sid: group_bp.get(gid, 0) for sid, gid in self._sample_group.items()}
+
+    def sample_panel_label(self, sample_id: str) -> str | None:
+        """Return the panel label for a sample's group, or None if unlabeled."""
+        gid = self._sample_group.get(sample_id)
+        return self._group_labels.get(gid) if gid is not None else None
+
+    def panel_group_info(self) -> list[tuple[str, str, int, int]]:
+        """Return [(study, panel_label, n_samples, coverage_bp)] for labelled groups."""
+        group_bp = self._group_coverage_bp()
+        group_study = self._group_study_names()
+        group_counts: dict[int, int] = defaultdict(int)
+        for gid in self._sample_group.values():
+            group_counts[gid] += 1
+        return [
+            (
+                group_study.get(gid, ""),
+                label,
+                group_counts.get(gid, 0),
+                group_bp.get(gid, 0),
+            )
+            for gid, label in self._group_labels.items()
+        ]
