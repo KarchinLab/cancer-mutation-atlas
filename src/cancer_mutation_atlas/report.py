@@ -236,6 +236,7 @@ def _top_variants_figure(entries: list[TopVariantEntry], title: str) -> go.Figur
             xaxis_title="Fraction of samples with coverage at this site",
             xaxis=dict(range=[0, None], showgrid=True, gridcolor=_GRID),
             yaxis=dict(showgrid=False),
+            width=580,
             height=max(350, 20 * len(ordered) + 80),
             margin=dict(l=220, r=60, t=50, b=60),
         )
@@ -268,6 +269,7 @@ def _top_variants_count_figure(entries: list[TopVariantEntry], title: str) -> go
             xaxis_title="Carrier count",
             xaxis=dict(range=[0, None], showgrid=True, gridcolor=_GRID),
             yaxis=dict(showgrid=False),
+            width=580,
             height=max(350, 20 * len(ordered) + 80),
             margin=dict(l=220, r=60, t=50, b=60),
         )
@@ -609,8 +611,8 @@ def generate_report(
             display = "block" if i == 0 else "none"
             inner = (
                 '<div class="plots-row">'
-                + f"<div>{_div(fig_frac)}</div>"
-                + (f"<div>{_div(fig_cnt)}</div>" if fig_cnt else "")
+                + f'<div style="flex:0 0 auto">{_div(fig_frac)}</div>'
+                + (f'<div style="flex:0 0 auto">{_div(fig_cnt)}</div>' if fig_cnt else "")
                 + "</div>"
             )
             panels += f'<div id="{_ct_id(ct)}" style="display:{display}">{inner}</div>'
@@ -674,8 +676,8 @@ function cmaShowCt(val) {
             "top-variants",
             "Top Variants (Global)",
             '<div class="plots-row">'
-            + f"<div>{_div(fig_top_global)}</div>"
-            + (f"<div>{_div(fig_top_global_count)}</div>" if fig_top_global_count else "")
+            + f'<div style="flex:0 0 auto">{_div(fig_top_global)}</div>'
+            + (f'<div style="flex:0 0 auto">{_div(fig_top_global_count)}</div>' if fig_top_global_count else "")
             + "</div>",
             "sec_top_variants",
         )
