@@ -7,6 +7,9 @@ import dataclasses
 import json
 from pathlib import Path
 
+import pyarrow as pa
+import pyarrow.parquet as pq
+
 from cancer_mutation_atlas.model import (
     CollateStats,
     Interval,
@@ -16,6 +19,7 @@ from cancer_mutation_atlas.model import (
     PanelLiftoverStats,
     PanelStats,
     Sample,
+    SampleRow,
     SampleVariantDistribution,
     StudyStats,
     TmbDistribution,
@@ -47,11 +51,18 @@ def read_mutations(path: Path) -> list[Mutation]:
     """Read a mutations TSV file with header.
 
     start is the 1-based VCF position as read from the file.
+    Depth columns (alt_depth, total_depth) are optional for backward compat.
     """
     mutations: list[Mutation] = []
     with open(path, newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
+        has_depth = reader.fieldnames is not None and "alt_depth" in reader.fieldnames
         for row in reader:
+            alt_depth: int | None = None
+            total_depth: int | None = None
+            if has_depth:
+                alt_depth = int(row["alt_depth"]) if row["alt_depth"] else None
+                total_depth = int(row["total_depth"]) if row["total_depth"] else None
             mutations.append(
                 Mutation(
                     contig=row["contig"],
@@ -59,6 +70,8 @@ def read_mutations(path: Path) -> list[Mutation]:
                     ref=row["ref"],
                     alt=row["alt"],
                     sample=row["sample"],
+                    alt_depth=alt_depth,
+                    total_depth=total_depth,
                 )
             )
     return mutations
@@ -241,3 +254,98 @@ def write_output(path: Path, rows: list[OutputRow]) -> None:
                     ",".join(str(c) for c in row.study_sample_counts),
                 ]
             )
+
+
+_ONCOTREE_SCHEMA = pa.schema([
+    pa.field("contig", pa.string()),
+    pa.field("start", pa.int32()),
+    pa.field("ref", pa.string()),
+    pa.field("alt", pa.string()),
+    pa.field("oncotree_type", pa.string()),
+    pa.field("variant_count", pa.int32()),
+    pa.field("sample_count", pa.int32()),
+    pa.field("frequency", pa.float32()),
+])
+
+_STUDY_SCHEMA = pa.schema([
+    pa.field("contig", pa.string()),
+    pa.field("start", pa.int32()),
+    pa.field("ref", pa.string()),
+    pa.field("alt", pa.string()),
+    pa.field("study", pa.string()),
+    pa.field("variant_count", pa.int32()),
+    pa.field("sample_count", pa.int32()),
+    pa.field("frequency", pa.float32()),
+])
+
+_SAMPLE_SCHEMA = pa.schema([
+    pa.field("contig", pa.string()),
+    pa.field("start", pa.int32()),
+    pa.field("ref", pa.string()),
+    pa.field("alt", pa.string()),
+    pa.field("sample", pa.string()),
+    pa.field("oncotree", pa.string()),
+    pa.field("study", pa.string()),
+    pa.field("alt_depth", pa.int32()),
+    pa.field("total_depth", pa.int32()),
+    pa.field("vaf", pa.float32()),
+])
+
+
+def write_parquet_oncotree(path: Path, rows: list[OutputRow]) -> None:
+    """Write oncotree-partitioned variant counts as parquet (one row per variant+oncotree_type)."""
+    contigs, starts, refs, alts, types, vcounts, scounts, freqs = [], [], [], [], [], [], [], []
+    for row in rows:
+        for otype, vc, sc in zip(row.oncotree_types, row.oncotree_variant_counts, row.oncotree_sample_counts):
+            contigs.append(row.contig)
+            starts.append(row.start)
+            refs.append(row.ref)
+            alts.append(row.alt)
+            types.append(otype)
+            vcounts.append(vc)
+            scounts.append(sc)
+            freqs.append(vc / sc if sc > 0 else None)
+    table = pa.table({
+        "contig": contigs, "start": starts, "ref": refs, "alt": alts,
+        "oncotree_type": types, "variant_count": vcounts, "sample_count": scounts,
+        "frequency": freqs,
+    }, schema=_ONCOTREE_SCHEMA)
+    pq.write_table(table, path, compression="snappy")
+
+
+def write_parquet_study(path: Path, rows: list[OutputRow]) -> None:
+    """Write study-partitioned variant counts as parquet (one row per variant+study)."""
+    contigs, starts, refs, alts, studies, vcounts, scounts, freqs = [], [], [], [], [], [], [], []
+    for row in rows:
+        for study, vc, sc in zip(row.studies, row.study_variant_counts, row.study_sample_counts):
+            contigs.append(row.contig)
+            starts.append(row.start)
+            refs.append(row.ref)
+            alts.append(row.alt)
+            studies.append(study)
+            vcounts.append(vc)
+            scounts.append(sc)
+            freqs.append(vc / sc if sc > 0 else None)
+    table = pa.table({
+        "contig": contigs, "start": starts, "ref": refs, "alt": alts,
+        "study": studies, "variant_count": vcounts, "sample_count": scounts,
+        "frequency": freqs,
+    }, schema=_STUDY_SCHEMA)
+    pq.write_table(table, path, compression="snappy")
+
+
+def write_parquet_per_sample(path: Path, rows: list[SampleRow]) -> None:
+    """Write per-sample variant observations as parquet."""
+    table = pa.table({
+        "contig": [r.contig for r in rows],
+        "start": [r.start for r in rows],
+        "ref": [r.ref for r in rows],
+        "alt": [r.alt for r in rows],
+        "sample": [r.sample for r in rows],
+        "oncotree": [r.oncotree for r in rows],
+        "study": [r.study for r in rows],
+        "alt_depth": [r.alt_depth for r in rows],
+        "total_depth": [r.total_depth for r in rows],
+        "vaf": [r.vaf for r in rows],
+    }, schema=_SAMPLE_SCHEMA)
+    pq.write_table(table, path, compression="snappy")

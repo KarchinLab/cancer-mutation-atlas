@@ -215,7 +215,7 @@ def test_collate_stats_tmb_computed() -> None:
         Mutation("chr1", 800_000, "G", "C", "S1"),
         Mutation("chr1", 500_000, "A", "T", "S2"),
     ]
-    _, _, stats = collate(itc, mutations)
+    _, _, stats, _ = collate(itc, mutations)
     tmb = stats.per_study["Study1"].tmb_per_mb
     assert tmb is not None
     assert tmb.n_samples == 2
@@ -244,7 +244,7 @@ def test_collate_stats_tmb_uses_per_sample_panel_size() -> None:
         Mutation("chr1", 500_000, "A", "T", "A1"),
         Mutation("chr1", 500_000, "A", "T", "B1"),
     ]
-    _, _, stats = collate(itc, mutations)
+    _, _, stats, _ = collate(itc, mutations)
     tmb = stats.per_study["Study1"].tmb_per_mb
     assert tmb is not None
     assert tmb.min == pytest.approx(0.5)
@@ -258,7 +258,7 @@ def test_collate_stats_tmb_none_when_no_coverage_bp() -> None:
         intervals=[],  # no coverage → coverage_bp == 0 → no TMB
     )
     mutations = [Mutation("chr1", 500, "A", "T", "S1")]
-    _, _, stats = collate(itc, mutations)
+    _, _, stats, _ = collate(itc, mutations)
     assert stats.per_study["Study1"].tmb_per_mb is None
 
 
@@ -279,7 +279,7 @@ def test_top_variants_wilson_sort_deprioritizes_small_n() -> None:
         [Mutation("chr1", 50_000, "A", "T", f"A{i}") for i in range(100)]  # 100/200
         + [Mutation("chr2", 50_000, "G", "C", "B1")]                        # 1/1
     )
-    _, _, stats = collate(itc, mutations)
+    _, _, stats, _ = collate(itc, mutations)
 
     assert len(stats.top_variants) == 2
     # chr1 (100/200, Wilson lower ≈ 0.43) should outrank chr2 (1/1, Wilson lower ≈ 0.21).

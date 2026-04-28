@@ -26,6 +26,8 @@ class Mutation:
     ref: str
     alt: str
     sample: str
+    alt_depth: int | None = None
+    total_depth: int | None = None
 
     def variant_key(self) -> Variant:
         """Return the variant identity (without sample)."""
@@ -85,6 +87,22 @@ class OutputRow:
     studies: list[str]
     study_variant_counts: list[int]
     study_sample_counts: list[int]
+
+
+@dataclass
+class SampleRow:
+    """One row of the per-sample parquet output."""
+
+    contig: str
+    start: int  # 1-based VCF position
+    ref: str
+    alt: str
+    sample: str
+    oncotree: str
+    study: str
+    alt_depth: int | None
+    total_depth: int | None
+    vaf: float | None
 
 
 @dataclass

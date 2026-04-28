@@ -19,6 +19,7 @@ from cancer_mutation_atlas.model import (
     OutputRow,
     PanelStats,
     Sample,
+    SampleRow,
     SampleVariantDistribution,
     StudyStats,
     TmbDistribution,
@@ -218,11 +219,11 @@ def _add_panelled_study(
 def collate(
     itc: CoverageIndex,
     mutations: list[Mutation],
-) -> tuple[list[OutputRow], list[UncoveredVariant], CollateStats]:
+) -> tuple[list[OutputRow], list[UncoveredVariant], CollateStats, list[SampleRow]]:
     """Aggregate mutations into output rows.
 
     Returns:
-        (rows, uncovered, stats) where rows are sorted by genomic coordinate.
+        (rows, uncovered, stats, sample_rows) where rows are sorted by genomic coordinate.
     """
     # --- Pre-pass: per-study counts from raw mutations -----------------------
     study_mutation_records: dict[str, int] = defaultdict(int)
@@ -241,14 +242,16 @@ def collate(
             unknown_sample_ids.add(m.sample)
             unknown_mutation_records += 1
 
-    # Group mutations by variant key -> set of carrier sample IDs
-    variant_carriers: dict[Variant, set[str]] = defaultdict(set)
+    # Group mutations by variant key -> {sample_id: (alt_depth, total_depth)}
+    variant_carriers: dict[Variant, dict[str, tuple[int | None, int | None]]] = defaultdict(dict)
     for m in mutations:
-        variant_carriers[m.variant_key()].add(m.sample)
+        variant_carriers[m.variant_key()][m.sample] = (m.alt_depth, m.total_depth)
 
     # --- Main collation loop --------------------------------------------------
     rows: list[OutputRow] = []
+    sample_rows: list[SampleRow] = []
     uncovered: list[UncoveredVariant] = []
+
     total = len(variant_carriers)
     log_interval = 500_000
 
@@ -282,13 +285,26 @@ def collate(
 
         oncotree_variant: dict[str, int] = defaultdict(int)
         study_variant: dict[str, int] = defaultdict(int)
-        for sample_id in carriers:
+        for sample_id, (alt_depth, total_depth) in carriers.items():
             if itc.is_covered_from_groups(sample_id, active_groups):
                 meta = itc.get_metadata(sample_id)
                 oncotree_variant[meta.oncotree] += 1
                 study_variant[meta.study] += 1
                 study_covered_variants[meta.study].add(key)
                 sample_covered_count[sample_id] += 1
+                vaf = alt_depth / total_depth if alt_depth is not None and total_depth else None
+                sample_rows.append(SampleRow(
+                    contig=contig,
+                    start=start,
+                    ref=ref,
+                    alt=alt,
+                    sample=sample_id,
+                    oncotree=meta.oncotree,
+                    study=meta.study,
+                    alt_depth=alt_depth,
+                    total_depth=total_depth,
+                    vaf=vaf,
+                ))
 
         if not study_variant:
             uncovered.append(UncoveredVariant(contig, start, ref, alt, tuple(carriers)))
@@ -468,4 +484,4 @@ def collate(
         top_variants_by_oncotree_count=top_variants_by_oncotree_count,
     )
 
-    return rows, uncovered, stats
+    return rows, uncovered, stats, sample_rows
