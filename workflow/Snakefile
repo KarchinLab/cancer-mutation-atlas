@@ -414,15 +414,21 @@ rule manifest:
 
 
 rule collate:
-    """Run CMA collation across all studies to produce the final atlas TSV and stats."""
+    """Run CMA collation across all studies to produce the final atlas TSV, stats, and parquet tables."""
     input:
         f"{OUT}/manifest.json",
     output:
         atlas=f"{OUT}/atlas.tsv",
         uncovered=f"{OUT}/uncovered.tsv",
         stats=f"{OUT}/stats.json",
+        parquet_oncotree=f"{OUT}/atlas.oncotree.parquet",
+        parquet_study=f"{OUT}/atlas.study.parquet",
+        parquet_per_sample=f"{OUT}/atlas.per_sample.parquet",
     shell:
         "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered} --stats {output.stats}"
+        " --parquet-oncotree {output.parquet_oncotree}"
+        " --parquet-study {output.parquet_study}"
+        " --parquet-per-sample {output.parquet_per_sample}"
 
 
 rule report:
