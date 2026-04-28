@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from cancer_mutation_atlas.collate import collate
+from cancer_mutation_atlas.io import read_collate_stats, write_stats
 from cancer_mutation_atlas.model import CoverageIndex, Interval, Mutation, Sample
 from cancer_mutation_atlas.report import generate_report
 
@@ -69,3 +70,23 @@ def test_generate_report_study_name_in_table(tmp_path: Path) -> None:
     out = tmp_path / "report.html"
     generate_report(_make_stats(), out)
     assert "Study1" in out.read_text()
+
+
+def test_read_collate_stats_roundtrip(tmp_path: Path) -> None:
+    stats = _make_stats()
+    json_path = tmp_path / "stats.json"
+    write_stats(json_path, stats)
+    loaded = read_collate_stats(json_path)
+
+    assert loaded.covered_unique_variants == stats.covered_unique_variants
+    assert loaded.uncovered_unique_variants == stats.uncovered_unique_variants
+    assert set(loaded.per_study) == set(stats.per_study)
+    s_orig = stats.per_study["Study1"]
+    s_loaded = loaded.per_study["Study1"]
+    assert s_loaded.total_samples == s_orig.total_samples
+    assert s_loaded.covered_unique_variants == s_orig.covered_unique_variants
+    assert s_loaded.variant_types.snp == s_orig.variant_types.snp
+    assert s_loaded.tmb_per_mb is not None
+    assert s_loaded.tmb_per_mb.median == s_orig.tmb_per_mb.median  # type: ignore[union-attr]
+    assert len(loaded.top_variants) == len(stats.top_variants)
+    assert loaded.variant_types.titv_ratio == stats.variant_types.titv_ratio

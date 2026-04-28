@@ -32,6 +32,10 @@ _TOP_N_GLOBAL = 50
 _TOP_N_ONCOTREE = 20
 _TOP_ONCOTREE_TYPES = 5
 
+# Minimum panel coverage to compute TMB.  Panels smaller than this produce
+# wildly unstable mut/Mb estimates (e.g. 1 bp coverage → 10^6 mut/Mb).
+_MIN_TMB_COVERAGE_BP = 100_000  # 0.1 Mb
+
 _TRANSITIONS = frozenset({("A", "G"), ("G", "A"), ("C", "T"), ("T", "C")})
 
 _WILSON_Z = 1.96  # 95% CI
@@ -330,14 +334,20 @@ def collate(
     sample_bp = itc.coverage_bp_per_sample()
     study_sample_tmbs: dict[str, list[float]] = defaultdict(list)
     panel_sample_tmbs: dict[tuple[str, str], list[float]] = defaultdict(list)
+    study_below_tmb: dict[str, int] = defaultdict(int)
+    panel_below_tmb: dict[tuple[str, str], int] = defaultdict(int)
     for sid, info in itc.sample_metadata.items():
         bp = sample_bp.get(sid, 0)
-        if bp > 0:
+        panel_label = itc.sample_panel_label(sid)
+        if bp >= _MIN_TMB_COVERAGE_BP:
             tmb = sample_covered_count.get(sid, 0) / (bp / 1_000_000)
             study_sample_tmbs[info.study].append(tmb)
-            panel_label = itc.sample_panel_label(sid)
             if panel_label is not None:
                 panel_sample_tmbs[(info.study, panel_label)].append(tmb)
+        else:
+            study_below_tmb[info.study] += 1
+            if panel_label is not None:
+                panel_below_tmb[(info.study, panel_label)] += 1
 
     study_panels: dict[str, dict[str, PanelStats]] = defaultdict(dict)
     for study, label, n_samples, cov_bp in itc.panel_group_info():
@@ -345,6 +355,7 @@ def collate(
             n_samples=n_samples,
             coverage_bp=cov_bp,
             tmb_per_mb=_tmb_distribution(panel_sample_tmbs.get((study, label), [])),
+            samples_below_min_tmb_coverage=panel_below_tmb.get((study, label), 0),
         )
 
     all_study_names = set(study_sample_totals) | set(study_mutation_records)
@@ -422,6 +433,7 @@ def collate(
         unknown_samples_in_mutations=len(unknown_sample_ids),
         unknown_mutation_records=unknown_mutation_records,
         samples_missing_oncotree=dict(missing_oncotree),
+        samples_below_min_tmb_coverage=dict(study_below_tmb),
         total_unique_variants=len(variant_carriers),
         covered_unique_variants=len(rows),
         uncovered_unique_variants=len(uncovered),

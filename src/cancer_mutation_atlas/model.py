@@ -128,12 +128,35 @@ class TmbDistribution:
 
 
 @dataclass
+class PanelLiftoverStats:
+    """Before/after coverage for one panel after a coordinate liftover."""
+
+    bp_before: int
+    bp_after: int
+    bp_lost: int
+    pct_lost: float
+
+
+@dataclass
+class LiftoverStats:
+    """Liftover statistics for one study, keyed by panel name."""
+
+    study: str
+    panels: dict[str, PanelLiftoverStats]
+    total_bp_before: int
+    total_bp_after: int
+    total_bp_lost: int
+    total_pct_lost: float
+
+
+@dataclass
 class PanelStats:
     """Coverage and TMB statistics for one panel within a panelled study."""
 
     n_samples: int
     coverage_bp: int
     tmb_per_mb: TmbDistribution | None = field(default=None)
+    samples_below_min_tmb_coverage: int = field(default=0)
 
 
 @dataclass
@@ -173,6 +196,7 @@ class CollateStats:
     unknown_samples_in_mutations: int
     unknown_mutation_records: int
     samples_missing_oncotree: dict[str, int]
+    samples_below_min_tmb_coverage: dict[str, int]
     total_unique_variants: int
     covered_unique_variants: int
     uncovered_unique_variants: int

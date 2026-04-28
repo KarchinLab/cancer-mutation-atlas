@@ -7,7 +7,7 @@ from pathlib import Path
 
 import plotly.graph_objects as go
 
-from cancer_mutation_atlas.model import CollateStats, TopVariantEntry
+from cancer_mutation_atlas.model import CollateStats, LiftoverStats, TopVariantEntry
 
 _Z95 = 1.96
 _BLUE = "#2563eb"
@@ -23,9 +23,10 @@ nav a{text-decoration:none;color:#475569;font-size:.875rem;white-space:nowrap}
 nav a:hover{color:#2563eb}
 main{max-width:1200px;margin:0 auto;padding:2rem}
 section{background:#fff;border-radius:.5rem;padding:1.5rem;margin-bottom:1.5rem;box-shadow:0 1px 3px rgba(0,0,0,.06)}
-h2{margin:0 0 1rem;font-size:1.0625rem;font-weight:600;color:#1e293b}
+h2{margin:0 0 .25rem;font-size:1.0625rem;font-weight:600;color:#1e293b}
 h3{margin:1.5rem 0 .5rem;font-size:.9375rem;font-weight:600;color:#334155;border-top:1px solid #f1f5f9;padding-top:1rem}
 h3:first-child{margin-top:0;border-top:none;padding-top:0}
+.desc{margin:0 0 1rem;font-size:.8125rem;color:#64748b;line-height:1.5}
 .ct-select{padding:.375rem .75rem;border:1px solid #e2e8f0;border-radius:.25rem;font-size:.875rem;color:#1e293b;background:#fff;margin-bottom:1rem;cursor:pointer}
 .cards{display:flex;gap:.875rem;flex-wrap:wrap}
 .card{background:#f1f5f9;border-radius:.375rem;padding:.875rem 1.25rem;flex:1;min-width:130px}
@@ -38,7 +39,122 @@ th{background:#f8fafc;padding:.5rem .75rem;text-align:left;font-weight:600;borde
 td{padding:.4375rem .75rem;border-bottom:1px solid #f1f5f9;white-space:nowrap}
 tr:hover td{background:#f8fafc}
 .na{color:#94a3b8}
+[title]{cursor:help}
 """
+
+# ── Add or edit descriptions here ────────────────────────────────────────────
+# Keys starting with "sec_" appear as a subtitle line below the section heading.
+# Keys starting with "col_" appear as browser tooltips on table column headers.
+# Other keys appear as browser tooltips on summary/data-quality cards.
+_D: dict[str, str] = {
+    # --- Summary cards -------------------------------------------------------
+    "samples": "Total registered samples across all studies.",
+    "studies": "Number of input studies.",
+    "covered_variants": (
+        "Unique variants where at least one carrier's panel covers that position. "
+        "These appear in the final atlas."
+    ),
+    "uncovered_variants": (
+        "Unique variants where every carrier falls outside all panel coverage "
+        "regions. These are excluded from the atlas."
+    ),
+    "coverage_mb": (
+        "Sum of all panel interval sizes in megabases "
+        "(may include overlaps within or between studies)."
+    ),
+    # --- Data-quality cards --------------------------------------------------
+    "dq_unknown_records": (
+        "Rows in a mutations file whose sample ID was not found in any "
+        "samples file and are therefore excluded."
+    ),
+    "dq_unknown_ids": (
+        "Number of distinct unrecognized sample identifiers across all mutation files."
+    ),
+    "dq_no_coverage": (
+        "Unique variants where every carrier falls outside all panel coverage regions "
+        "(same count as 'Uncovered variants' in the Summary)."
+    ),
+    "dq_mismatch": (
+        "Variants discarded because the carriers found in the mutation file did not "
+        "overlap any sample with panel coverage at that position."
+    ),
+    "dq_low_tmb_coverage": (
+        "Samples excluded from TMB statistics because their panel covers fewer than "
+        "100 kb — too small for a reliable mutations-per-Mb estimate."
+    ),
+    # --- Attrition table columns ---------------------------------------------
+    "col_registered": "All samples listed in the study's samples file.",
+    "col_missing_oncotree": "Samples whose OncoTree code is blank or unrecognized.",
+    "col_no_mutations": "Registered samples that appear in no mutation file.",
+    "col_all_uncovered": (
+        "Samples that have mutations, but none fall within their panel's coverage region."
+    ),
+    "col_covered_mutation": "Samples contributing at least one variant to the atlas.",
+    "col_excl_tmb": (
+        "Samples excluded from TMB calculations because their panel covers < 100 kb."
+    ),
+    # --- Studies table columns -----------------------------------------------
+    "col_pct_covered": (
+        "Fraction of samples that carry at least one variant within their "
+        "panel's coverage region."
+    ),
+    "col_cvg_mb": "Total panel interval size in megabases.",
+    "col_covered_variants": "Unique covered variants observed in this study.",
+    "col_titv": (
+        "Transition/transversion ratio for SNPs. "
+        "Values around 2 are typical for somatic mutations."
+    ),
+    "col_median_tmb": "Median tumor mutational burden across samples (mutations per megabase).",
+    # --- Panel breakdown columns ---------------------------------------------
+    "col_panel_cvg_mb": "Panel interval size in megabases.",
+    "col_panel_tmb": "Median TMB for samples sequenced on this panel.",
+    "col_panel_excl_tmb": (
+        "Samples on this panel excluded from TMB due to < 100 kb coverage."
+    ),
+    # --- Liftover table columns ----------------------------------------------
+    "col_lo_before": "Panel size in source (hg19) coordinates before liftover, in megabases.",
+    "col_lo_after": "Panel size in target (hg38) coordinates after successful liftover, in megabases.",
+    "col_lo_lost": "Interval base pairs that failed to map to the target assembly.",
+    "col_lo_pct": "Percentage of panel base pairs lost; values ≥ 5% are highlighted.",
+    # --- Section subtitles ---------------------------------------------------
+    "sec_summary": (
+        '"Covered" means the variant position falls within a sample\'s panel. '
+        "Hover over any card for details."
+    ),
+    "sec_data_quality": (
+        "Counts of samples and mutations excluded at each stage of collation. "
+        "Red values indicate non-trivial dropout worth investigating."
+    ),
+    "sec_studies": (
+        "Per-study overview. For studies with multiple panels, Coverage and TMB "
+        "are broken out in the panel table below."
+    ),
+    "sec_variant_types": (
+        "Classification of all covered variants. "
+        "SNPs are further divided into transitions (Ti) and transversions (Tv)."
+    ),
+    "sec_oncotree": (
+        "Sample counts by OncoTree cancer type. "
+        "OncoTree codes are supplied in each study's samples file."
+    ),
+    "sec_top_variants": (
+        "Most frequently mutated positions across all samples, ranked by "
+        "Wilson 95% CI lower bound to penalise variants seen in only a few samples. "
+        "Error bars show the 95% confidence interval."
+    ),
+    "sec_top_by_type": (
+        "Same ranking restricted to each OncoTree cancer type. "
+        "Use the dropdown to switch between types."
+    ),
+    "sec_tmb": (
+        "Distribution of somatic mutation rate per megabase of panel coverage. "
+        "Samples with < 100 kb coverage are excluded."
+    ),
+    "sec_liftover": (
+        "Coverage lost when panel coordinates were lifted from hg19 to hg38. "
+        "Percentages ≥ 5% are highlighted and may indicate panels that need review."
+    ),
+}
 
 
 def _wilson_ci(k: int, n: int) -> tuple[float, float]:
@@ -59,12 +175,25 @@ def _div(fig: go.Figure) -> str:
     return fig.to_html(full_html=False, include_plotlyjs=False, config={"responsive": True})
 
 
-def _sec(aid: str, title: str, body: str) -> str:
-    return f'<section id="{aid}"><h2>{title}</h2>{body}</section>\n'
+def _sec(aid: str, title: str, body: str, desc_key: str = "") -> str:
+    desc = f'<p class="desc">{_D[desc_key]}</p>' if desc_key and desc_key in _D else ""
+    return f'<section id="{aid}"><h2>{title}</h2>{desc}{body}</section>\n'
 
 
-def _card(value: str, label: str) -> str:
-    return f'<div class="card"><div class="val">{value}</div><div class="lbl">{label}</div></div>'
+def _card(value: str, label: str, tip_key: str = "") -> str:
+    tip = f' title="{_D[tip_key]}"' if tip_key and tip_key in _D else ""
+    return (
+        f'<div class="card"{tip}>'
+        f'<div class="val">{value}</div>'
+        f'<div class="lbl">{label}</div>'
+        f"</div>"
+    )
+
+
+def _th(label: str, tip_key: str = "") -> str:
+    """Table header cell, optionally with a tooltip from _D."""
+    tip = f' title="{_D[tip_key]}"' if tip_key and tip_key in _D else ""
+    return f"<th{tip}>{label}</th>"
 
 
 def _base_layout(**kwargs) -> dict:
@@ -159,10 +288,15 @@ def _data_quality_section(stats: CollateStats) -> str:
     # Global dropout cards
     cards = (
         '<div class="cards">'
-        + _card(f"{stats.unknown_mutation_records:,}", "Mutation records — unknown sample")
-        + _card(f"{stats.unknown_samples_in_mutations:,}", "Unique unknown sample IDs")
-        + _card(f"{stats.uncovered_unique_variants:,}", "Variants — no coverage anywhere")
-        + _card(f"{stats.uncovered_carrier_mismatch:,}", "Variants — carrier/coverage mismatch")
+        + _card(f"{stats.unknown_mutation_records:,}", "Mutation records — unknown sample", "dq_unknown_records")
+        + _card(f"{stats.unknown_samples_in_mutations:,}", "Unique unknown sample IDs", "dq_unknown_ids")
+        + _card(f"{stats.uncovered_unique_variants:,}", "Variants — outside all panels", "dq_no_coverage")
+        + _card(f"{stats.uncovered_carrier_mismatch:,}", "Variants — carrier/coverage mismatch", "dq_mismatch")
+        + _card(
+            f"{sum(stats.samples_below_min_tmb_coverage.values()):,}",
+            "Samples excluded from TMB (low coverage)",
+            "dq_low_tmb_coverage",
+        )
         + "</div>"
     )
 
@@ -170,22 +304,33 @@ def _data_quality_section(stats: CollateStats) -> str:
     rows = ""
     for name, s in sorted(stats.per_study.items()):
         missing_onco = stats.samples_missing_oncotree.get(name, 0)
+        below_tmb = stats.samples_below_min_tmb_coverage.get(name, 0)
         no_mutation = s.total_samples - s.samples_with_any_mutation
         has_mut_uncovered = s.samples_with_any_mutation - s.samples_with_covered_mutation
+
+        def _warn(n: int) -> str:
+            return "—" if not n else f'<b style="color:#dc2626">{n:,}</b>'
+
         rows += (
             f"<tr><td>{name}</td>"
             f"<td>{s.total_samples:,}</td>"
-            f"<td>{'—' if not missing_onco else f'<b style=color:#dc2626>{missing_onco:,}</b>'}</td>"
+            f"<td>{_warn(missing_onco)}</td>"
             f"<td>{no_mutation:,}</td>"
             f"<td>{has_mut_uncovered:,}</td>"
-            f"<td>{s.samples_with_covered_mutation:,}</td></tr>\n"
+            f"<td>{s.samples_with_covered_mutation:,}</td>"
+            f"<td>{_warn(below_tmb)}</td></tr>\n"
         )
     table = (
         "<h3>Sample attrition by study</h3>"
         "<table><thead><tr>"
-        "<th>Study</th><th>Registered</th><th>Missing oncotree</th>"
-        "<th>No mutations</th><th>Mutations all uncovered</th><th>With covered mutation</th>"
-        f"</tr></thead><tbody>{rows}</tbody></table>"
+        + _th("Study")
+        + _th("Registered", "col_registered")
+        + _th("Missing oncotree", "col_missing_oncotree")
+        + _th("No mutations", "col_no_mutations")
+        + _th("Mutations all outside panel", "col_all_uncovered")
+        + _th("With covered mutation", "col_covered_mutation")
+        + _th("Excluded from TMB", "col_excl_tmb")
+        + f"</tr></thead><tbody>{rows}</tbody></table>"
     )
 
     return cards + table
@@ -218,9 +363,14 @@ def _studies_table(stats: CollateStats) -> str:
         )
     return (
         "<table><thead><tr>"
-        "<th>Study</th><th>Samples</th><th>% w/ covered mut.</th>"
-        "<th>Coverage (Mb)</th><th>Covered variants</th><th>Ti/Tv</th><th>Median TMB</th>"
-        f"</tr></thead><tbody>{rows}</tbody></table>"
+        + _th("Study")
+        + _th("Samples", "samples")
+        + _th("% w/ covered mut.", "col_pct_covered")
+        + _th("Coverage (Mb)", "col_cvg_mb")
+        + _th("Covered variants", "col_covered_variants")
+        + _th("Ti/Tv", "col_titv")
+        + _th("Median TMB", "col_median_tmb")
+        + f"</tr></thead><tbody>{rows}</tbody></table>"
     )
 
 
@@ -234,23 +384,81 @@ def _panels_table(stats: CollateStats) -> str | None:
             tmb_med = (
                 f"{p.tmb_per_mb.median:.2f}" if p.tmb_per_mb is not None else _NA
             )
+            below = (
+                f'<b style="color:#dc2626">{p.samples_below_min_tmb_coverage:,}</b>'
+                if p.samples_below_min_tmb_coverage
+                else "—"
+            )
             rows += (
                 f"<tr><td>{study_name}</td><td>{panel_name}</td>"
                 f"<td>{p.n_samples:,}</td><td>{p.coverage_bp / 1e6:.2f}</td>"
-                f"<td>{tmb_med}</td></tr>\n"
+                f"<td>{tmb_med}</td><td>{below}</td></tr>\n"
             )
     if not rows:
         return None
     return (
         "<h3>Panel breakdown</h3>"
         "<table><thead><tr>"
-        "<th>Study</th><th>Panel</th><th>Samples</th>"
-        "<th>Coverage (Mb)</th><th>Median TMB</th>"
-        f"</tr></thead><tbody>{rows}</tbody></table>"
+        + _th("Study")
+        + _th("Panel")
+        + _th("Samples", "samples")
+        + _th("Coverage (Mb)", "col_panel_cvg_mb")
+        + _th("Median TMB", "col_panel_tmb")
+        + _th("Excluded from TMB", "col_panel_excl_tmb")
+        + f"</tr></thead><tbody>{rows}</tbody></table>"
     )
 
 
-def generate_report(stats: CollateStats, output_path: Path) -> None:
+def _liftover_section(liftover_stats: list[LiftoverStats]) -> str:
+    """Build an HTML table summarising per-panel liftover results."""
+    rows = ""
+    for ls in sorted(liftover_stats, key=lambda x: x.study):
+        for panel_name, p in sorted(ls.panels.items()):
+            warn = p.pct_lost >= 5.0
+            pct_cell = (
+                f'<b style="color:#dc2626">{p.pct_lost:.2f}%</b>'
+                if warn
+                else f"{p.pct_lost:.2f}%"
+            )
+            rows += (
+                f"<tr><td>{ls.study}</td><td>{panel_name}</td>"
+                f"<td>{p.bp_before / 1e6:.3f}</td>"
+                f"<td>{p.bp_after / 1e6:.3f}</td>"
+                f"<td>{p.bp_lost / 1e6:.3f}</td>"
+                f"<td>{pct_cell}</td></tr>\n"
+            )
+        # Totals row
+        warn_tot = ls.total_pct_lost >= 5.0
+        pct_tot = (
+            f'<b style="color:#dc2626">{ls.total_pct_lost:.2f}%</b>'
+            if warn_tot
+            else f"{ls.total_pct_lost:.2f}%"
+        )
+        rows += (
+            f'<tr style="font-weight:600;border-top:2px solid #e2e8f0">'
+            f"<td>{ls.study}</td><td><em>Total</em></td>"
+            f"<td>{ls.total_bp_before / 1e6:.3f}</td>"
+            f"<td>{ls.total_bp_after / 1e6:.3f}</td>"
+            f"<td>{ls.total_bp_lost / 1e6:.3f}</td>"
+            f"<td>{pct_tot}</td></tr>\n"
+        )
+    return (
+        "<table><thead><tr>"
+        + _th("Study")
+        + _th("Panel")
+        + _th("Before (Mb)", "col_lo_before")
+        + _th("After (Mb)", "col_lo_after")
+        + _th("Lost (Mb)", "col_lo_lost")
+        + _th("% Lost", "col_lo_pct")
+        + f"</tr></thead><tbody>{rows}</tbody></table>"
+    )
+
+
+def generate_report(
+    stats: CollateStats,
+    output_path: Path,
+    liftover_stats: list[LiftoverStats] | None = None,
+) -> None:
     """Write a self-contained HTML QC report to output_path."""
     total_samples = sum(s.total_samples for s in stats.per_study.values())
     total_mb = sum(s.coverage_bp for s in stats.per_study.values()) / 1e6
@@ -258,11 +466,11 @@ def generate_report(stats: CollateStats, output_path: Path) -> None:
     # Summary cards
     cards = (
         '<div class="cards">'
-        + _card(f"{total_samples:,}", "Samples")
-        + _card(str(len(stats.per_study)), "Studies")
-        + _card(f"{stats.covered_unique_variants:,}", "Covered variants")
-        + _card(f"{stats.uncovered_unique_variants:,}", "Uncovered variants")
-        + _card(f"{total_mb:,.0f}", "Coverage (Mb)")
+        + _card(f"{total_samples:,}", "Samples", "samples")
+        + _card(str(len(stats.per_study)), "Studies", "studies")
+        + _card(f"{stats.covered_unique_variants:,}", "Covered variants", "covered_variants")
+        + _card(f"{stats.uncovered_unique_variants:,}", "Outside panel", "uncovered_variants")
+        + _card(f"{total_mb:,.0f}", "Coverage (Mb)", "coverage_mb")
         + "</div>"
     )
 
@@ -387,6 +595,8 @@ function cmaShowCt(val) {
     ]
     if fig_tmb is not None:
         nav_items.append(("tmb", "TMB"))
+    if liftover_stats:
+        nav_items.append(("liftover", "Liftover"))
     nav_html = "".join(f'<a href="#{aid}">{label}</a>' for aid, label in nav_items)
 
     # Assemble
@@ -402,16 +612,18 @@ function cmaShowCt(val) {
         studies_body += panels_html
 
     sections = (
-        _sec("summary", "Summary", cards)
-        + _sec("data-quality", "Data Quality", _data_quality_section(stats))
-        + _sec("studies", "Studies", studies_body)
-        + _sec("variant-types", "Variant Types", vtype_body)
-        + _sec("oncotree", "Oncotree Distribution", _div(fig_onco))
-        + _sec("top-variants", "Top Variants (Global)", _div(fig_top_global))
-        + _sec("top-by-type", "Top Variants by Cancer Type", oncotree_body)
+        _sec("summary", "Summary", cards, "sec_summary")
+        + _sec("data-quality", "Data Quality", _data_quality_section(stats), "sec_data_quality")
+        + _sec("studies", "Studies", studies_body, "sec_studies")
+        + _sec("variant-types", "Variant Types", vtype_body, "sec_variant_types")
+        + _sec("oncotree", "Oncotree Distribution", _div(fig_onco), "sec_oncotree")
+        + _sec("top-variants", "Top Variants (Global)", _div(fig_top_global), "sec_top_variants")
+        + _sec("top-by-type", "Top Variants by Cancer Type", oncotree_body, "sec_top_by_type")
     )
     if fig_tmb is not None:
-        sections += _sec("tmb", "Tumor Mutational Burden (muts/Mb)", _div(fig_tmb))
+        sections += _sec("tmb", "Tumor Mutational Burden (muts/Mb)", _div(fig_tmb), "sec_tmb")
+    if liftover_stats:
+        sections += _sec("liftover", "Liftover Statistics (hg19 → hg38)", _liftover_section(liftover_stats), "sec_liftover")
 
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     html = f"""<!DOCTYPE html>

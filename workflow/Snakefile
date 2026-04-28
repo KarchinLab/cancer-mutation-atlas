@@ -39,6 +39,7 @@ rule all:
     input:
         f"{OUT}/atlas.tsv",
         f"{OUT}/qc_report.html",
+        f"{OUT}/AACR_genie/liftover_stats.json",
 
 
 # ---------------------------------------------------------------------------
@@ -148,6 +149,64 @@ rule genie_liftover_coverage:
         unmapped=temp(f"{OUT}/AACR_genie/coverage_unmapped.bed"),
     shell:
         "{LIFTOVER_BIN} {input.bed} {input.chain} {output.mapped} {output.unmapped}"
+
+
+rule genie_liftover_stats:
+    """Compute per-panel bp before/after liftover from hg19 BED and unmapped BED."""
+    input:
+        before=f"{OUT}/AACR_genie/coverage_hg19.bed",
+        unmapped=f"{OUT}/AACR_genie/coverage_unmapped.bed",
+    output:
+        f"{OUT}/AACR_genie/liftover_stats.json",
+    run:
+        from collections import defaultdict
+        import json as _json
+        from cancer_mutation_atlas.model import LiftoverStats, PanelLiftoverStats
+
+        def _sum_bp_by_panel(path):
+            bp = defaultdict(int)
+            with open(path) as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    parts = line.split("\t")
+                    panel = parts[3] if len(parts) > 3 else "__unknown__"
+                    bp[panel] += int(parts[2]) - int(parts[1])
+            return dict(bp)
+
+        bp_before = _sum_bp_by_panel(input.before)
+        # unmapped BED uses liftOver format: lines starting with "#" or "Partially" etc.
+        bp_lost = _sum_bp_by_panel(input.unmapped)
+
+        panels = {}
+        all_panel_names = set(bp_before) | set(bp_lost)
+        for panel in sorted(all_panel_names):
+            before = bp_before.get(panel, 0)
+            lost = bp_lost.get(panel, 0)
+            after = before - lost
+            pct = 100.0 * lost / before if before else 0.0
+            panels[panel] = PanelLiftoverStats(
+                bp_before=before, bp_after=after, bp_lost=lost, pct_lost=pct
+            )
+
+        total_before = sum(bp_before.values())
+        total_lost = sum(bp_lost.values())
+        total_after = total_before - total_lost
+        total_pct = 100.0 * total_lost / total_before if total_before else 0.0
+
+        from cancer_mutation_atlas.io import write_liftover_stats
+        write_liftover_stats(
+            output[0],
+            LiftoverStats(
+                study="AACR_genie",
+                panels=panels,
+                total_bp_before=total_before,
+                total_bp_after=total_after,
+                total_bp_lost=total_lost,
+                total_pct_lost=total_pct,
+            ),
+        )
 
 
 # --- Samples: skip comment lines, extract columns -------------------------
@@ -355,13 +414,25 @@ rule manifest:
 
 
 rule collate:
-    """Run CMA collation across all studies to produce the final atlas TSV."""
+    """Run CMA collation across all studies to produce the final atlas TSV and stats."""
     input:
         f"{OUT}/manifest.json",
     output:
         atlas=f"{OUT}/atlas.tsv",
         uncovered=f"{OUT}/uncovered.tsv",
         stats=f"{OUT}/stats.json",
-        report=f"{OUT}/qc_report.html",
     shell:
-        "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered} --stats {output.stats} --report {output.report}"
+        "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered} --stats {output.stats}"
+
+
+rule report:
+    """Generate the HTML QC report from collation statistics and liftover stats."""
+    input:
+        stats=f"{OUT}/stats.json",
+        liftover_genie=f"{OUT}/AACR_genie/liftover_stats.json",
+    output:
+        f"{OUT}/qc_report.html",
+    shell:
+        "cma report --collate-stats {input.stats}"
+        " --liftover-stats {input.liftover_genie}"
+        " --output {output}"
