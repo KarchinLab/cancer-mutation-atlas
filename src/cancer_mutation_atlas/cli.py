@@ -8,7 +8,16 @@ import sys
 from pathlib import Path
 
 from cancer_mutation_atlas.collate import collate, load_studies
-from cancer_mutation_atlas.io import read_collate_stats, read_liftover_stats, write_output, write_stats, write_uncovered
+from cancer_mutation_atlas.io import (
+    read_collate_stats,
+    read_liftover_stats,
+    write_output,
+    write_parquet_oncotree,
+    write_parquet_per_sample,
+    write_parquet_study,
+    write_stats,
+    write_uncovered,
+)
 from cancer_mutation_atlas.vcf import vcfs_to_mutations
 
 
@@ -16,7 +25,7 @@ def _cmd_collate(args: argparse.Namespace) -> None:
     logging.info("Loading studies from %s", args.manifest)
     itc, mutations = load_studies(args.manifest)
 
-    rows, uncovered, stats = collate(itc, mutations)
+    rows, uncovered, stats, sample_rows = collate(itc, mutations)
     logging.info("Collated %d unique variants (%d uncovered)", len(rows), len(uncovered))
 
     write_output(args.output, rows)
@@ -35,6 +44,18 @@ def _cmd_collate(args: argparse.Namespace) -> None:
     if args.stats:
         write_stats(args.stats, stats)
         logging.info("Wrote QC stats to %s", args.stats)
+
+    if args.parquet_oncotree:
+        write_parquet_oncotree(args.parquet_oncotree, rows)
+        logging.info("Wrote oncotree parquet to %s", args.parquet_oncotree)
+
+    if args.parquet_study:
+        write_parquet_study(args.parquet_study, rows)
+        logging.info("Wrote study parquet to %s", args.parquet_study)
+
+    if args.parquet_per_sample:
+        write_parquet_per_sample(args.parquet_per_sample, sample_rows)
+        logging.info("Wrote per-sample parquet to %s (%d rows)", args.parquet_per_sample, len(sample_rows))
 
 
 def _cmd_report(args: argparse.Namespace) -> None:
@@ -90,6 +111,27 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         default=None,
         help="Optional path for a JSON file of QC statistics.",
+    )
+    p_collate.add_argument(
+        "--parquet-oncotree",
+        type=Path,
+        default=None,
+        dest="parquet_oncotree",
+        help="Optional path for a parquet file with one row per variant+oncotree_type.",
+    )
+    p_collate.add_argument(
+        "--parquet-study",
+        type=Path,
+        default=None,
+        dest="parquet_study",
+        help="Optional path for a parquet file with one row per variant+study.",
+    )
+    p_collate.add_argument(
+        "--parquet-per-sample",
+        type=Path,
+        default=None,
+        dest="parquet_per_sample",
+        help="Optional path for a parquet file with one row per variant+sample (includes VAF).",
     )
     p_collate.set_defaults(func=_cmd_collate)
 

@@ -49,28 +49,28 @@ def test_tumor_sample_name(vcf_path: Path) -> None:
 def test_pass_filter(vcf_path: Path) -> None:
     """Only FILTER=PASS variants are included; 'germline' at pos 140753338 is excluded."""
     _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=1)
-    positions = {v.start for v in variants}
+    positions = {v.start for v, _, _ in variants}
     assert 140753338 not in positions
 
 
 def test_normal_nonref_excluded(vcf_path: Path) -> None:
     """Variants where normal is non-ref (0/1) are excluded (pos 140753339)."""
     _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=1)
-    positions = {v.start for v in variants}
+    positions = {v.start for v, _, _ in variants}
     assert 140753339 not in positions
 
 
 def test_tumor_ref_excluded(vcf_path: Path) -> None:
     """Variants where tumor is 0/0 are excluded (pos 140753340)."""
     _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=1)
-    positions = {v.start for v in variants}
+    positions = {v.start for v, _, _ in variants}
     assert 140753340 not in positions
 
 
 def test_min_tumor_ad_filter(vcf_path: Path) -> None:
     """With min_tumor_ad=3, pos 140753337 (tumor alt AD=2) is excluded."""
     _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=3)
-    positions = {v.start for v in variants}
+    positions = {v.start for v, _, _ in variants}
     assert 140753336 in positions  # AD=25, passes
     assert 140753337 not in positions  # AD=2, below threshold
 
@@ -78,9 +78,17 @@ def test_min_tumor_ad_filter(vcf_path: Path) -> None:
 def test_multiallelic_split(vcf_path: Path) -> None:
     """Multi-allelic ALT at pos 25245347 (C -> T,A) with GT 0/1 produces one row for T."""
     _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=3)
-    chr12_variants = [v for v in variants if v.contig == "chr12"]
+    chr12_variants = [v for v, _, _ in variants if v.contig == "chr12"]
     assert len(chr12_variants) == 1
     assert chr12_variants[0] == Variant("chr12", 25245347, "C", "T")
+
+
+def test_vcf_depth_captured(vcf_path: Path) -> None:
+    """alt_depth and total_depth are returned for variants with AD fields."""
+    _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=3)
+    by_pos = {v.start: (alt_d, tot_d) for v, alt_d, tot_d in variants}
+    # chr7:140753336 tumor AD=10,25 -> alt_depth=25, total_depth=35
+    assert by_pos[140753336] == (25, 35)
 
 
 def test_gzipped_vcf(vcf_gz_path: Path) -> None:
@@ -96,12 +104,12 @@ def test_vcfs_to_mutations_output(vcf_path: Path, tmp_path: Path) -> None:
     vcfs_to_mutations([vcf_path], output, min_tumor_ad=3)
 
     lines = output.read_text().splitlines()
-    assert lines[0] == "contig\tstart\tref\talt\tsample"
+    assert lines[0] == "contig\tstart\tref\talt\tsample\talt_depth\ttotal_depth"
     # Should have the passing variants
     data_lines = lines[1:]
     assert len(data_lines) >= 1
-    # Each line should have the tumor sample name
+    # Each line should have the tumor sample name and depth fields
     for line in data_lines:
         fields = line.split("\t")
-        assert len(fields) == 5
+        assert len(fields) == 7
         assert fields[4] == "TUMOR_01"

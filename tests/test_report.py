@@ -20,7 +20,7 @@ def _make_stats(with_coverage: bool = True):
         Mutation("chr1", 800_000, "G", "C", "S1"),
         Mutation("chr1", 500_000, "A", "T", "S2"),
     ]
-    _, _, stats = collate(itc, mutations)
+    _, _, stats, _ = collate(itc, mutations)
     return stats
 
 

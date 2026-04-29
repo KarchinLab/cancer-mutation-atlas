@@ -407,10 +407,11 @@ def _studies_table(stats: CollateStats) -> str:
             else _NA
         )
         tmb_med = f"{s.tmb_per_mb.median:.2f}" if s.tmb_per_mb is not None else _NA
+        bad_reads = f"{s.mutations_with_bad_read_data:,}" if s.mutations_with_bad_read_data else _NA
         rows += (
             f"<tr><td>{name}</td><td>{s.total_samples:,}</td><td>{pct}</td>"
             f"<td>{cvg_mb}</td><td>{s.covered_unique_variants:,}</td>"
-            f"<td>{titv}</td><td>{tmb_med}</td></tr>\n"
+            f"<td>{titv}</td><td>{tmb_med}</td><td>{bad_reads}</td></tr>\n"
         )
     return (
         "<table><thead><tr>"
@@ -421,6 +422,7 @@ def _studies_table(stats: CollateStats) -> str:
         + _th("Covered variants", "col_covered_variants")
         + _th("Ti/Tv", "col_titv")
         + _th("Median TMB", "col_median_tmb")
+        + _th("Bad read data", "col_bad_reads")
         + f"</tr></thead><tbody>{rows}</tbody></table>"
     )
 

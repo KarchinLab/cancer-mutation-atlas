@@ -112,6 +112,8 @@ columns:
 3. reference sequence
 4. mutation sequence
 5. sample identifier
+6. alt_depth — reads supporting the alternate allele (optional)
+7. total_depth — total read depth at the position (optional)
 
 The genomic coordinates must use assembly GRCh38. Coordinates and
 sequences follow VCF v4 conventions: positions are 1-based, and
@@ -120,6 +122,11 @@ considered covered at a variant if any BED interval in the sample's
 study overlaps the variant position.
 
 The sample identifier must be present in the Sample File for the study.
+
+Columns 6 and 7 are optional. When present, they are carried through
+to the per-sample parquet output and used to compute VAF. Rows with
+missing values should use an empty field rather than omitting the
+columns entirely.
 
 For inclusion into CMA, a publication must have sufficient sequence
 data to meet the following quality requirements:
@@ -161,17 +168,66 @@ use the more specific category "LUAD" rather than the more general
 Sample identifiers must be completely unique across studies, and may
 not appear in two different studies.
 
+## Output Formats
+
+### Atlas TSV (`atlas.tsv`)
+
+The primary output is a TSV file with one row per variant and the columns
+described in [Data Type Definition](#data-type-definition).
+
+### Parquet outputs
+
+Three parquet files are produced alongside the TSV for downstream analysis
+in Python, R, or SQL (e.g. DuckDB). All use snappy compression.
+
+**`atlas.oncotree.parquet`** — one row per variant × OncoTree type:
+
+| column | type | description |
+|---|---|---|
+| contig | string | |
+| start | int32 | 1-based VCF position |
+| ref | string | |
+| alt | string | |
+| oncotree_type | string | OncoTree leaf code |
+| variant_count | int32 | samples carrying the variant |
+| sample_count | int32 | samples covered at this position |
+| frequency | float32 | variant_count / sample_count |
+
+**`atlas.study.parquet`** — one row per variant × study, same columns as
+above with `study` in place of `oncotree_type`.
+
+**`atlas.per_sample.parquet`** — one row per variant × sample observation:
+
+| column | type | description |
+|---|---|---|
+| contig | string | |
+| start | int32 | 1-based VCF position |
+| ref | string | |
+| alt | string | |
+| sample | string | sample identifier |
+| oncotree | string | OncoTree leaf code |
+| study | string | study name |
+| alt_depth | int32 (nullable) | reads supporting the alternate allele |
+| total_depth | int32 (nullable) | total read depth |
+| vaf | float32 (nullable) | alt_depth / total_depth |
+
+Depth and VAF fields are null when the source study does not provide
+read-level data.
+
 ## Data File Generation
 
-Dataflow for the final data file is as follows:
+Dataflow for the final outputs is as follows:
 
 ```mermaid
 flowchart LR
   M[Mutation Files] --> P{Collation}
-  C[Coverage Files] --> I[Interval Tree Counts]
+  C[Coverage Files] --> I[Coverage Index]
   S[Sample Files] --> I
   I --> P
-  P --> O[Cancer Mutation Atlas]
+  P --> O[atlas.tsv]
+  P --> Q1[atlas.oncotree.parquet]
+  P --> Q2[atlas.study.parquet]
+  P --> Q3[atlas.per_sample.parquet]
 ```
 
 Mutation files are concatenated together, grouped by genomic

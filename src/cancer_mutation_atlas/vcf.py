@@ -32,12 +32,13 @@ def _open_vcf(path: Path) -> IO[str]:
 def parse_mutect2_vcf(
     path: Path,
     min_tumor_ad: int = 3,
-) -> tuple[str, list[Variant]]:
+) -> tuple[str, list[tuple[Variant, int | None, int | None]]]:
     """Parse a single-sample Mutect2 VCF and extract somatic variants.
 
     Returns:
-        A tuple of (tumor_sample_name, variants) where variants is a list
-        of (contig, pos, ref, alt) tuples. Positions are 1-based (VCF).
+        A tuple of (tumor_sample_name, variants) where variants is a list of
+        (variant, alt_depth, total_depth) triples. Positions are 1-based (VCF).
+        alt_depth and total_depth are None when the VCF has no AD field.
 
     A variant is included only if:
     - FILTER is PASS or .
@@ -49,7 +50,7 @@ def parse_mutect2_vcf(
     normal_sample: str | None = None
     tumor_col: int | None = None
     normal_col: int | None = None
-    variants: list[Variant] = []
+    variants: list[tuple[Variant, int | None, int | None]] = []
 
     with _open_vcf(path) as f:
         for line in f:
@@ -144,14 +145,18 @@ def parse_mutect2_vcf(
                     continue
 
                 # Check tumor AD threshold for this specific alt
+                alt_depth: int | None = None
+                total_depth: int | None = None
                 if tumor_ads is not None:
                     if alt_idx_1based < len(tumor_ads):
                         if tumor_ads[alt_idx_1based] < min_tumor_ad:
                             continue
+                        alt_depth = tumor_ads[alt_idx_1based]
+                        total_depth = sum(tumor_ads)
                     else:
                         continue
 
-                variants.append(Variant(chrom, pos, ref, alt))
+                variants.append((Variant(chrom, pos, ref, alt), alt_depth, total_depth))
 
     if tumor_sample is None:
         raise ValueError(f"No ##tumor_sample found in {path}")
@@ -168,8 +173,12 @@ def vcfs_to_mutations(
     """Convert multiple Mutect2 VCFs into a single CMA mutations.tsv."""
     with open(output_path, "w", newline="") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
-        writer.writerow(["contig", "start", "ref", "alt", "sample"])
+        writer.writerow(["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"])
         for vcf_path in vcf_paths:
             sample_name, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=min_tumor_ad)
-            for v in variants:
-                writer.writerow([v.contig, v.start, v.ref, v.alt, sample_name])
+            for v, alt_depth, total_depth in variants:
+                writer.writerow([
+                    v.contig, v.start, v.ref, v.alt, sample_name,
+                    "" if alt_depth is None else alt_depth,
+                    "" if total_depth is None else total_depth,
+                ])

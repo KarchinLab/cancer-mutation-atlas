@@ -57,6 +57,22 @@ To create the atlas, run:
 snakemake -j 1
 ```
 
+## Outputs
+
+All outputs are written to `prepared/` (configurable via `config.yaml`):
+
+| File | Description |
+|---|---|
+| `atlas.tsv` | Main atlas: one row per variant with per-oncotree and per-study counts |
+| `atlas.oncotree.parquet` | One row per variant × OncoTree type with frequency |
+| `atlas.study.parquet` | One row per variant × study with frequency |
+| `atlas.per_sample.parquet` | One row per variant × sample with depth and VAF (nullable) |
+| `exploration.ipynb` | Executed exploration notebook |
+| `exploration.html` | HTML render of the exploration notebook |
+| `qc_report.html` | QC report with per-study statistics and liftover summary |
+| `stats.json` | Collation statistics (source for QC report) |
+| `AACR_genie/liftover_stats.json` | GENIE hg19→hg38 liftover statistics |
+
 ## Dependency graph
 
 ![Dependency graph of all rules in the snakefile](atlas_workflow.svg)
