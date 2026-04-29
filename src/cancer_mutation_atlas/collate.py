@@ -263,6 +263,7 @@ def collate(
     # Stats accumulators
     study_covered_variants: dict[str, set[Variant]] = defaultdict(set)
     sample_covered_count: dict[str, int] = defaultdict(int)
+    study_bad_read_counts: dict[str, int] = defaultdict(int)
     uncovered_carrier_mismatch = 0  # position covered somewhere but no carrier is in that study
 
     for i, key in enumerate(sorted(variant_carriers, key=_sort_key)):
@@ -292,7 +293,16 @@ def collate(
                 study_variant[meta.study] += 1
                 study_covered_variants[meta.study].add(key)
                 sample_covered_count[sample_id] += 1
-                vaf = alt_depth / total_depth if alt_depth is not None and total_depth else None
+                bad_reads = (
+                    alt_depth is not None
+                    and total_depth is not None
+                    and (alt_depth < 0 or total_depth < 0 or alt_depth > total_depth)
+                )
+                if bad_reads:
+                    study_bad_read_counts[meta.study] += 1
+                    vaf = None
+                else:
+                    vaf = alt_depth / total_depth if alt_depth is not None and total_depth else None
                 sample_rows.append(SampleRow(
                     contig=contig,
                     start=start,
@@ -394,6 +404,7 @@ def collate(
             variant_types=_compute_variant_types((v.ref, v.alt) for v in covered_v),
             tmb_per_mb=_tmb_distribution(study_sample_tmbs.get(study_name, [])),
             panels=study_panels.get(study_name, {}),
+            mutations_with_bad_read_data=study_bad_read_counts.get(study_name, 0),
         )
 
     # Distribution of covered variants per sample (all registered samples)

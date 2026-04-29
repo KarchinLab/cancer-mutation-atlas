@@ -191,6 +191,7 @@ class StudyStats:
     variant_types: VariantTypeStats = field(default_factory=VariantTypeStats)
     tmb_per_mb: TmbDistribution | None = field(default=None)
     panels: dict[str, PanelStats] = field(default_factory=dict)
+    mutations_with_bad_read_data: int = field(default=0)
 
 
 @dataclass
