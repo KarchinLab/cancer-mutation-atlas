@@ -75,15 +75,12 @@ rule genie_mutations_hg19:
             for _, row in df.iterrows():
                 chrom = f"chr{row['Chromosome']}"
                 pos1 = int(row["Start_Position"])  # 1-based
-                alt_depth = row["t_alt_count"] if has_alt_depth else ""
-                total_depth = row["t_depth"] if has_total_depth else ""
-                bed_f.write(
-                    f"{chrom}\t{pos1 - 1}\t{pos1}\t"
-                    f"{row['Reference_Allele']}\t"
-                    f"{row['Tumor_Seq_Allele2']}\t"
-                    f"{row['Tumor_Sample_Barcode']}\t"
-                    f"{alt_depth}\t{total_depth}\n"
-                )
+                alt_depth = row["t_alt_count"] if has_alt_depth and pd.notna(row["t_alt_count"]) else ""
+                total_depth = row["t_depth"] if has_total_depth and pd.notna(row["t_depth"]) else ""
+                # Pack extra fields into BED name column (col 4) so liftOver doesn't
+                # interpret them as typed BED fields (thickStart, thickEnd, etc.)
+                name = f"{row['Reference_Allele']}|{row['Tumor_Seq_Allele2']}|{row['Tumor_Sample_Barcode']}|{alt_depth}|{total_depth}"
+                bed_f.write(f"{chrom}\t{pos1 - 1}\t{pos1}\t{name}\n")
 
 
 rule genie_liftover_mutations:
@@ -107,8 +104,9 @@ rule genie_mutations_tsv:
     run:
         df = pd.read_csv(
             input.bed, sep="\t", header=None,
-            names=["contig", "start0", "end", "ref", "alt", "sample", "alt_depth", "total_depth"],
+            names=["contig", "start0", "end", "name"],
         )
+        df[["ref", "alt", "sample", "alt_depth", "total_depth"]] = df["name"].str.split("|", expand=True)
         df["start"] = df["start0"] + 1  # back to 1-based
         df[["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"]].to_csv(
             output[0], sep="\t", index=False,
