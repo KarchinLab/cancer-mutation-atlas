@@ -12,6 +12,7 @@ import pyarrow.parquet as pq
 
 from cancer_mutation_atlas.model import (
     CollateStats,
+    GermlineFilterStats,
     Interval,
     LiftoverStats,
     Mutation,
@@ -132,6 +133,41 @@ OUTPUT_HEADER = [
     "study_variant_counts",
     "study_sample_counts",
 ]
+
+
+def read_output(path: Path) -> list[OutputRow]:
+    """Read a CMA atlas TSV (written by write_output) back into OutputRow objects."""
+    rows: list[OutputRow] = []
+    with open(path, newline="") as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        for row in reader:
+            rows.append(OutputRow(
+                contig=row["contig"],
+                start=int(row["start"]),
+                ref=row["ref"],
+                alt=row["alt"],
+                oncotree_types=row["oncotree_types"].split(",") if row["oncotree_types"] else [],
+                oncotree_variant_counts=[int(x) for x in row["oncotree_variant_counts"].split(",") if x],
+                oncotree_sample_counts=[int(x) for x in row["oncotree_sample_counts"].split(",") if x],
+                studies=row["studies"].split(",") if row["studies"] else [],
+                study_variant_counts=[int(x) for x in row["study_variant_counts"].split(",") if x],
+                study_sample_counts=[int(x) for x in row["study_sample_counts"].split(",") if x],
+            ))
+    return rows
+
+
+def write_germline_filter_stats(path: Path, stats: GermlineFilterStats) -> None:
+    """Write GermlineFilterStats as a formatted JSON file."""
+    with open(path, "w") as f:
+        json.dump(dataclasses.asdict(stats), f, indent=2)
+        f.write("\n")
+
+
+def read_germline_filter_stats(path: Path) -> GermlineFilterStats:
+    """Read a GermlineFilterStats object from a JSON file."""
+    with open(path) as f:
+        d = json.load(f)
+    return GermlineFilterStats(**d)
 
 
 def write_uncovered(path: Path, variants: list[UncoveredVariant]) -> None:

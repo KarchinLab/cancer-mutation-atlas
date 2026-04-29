@@ -7,3 +7,40 @@ base_dir: "../../.."
 # Relative to base_dir.
 liftover_bin: "tools/liftOver"
 liftover_chain: "tools/hg19ToHg38.over.chain.gz"
+
+# OpenCravat binary.  Relative to base_dir (or an absolute path).
+oc_bin: "OC/oc/bin/oc"
+
+# ---------------------------------------------------------------------------
+# Germline filtering
+# ---------------------------------------------------------------------------
+germline_filter:
+  # Population AF above which a variant is classified as germline candidate.
+  af_threshold: 0.0004
+
+  # Cancer Hotspots allele-level rescue.
+  # v2 hotspots TSV from cancerhotspots.org.
+  cancer_hotspots_url: "https://www.cancerhotspots.org/files/hotspots_v2.xls"
+
+  # GATK best-practices Panel of Normals (hg38, publicly accessible via HTTPS).
+  gatk_pon_url: "https://storage.googleapis.com/gatk-best-practices/somatic-hg38/1000g_pon.hg38.vcf.gz"
+
+  # GDC Panel of Normals.  Set to a URL or local path once identified.
+  # See: https://docs.gdc.cancer.gov/Data/Bioinformatics_Pipelines/DNA_Seq_Variant_Calling_Pipeline/
+  gdc_pon_url: null
+
+  # OpenCravat module names as installed in your OC environment.
+  # Adjust these to match the exact slugs shown by `oc module list`.
+  oc_modules:
+    gnomad4: "gnomad4"
+    gnomad4_af_field: "af_nfe"           # field in gnomad4 module; use non-cancer AF
+    alfa: "alfa"
+    alfa_af_field: "total_af"
+    regeneron: "regeneron"
+    regeneron_af_field: "af"
+    aou: "allofus250k"
+    aou_af_field: "af"
+    esp6500: "esp6500"
+    esp6500_af_field: "af"
+    thousandgenomes: "thousandgenomes"
+    thousandgenomes_af_field: "af"

@@ -1,0 +1,333 @@
+"""Germline variant filtering for the Cancer Mutation Atlas.
+
+Pipeline:
+  1. Population frequency check (gnomAD4 non-cancer, ALFA, Regeneron/BRAVO,
+     All of Us, ESP6500): AF > threshold → germline candidate.
+  2. 1000 Genomes presence check: any AF > 0 → germline candidate.
+  3. Cancer Hotspots rescue (allele-level): if the exact (chrom, pos, ref, alt)
+     appears in the Cancer Hotspots database the variant is retained even if it
+     would otherwise be flagged as a germline candidate.
+  4. Panel of Normals filter: variants in GDC or GATK PoN are removed with no
+     rescue.
+
+OpenCravat output is parsed from the tab-separated text output file produced by
+``oc run -t text``.  Column names follow the pattern ``<module>__<field>``.
+The exact module names and AF field names are configurable via the caller
+(passed through from workflow/config.yaml).
+"""
+
+from __future__ import annotations
+
+import csv
+import gzip
+import logging
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import IO
+
+from cancer_mutation_atlas.model import GermlineFilterStats, OutputRow
+
+logger = logging.getLogger(__name__)
+
+# (chrom, pos_1based, ref, alt)
+VariantKey = tuple[str, int, str, str]
+
+
+# ---------------------------------------------------------------------------
+# Resource loaders
+# ---------------------------------------------------------------------------
+
+def load_cancer_hotspots(path: Path) -> frozenset[VariantKey]:
+    """Load Cancer Hotspots TSV (cancerhotspots.org v2 format) into a key set.
+
+    Expected columns (tab-separated, with header): Hugo_Symbol, Reference_Amino_Acid,
+    Amino_Acid_Position, Variant_Amino_Acid, Tumor_Count, Tumor_Type_Composition,
+    Chromosome, Start_Position, End_Position, Reference_Allele, Variant_Allele, ...
+
+    Positions are 1-based GRCh38.
+    """
+    keys: set[VariantKey] = set()
+    with open(path, newline="") as fh:
+        reader = csv.DictReader(fh, delimiter="\t")
+        for row in reader:
+            chrom = row.get("Chromosome", "")
+            if not chrom.startswith("chr"):
+                chrom = f"chr{chrom}"
+            try:
+                pos = int(row["Start_Position"])
+            except (KeyError, ValueError):
+                continue
+            ref = row.get("Reference_Allele", "")
+            alt = row.get("Variant_Allele", "")
+            if chrom and ref and alt:
+                keys.add((chrom, pos, ref, alt))
+    logger.info("Loaded %d Cancer Hotspot alleles from %s", len(keys), path)
+    return frozenset(keys)
+
+
+def load_pon_vcf(path: Path) -> frozenset[VariantKey]:
+    """Load a Panel of Normals VCF (plain or gzipped) into a variant key set.
+
+    Only CHROM, POS, REF, and the first ALT allele are used.  Multi-allelic
+    sites are split (each alt treated independently).
+    """
+    keys: set[VariantKey] = set()
+    opener = gzip.open if str(path).endswith(".gz") else open
+
+    def _parse(fh: IO[str]) -> None:
+        for line in fh:
+            if isinstance(line, bytes):
+                line = line.decode()
+            if line.startswith("#"):
+                continue
+            parts = line.split("\t", 5)
+            if len(parts) < 5:
+                continue
+            chrom, pos_str, _id, ref, alt_field = parts[:5]
+            if not chrom.startswith("chr"):
+                chrom = f"chr{chrom}"
+            try:
+                pos = int(pos_str)
+            except ValueError:
+                continue
+            for alt in alt_field.split(","):
+                alt = alt.strip()
+                if alt and alt != ".":
+                    keys.add((chrom, pos, ref, alt))
+
+    with opener(path, "rt") as fh:  # type: ignore[arg-type]
+        _parse(fh)
+
+    logger.info("Loaded %d PoN variants from %s", len(keys), path)
+    return frozenset(keys)
+
+
+# ---------------------------------------------------------------------------
+# OpenCravat output parser
+# ---------------------------------------------------------------------------
+
+@dataclass
+class _OcModuleConfig:
+    """Mapping from logical role → OC module name + AF column suffix."""
+
+    gnomad4_module: str = "gnomad4"
+    gnomad4_af_field: str = "af_nfe"         # non-cancer AF; adjust if module uses different name
+    gnomad4_non_cancer_field: str = "af_nfe"  # same default; override when module exposes non_cancer_af
+    alfa_module: str = "alfa"
+    alfa_af_field: str = "total_af"
+    regeneron_module: str = "regeneron"
+    regeneron_af_field: str = "af"
+    aou_module: str = "allofus250k"
+    aou_af_field: str = "af"
+    esp6500_module: str = "esp6500"
+    esp6500_af_field: str = "af"
+    thousandgenomes_module: str = "thousandgenomes"
+    thousandgenomes_af_field: str = "af"
+
+
+def parse_oc_output(
+    oc_output_path: Path,
+    module_config: _OcModuleConfig | None = None,
+) -> dict[VariantKey, dict[str, float | None]]:
+    """Parse OpenCravat text output into a per-variant AF dict.
+
+    Args:
+        oc_output_path: Path to the ``*.variant.tsv`` (or ``.tsv``) produced by
+            ``oc run -t text``.
+        module_config: Module/field name overrides.  Uses defaults when None.
+
+    Returns:
+        Dict mapping (chrom, pos, ref, alt) → {role: AF_or_None}.
+        Role keys: "gnomad4", "alfa", "regeneron", "aou", "esp6500", "thousandgenomes".
+    """
+    cfg = module_config or _OcModuleConfig()
+
+    # Build the column header → role mapping.
+    # OC text output uses header names like "<module>__<field>" (two underscores).
+    col_map = {
+        f"{cfg.gnomad4_module}__{cfg.gnomad4_non_cancer_field}": "gnomad4",
+        f"{cfg.alfa_module}__{cfg.alfa_af_field}": "alfa",
+        f"{cfg.regeneron_module}__{cfg.regeneron_af_field}": "regeneron",
+        f"{cfg.aou_module}__{cfg.aou_af_field}": "aou",
+        f"{cfg.esp6500_module}__{cfg.esp6500_af_field}": "esp6500",
+        f"{cfg.thousandgenomes_module}__{cfg.thousandgenomes_af_field}": "thousandgenomes",
+    }
+
+    result: dict[VariantKey, dict[str, float | None]] = {}
+
+    with open(oc_output_path, newline="") as fh:
+        for line in fh:
+            if line.startswith("#"):
+                continue
+            break  # first non-comment line will be read by DictReader below
+        # Re-open so DictReader sees the header
+    with open(oc_output_path, newline="") as fh:
+        # Skip comment lines (OC prefixes metadata with #)
+        for line in fh:
+            if not line.startswith("#"):
+                header_line = line
+                break
+        else:
+            return result
+
+        # Reconstruct a readable stream from here
+        import io
+        remaining = header_line + fh.read()
+
+    reader = csv.DictReader(io.StringIO(remaining), delimiter="\t")
+    for row in reader:
+        chrom = row.get("Chrom", row.get("chrom", ""))
+        if not chrom.startswith("chr"):
+            chrom = f"chr{chrom}"
+        try:
+            pos = int(row.get("Position", row.get("position", 0)))
+        except ValueError:
+            continue
+        ref = row.get("Ref_Base", row.get("ref_base", row.get("Ref", "")))
+        alt = row.get("Alt_Base", row.get("alt_base", row.get("Alt", "")))
+        if not (chrom and pos and ref and alt):
+            continue
+
+        afs: dict[str, float | None] = {}
+        for col, role in col_map.items():
+            raw = row.get(col)
+            if raw is None or raw == "" or raw == ".":
+                afs[role] = None
+            else:
+                try:
+                    afs[role] = float(raw)
+                except ValueError:
+                    afs[role] = None
+
+        result[(chrom, pos, ref, alt)] = afs
+
+    logger.info("Parsed OC annotations for %d variants from %s", len(result), oc_output_path)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Classification
+# ---------------------------------------------------------------------------
+
+@dataclass
+class _FilterCounters:
+    removed_pon_gdc: int = 0
+    removed_pon_gatk: int = 0
+    removed_freq_gnomad4: int = 0
+    removed_freq_alfa: int = 0
+    removed_freq_regeneron: int = 0
+    removed_freq_aou: int = 0
+    removed_freq_esp6500: int = 0
+    removed_freq_1000g: int = 0
+    rescued_hotspot: int = 0
+
+
+def _exceeds_af(afs: dict[str, float | None], role: str, threshold: float) -> bool:
+    af = afs.get(role)
+    return af is not None and af > threshold
+
+
+def _any_1000g(afs: dict[str, float | None]) -> bool:
+    af = afs.get("thousandgenomes")
+    return af is not None and af > 0.0
+
+
+def classify_variants(
+    rows: list[OutputRow],
+    oc_data: dict[VariantKey, dict[str, float | None]],
+    hotspots: frozenset[VariantKey],
+    pon_gdc: frozenset[VariantKey],
+    pon_gatk: frozenset[VariantKey],
+    af_threshold: float = 0.0004,
+) -> tuple[list[OutputRow], GermlineFilterStats]:
+    """Partition atlas rows into retained and germline-removed sets.
+
+    Args:
+        rows: OutputRows from the collated atlas.
+        oc_data: Per-variant AF data from :func:`parse_oc_output`.
+        hotspots: Allele-level Cancer Hotspot keys (rescue set).
+        pon_gdc: Variant keys from the GDC Panel of Normals.
+        pon_gatk: Variant keys from the GATK best-practices Panel of Normals.
+        af_threshold: Population AF above which a variant is germline candidate.
+
+    Returns:
+        (retained_rows, stats)
+    """
+    counters = _FilterCounters()
+    retained: list[OutputRow] = []
+
+    for row in rows:
+        key: VariantKey = (row.contig, row.start, row.ref, row.alt)
+
+        # --- PoN filter (no rescue) ---
+        if key in pon_gdc:
+            counters.removed_pon_gdc += 1
+            continue
+        if key in pon_gatk:
+            counters.removed_pon_gatk += 1
+            continue
+
+        # --- Population frequency check ---
+        afs = oc_data.get(key, {})
+        germline_reason: str | None = None
+
+        if _exceeds_af(afs, "gnomad4", af_threshold):
+            germline_reason = "gnomad4"
+        elif _exceeds_af(afs, "alfa", af_threshold):
+            germline_reason = "alfa"
+        elif _exceeds_af(afs, "regeneron", af_threshold):
+            germline_reason = "regeneron"
+        elif _exceeds_af(afs, "aou", af_threshold):
+            germline_reason = "aou"
+        elif _exceeds_af(afs, "esp6500", af_threshold):
+            germline_reason = "esp6500"
+        elif _any_1000g(afs):
+            germline_reason = "thousandgenomes"
+
+        if germline_reason is None:
+            retained.append(row)
+            continue
+
+        # --- Cancer Hotspots rescue (allele-level) ---
+        if key in hotspots:
+            counters.rescued_hotspot += 1
+            retained.append(row)
+            continue
+
+        # Variant is germline — tally and discard
+        if germline_reason == "gnomad4":
+            counters.removed_freq_gnomad4 += 1
+        elif germline_reason == "alfa":
+            counters.removed_freq_alfa += 1
+        elif germline_reason == "regeneron":
+            counters.removed_freq_regeneron += 1
+        elif germline_reason == "aou":
+            counters.removed_freq_aou += 1
+        elif germline_reason == "esp6500":
+            counters.removed_freq_esp6500 += 1
+        elif germline_reason == "thousandgenomes":
+            counters.removed_freq_1000g += 1
+
+    stats = GermlineFilterStats(
+        total_input=len(rows),
+        removed_pon_gdc=counters.removed_pon_gdc,
+        removed_pon_gatk=counters.removed_pon_gatk,
+        removed_freq_gnomad4=counters.removed_freq_gnomad4,
+        removed_freq_alfa=counters.removed_freq_alfa,
+        removed_freq_regeneron=counters.removed_freq_regeneron,
+        removed_freq_aou=counters.removed_freq_aou,
+        removed_freq_esp6500=counters.removed_freq_esp6500,
+        removed_freq_1000g=counters.removed_freq_1000g,
+        rescued_hotspot=counters.rescued_hotspot,
+        total_retained=len(retained),
+    )
+    logger.info(
+        "Germline filter: %d input, %d retained, %d removed (%d PoN, %d freq, %d rescued)",
+        stats.total_input,
+        stats.total_retained,
+        stats.total_removed,
+        stats.removed_pon_gdc + stats.removed_pon_gatk,
+        stats.total_removed - stats.removed_pon_gdc - stats.removed_pon_gatk,
+        stats.rescued_hotspot,
+    )
+    return retained, stats

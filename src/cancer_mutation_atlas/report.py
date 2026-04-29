@@ -7,7 +7,7 @@ from pathlib import Path
 
 import plotly.graph_objects as go
 
-from cancer_mutation_atlas.model import CollateStats, LiftoverStats, PanelLiftoverStats, TopVariantEntry
+from cancer_mutation_atlas.model import CollateStats, GermlineFilterStats, LiftoverStats, PanelLiftoverStats, TopVariantEntry
 
 _Z95 = 1.96
 _BLUE = "#2563eb"
@@ -519,10 +519,55 @@ def _panels_liftover_table(
     )
 
 
+def _germline_filter_section(gf: GermlineFilterStats) -> str:
+    """Render a summary table + cards for germline filter statistics."""
+    pct_removed = 100.0 * gf.total_removed / gf.total_input if gf.total_input else 0.0
+    cards = (
+        '<div class="cards">'
+        + _card(f"{gf.total_input:,}", "Variants input", "")
+        + _card(f"{gf.total_retained:,}", "Variants retained", "")
+        + _card(f"{gf.total_removed:,}", "Variants removed", "")
+        + _card(f"{pct_removed:.1f}%", "Removal rate", "")
+        + _card(f"{gf.rescued_hotspot:,}", "Rescued (Cancer Hotspots)", "")
+        + "</div>"
+    )
+    rows = [
+        ("gnomAD4 (population freq)", gf.removed_freq_gnomad4),
+        ("ALFA (population freq)", gf.removed_freq_alfa),
+        ("Regeneron BRAVO (population freq)", gf.removed_freq_regeneron),
+        ("All of Us (population freq)", gf.removed_freq_aou),
+        ("ESP6500 (population freq)", gf.removed_freq_esp6500),
+        ("1000 Genomes (any presence)", gf.removed_freq_1000g),
+        ("GDC Panel of Normals", gf.removed_pon_gdc),
+        ("GATK Panel of Normals", gf.removed_pon_gatk),
+    ]
+    table_rows = "".join(
+        f"<tr><td>{label}</td><td style='text-align:right'>{count:,}</td></tr>"
+        for label, count in rows
+        if count > 0
+    ) or "<tr><td colspan='2'>No variants removed.</td></tr>"
+    table = (
+        "<table style='border-collapse:collapse;font-size:.875rem;margin-top:1rem'>"
+        "<thead><tr>"
+        "<th style='text-align:left;padding:.375rem .75rem;border-bottom:2px solid #e2e8f0'>Filter reason</th>"
+        "<th style='text-align:right;padding:.375rem .75rem;border-bottom:2px solid #e2e8f0'>Variants removed</th>"
+        "</tr></thead>"
+        f"<tbody>{table_rows}</tbody>"
+        "</table>"
+    )
+    rescued_note = (
+        f"<p style='font-size:.8125rem;color:#64748b;margin-top:.75rem'>"
+        f"{gf.rescued_hotspot:,} variant(s) matched a Cancer Hotspots allele and were "
+        f"rescued from germline removal.</p>"
+    ) if gf.rescued_hotspot else ""
+    return cards + table + rescued_note
+
+
 def generate_report(
     stats: CollateStats,
     output_path: Path,
     liftover_stats: list[LiftoverStats] | None = None,
+    germline_filter_stats: GermlineFilterStats | None = None,
 ) -> None:
     """Write a self-contained HTML QC report to output_path."""
     total_samples = sum(s.total_samples for s in stats.per_study.values())
@@ -682,6 +727,8 @@ function cmaShowCt(val) {
     panels_liftover_html = _panels_liftover_table(stats, liftover_stats)
     if panels_liftover_html:
         nav_items.append(("panels", "Panels"))
+    if germline_filter_stats is not None:
+        nav_items.append(("germline-filter", "Germline Filter"))
     nav_html = "".join(f'<a href="#{aid}">{label}</a>' for aid, label in nav_items)
 
     # Assemble
@@ -714,6 +761,13 @@ function cmaShowCt(val) {
         sections += _sec("tmb", "Tumor Mutational Burden (muts/Mb)", _div(fig_tmb), "sec_tmb")
     if panels_liftover_html:
         sections += _sec("panels", "Panel Details", panels_liftover_html, "sec_panels")
+    if germline_filter_stats is not None:
+        sections += _sec(
+            "germline-filter",
+            "Germline Filter",
+            _germline_filter_section(germline_filter_stats),
+            "",
+        )
 
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     html = f"""<!DOCTYPE html>

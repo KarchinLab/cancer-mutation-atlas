@@ -24,6 +24,7 @@ configfile: "config.yaml"
 BASE           = config["base_dir"]
 LIFTOVER_BIN   = f"{BASE}/{config['liftover_bin']}"
 LIFTOVER_CHAIN = f"{BASE}/{config['liftover_chain']}"
+OC_BIN         = f"{BASE}/{config['oc_bin']}"
 
 GENIE_DIR      = f"{BASE}/data/AACR_genie"
 REBC_DATA_DIR  = f"{BASE}/data/REBC"
@@ -32,12 +33,20 @@ METADATA_DIR   = f"{BASE}/Metadata"
 
 OUT = "prepared"
 
+GF = config.get("germline_filter", {})
+_GDC_PON_URL  = GF.get("gdc_pon_url")
+_GATK_PON_URL = GF.get("gatk_pon_url", "https://storage.googleapis.com/gatk-best-practices/somatic-hg38/1000g_pon.hg38.vcf.gz")
+_HOTSPOTS_URL = GF.get("cancer_hotspots_url", "https://www.cancerhotspots.org/files/hotspots_v2.xls")
+_AF_THRESHOLD = GF.get("af_threshold", 0.0004)
+_OC_MODULES   = GF.get("oc_modules", {})
+
 # ---------------------------------------------------------------------------
 # Top-level target
 # ---------------------------------------------------------------------------
 rule all:
     input:
         f"{OUT}/atlas.tsv",
+        f"{OUT}/atlas.germline_filtered.tsv",
         f"{OUT}/qc_report.html",
         f"{OUT}/AACR_genie/liftover_stats.json",
         f"{OUT}/exploration.html",
@@ -448,9 +457,130 @@ rule report:
     input:
         stats=f"{OUT}/stats.json",
         liftover_genie=f"{OUT}/AACR_genie/liftover_stats.json",
+        germline_stats=f"{OUT}/germline_filter_stats.json",
     output:
         f"{OUT}/qc_report.html",
     shell:
         "cma report --collate-stats {input.stats}"
         " --liftover-stats {input.liftover_genie}"
+        " --germline-filter-stats {input.germline_stats}"
         " --output {output}"
+
+
+# ===========================================================================
+# Germline filtering
+# ===========================================================================
+
+rule download_cancer_hotspots:
+    """Download Cancer Hotspots v2 XLS from cancerhotspots.org and convert to TSV."""
+    output:
+        xls=temp(f"{OUT}/resources/hotspots_v2.xls"),
+        tsv=f"{OUT}/resources/cancer_hotspots.tsv",
+    params:
+        url=_HOTSPOTS_URL,
+    shell:
+        "curl -fSs '{params.url}' -o {output.xls} && "
+        "python -c \""
+        "import pandas as pd; "
+        "df = pd.read_excel('{output.xls}'); "
+        "df.to_csv('{output.tsv}', sep='\\t', index=False)"
+        "\""
+
+
+rule download_gatk_pon:
+    """Download GATK best-practices Panel of Normals for hg38."""
+    output:
+        f"{OUT}/resources/gatk_pon.vcf.gz",
+    params:
+        url=_GATK_PON_URL,
+    shell:
+        "curl -fSs '{params.url}' -o {output}"
+
+
+rule download_gdc_pon:
+    """Download GDC Panel of Normals.
+
+    Set germline_filter.gdc_pon_url in config.yaml before running.
+    """
+    output:
+        f"{OUT}/resources/gdc_pon.vcf.gz",
+    params:
+        url=_GDC_PON_URL,
+    run:
+        if not params.url:
+            raise ValueError(
+                "germline_filter.gdc_pon_url is not set in config.yaml. "
+                "Check the GDC somatic pipeline documentation for the PoN file location."
+            )
+        shell(f"curl -fSs '{{params.url}}' -o {{output}}")
+
+
+rule atlas_to_oc_input:
+    """Convert atlas.tsv unique variants to OpenCravat tab-separated input format."""
+    input:
+        f"{OUT}/atlas.tsv",
+    output:
+        f"{OUT}/oc_input.tsv",
+    run:
+        import pandas as pd
+        df = pd.read_csv(input[0], sep="\t", usecols=["contig", "start", "ref", "alt"])
+        df = df.drop_duplicates()
+        # OC input: Chromosome, Position (1-based), Strand, Ref, Alt (no header)
+        oc = pd.DataFrame({
+            "Chromosome": df["contig"],
+            "Position": df["start"],
+            "Strand": "+",
+            "Ref": df["ref"],
+            "Alt": df["alt"],
+        })
+        oc.to_csv(output[0], sep="\t", index=False, header=False)
+
+
+rule run_opencravat:
+    """Annotate atlas variants with population frequency databases via OpenCravat."""
+    input:
+        f"{OUT}/oc_input.tsv",
+    output:
+        f"{OUT}/oc_output/oc_input.variant.tsv",
+    params:
+        out_dir=f"{OUT}/oc_output",
+        modules=" ".join(str(v) for k, v in _OC_MODULES.items()
+                         if not k.endswith("_af_field")),
+    shell:
+        "{OC_BIN} run {input} -l hg38 -d {params.out_dir} -t text -a {params.modules}"
+
+
+def _pon_inputs():
+    """Return the list of PoN inputs depending on whether GDC PoN URL is set."""
+    inputs = [f"{OUT}/resources/gatk_pon.vcf.gz"]
+    if _GDC_PON_URL:
+        inputs.append(f"{OUT}/resources/gdc_pon.vcf.gz")
+    return inputs
+
+
+rule germline_filter:
+    """Apply germline filter to the collated atlas and produce filtered outputs."""
+    input:
+        atlas=f"{OUT}/atlas.tsv",
+        oc_output=f"{OUT}/oc_output/oc_input.variant.tsv",
+        hotspots=f"{OUT}/resources/cancer_hotspots.tsv",
+        pons=_pon_inputs(),
+    output:
+        tsv=f"{OUT}/atlas.germline_filtered.tsv",
+        parquet_oncotree=f"{OUT}/atlas.germline_filtered.oncotree.parquet",
+        parquet_study=f"{OUT}/atlas.germline_filtered.study.parquet",
+        stats=f"{OUT}/germline_filter_stats.json",
+    params:
+        af_threshold=_AF_THRESHOLD,
+        pon_args=lambda wildcards, input: " ".join(f"--pon {p}" for p in input.pons),
+    shell:
+        "cma germline-filter"
+        " --atlas {input.atlas}"
+        " --oc-output {input.oc_output}"
+        " --hotspots {input.hotspots}"
+        " {params.pon_args}"
+        " --af-threshold {params.af_threshold}"
+        " --output {output.tsv}"
+        " --parquet-oncotree {output.parquet_oncotree}"
+        " --parquet-study {output.parquet_study}"
+        " --stats {output.stats}"

@@ -10,7 +10,9 @@ from pathlib import Path
 from cancer_mutation_atlas.collate import collate, load_studies
 from cancer_mutation_atlas.io import (
     read_collate_stats,
+    read_germline_filter_stats,
     read_liftover_stats,
+    write_germline_filter_stats,
     write_output,
     write_parquet_oncotree,
     write_parquet_per_sample,
@@ -62,8 +64,55 @@ def _cmd_report(args: argparse.Namespace) -> None:
     from cancer_mutation_atlas.report import generate_report
     stats = read_collate_stats(args.collate_stats)
     liftover = [read_liftover_stats(p) for p in (args.liftover_stats or [])]
-    generate_report(stats, args.output, liftover_stats=liftover)
+    gf_stats = read_germline_filter_stats(args.germline_filter_stats) if args.germline_filter_stats else None
+    generate_report(stats, args.output, liftover_stats=liftover, germline_filter_stats=gf_stats)
     logging.info("Wrote QC report to %s", args.output)
+
+
+def _cmd_germline_filter(args: argparse.Namespace) -> None:
+    from cancer_mutation_atlas.germline import (
+        _OcModuleConfig,
+        classify_variants,
+        load_cancer_hotspots,
+        load_pon_vcf,
+        parse_oc_output,
+    )
+    from cancer_mutation_atlas.io import read_output
+
+    rows = read_output(args.atlas)
+    logging.info("Loaded %d variants from %s", len(rows), args.atlas)
+
+    oc_data = parse_oc_output(args.oc_output)
+
+    hotspots = load_cancer_hotspots(args.hotspots) if args.hotspots else frozenset()
+
+    pon_gdc: frozenset = frozenset()
+    pon_gatk: frozenset = frozenset()
+    for pon_path in args.pon or []:
+        if "gdc" in pon_path.name.lower():
+            pon_gdc = pon_gdc | load_pon_vcf(pon_path)
+        else:
+            pon_gatk = pon_gatk | load_pon_vcf(pon_path)
+
+    retained, stats = classify_variants(
+        rows,
+        oc_data,
+        hotspots=hotspots,
+        pon_gdc=pon_gdc,
+        pon_gatk=pon_gatk,
+        af_threshold=args.af_threshold,
+    )
+
+    write_output(args.output, retained)
+    logging.info("Wrote %d retained variants to %s", len(retained), args.output)
+
+    if args.parquet_oncotree:
+        write_parquet_oncotree(args.parquet_oncotree, retained)
+    if args.parquet_study:
+        write_parquet_study(args.parquet_study, retained)
+    if args.stats:
+        write_germline_filter_stats(args.stats, stats)
+        logging.info("Wrote germline filter stats to %s", args.stats)
 
 
 def _cmd_vcf2mutations(args: argparse.Namespace) -> None:
@@ -162,7 +211,42 @@ def main(argv: list[str] | None = None) -> None:
         dest="liftover_stats",
         help="Path to a liftover_stats.json (may be repeated for multiple studies).",
     )
+    p_report.add_argument(
+        "--germline-filter-stats",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        dest="germline_filter_stats",
+        help="Optional path to a germline_filter_stats.json to include a Germline Filter section.",
+    )
     p_report.set_defaults(func=_cmd_report)
+
+    # germline-filter subcommand
+    p_gf = subparsers.add_parser(
+        "germline-filter",
+        help="Filter germline variants from a collated atlas using OpenCravat annotations.",
+    )
+    p_gf.add_argument("--atlas", type=Path, required=True,
+                      help="atlas.tsv produced by cma collate.")
+    p_gf.add_argument("--oc-output", type=Path, required=True, dest="oc_output",
+                      help="OpenCravat variant TSV output file.")
+    p_gf.add_argument("--hotspots", type=Path, default=None,
+                      help="Cancer Hotspots TSV for allele-level rescue.")
+    p_gf.add_argument("--pon", type=Path, action="append", default=None,
+                      metavar="PATH",
+                      help="Panel of Normals VCF (may be repeated; files with 'gdc' in "
+                           "the name are counted as GDC PoN, others as GATK PoN).")
+    p_gf.add_argument("--af-threshold", type=float, default=0.0004, dest="af_threshold",
+                      help="Population AF above which a variant is germline (default: 0.0004).")
+    p_gf.add_argument("--output", type=Path, required=True,
+                      help="Output TSV for germline-filtered variants.")
+    p_gf.add_argument("--parquet-oncotree", type=Path, default=None, dest="parquet_oncotree",
+                      help="Optional parquet output (one row per variant+oncotree_type).")
+    p_gf.add_argument("--parquet-study", type=Path, default=None, dest="parquet_study",
+                      help="Optional parquet output (one row per variant+study).")
+    p_gf.add_argument("--stats", type=Path, default=None,
+                      help="Optional JSON file of germline filter statistics.")
+    p_gf.set_defaults(func=_cmd_germline_filter)
 
     # vcf2mutations subcommand
     p_vcf = subparsers.add_parser(
