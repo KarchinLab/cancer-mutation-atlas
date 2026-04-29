@@ -61,24 +61,28 @@ rule oncotree:
 # --- Mutations: extract from MAF, liftover hg19 → hg38 --------------------
 
 rule genie_mutations_hg19:
-    """Extract contig/start/ref/alt/sample from GENIE MAF into a BED for
-    liftOver (0-based) plus a sidecar with allele metadata keyed by line."""
+    """Extract mutation data from GENIE MAF into a BED for liftOver (0-based).
+    Extra columns (ref, alt, sample, depth) are passed through liftOver unchanged."""
     input:
         maf=f"{GENIE_DIR}/data_mutations_extended.txt",
     output:
         bed=temp(f"{OUT}/AACR_genie/mutations_hg19.bed"),
-        meta=temp(f"{OUT}/AACR_genie/mutations_hg19.meta.tsv"),
     run:
         df = pd.read_csv(input.maf, sep="\t", dtype=str)
-        with open(output.bed, "w") as bed_f, open(output.meta, "w") as meta_f:
-            for i, row in df.iterrows():
+        has_alt_depth = "t_alt_count" in df.columns
+        has_total_depth = "t_depth" in df.columns
+        with open(output.bed, "w") as bed_f:
+            for _, row in df.iterrows():
                 chrom = f"chr{row['Chromosome']}"
                 pos1 = int(row["Start_Position"])  # 1-based
-                bed_f.write(f"{chrom}\t{pos1 - 1}\t{pos1}\t{i}\n")
-                meta_f.write(
-                    f"{i}\t{row['Reference_Allele']}\t"
+                alt_depth = row["t_alt_count"] if has_alt_depth else ""
+                total_depth = row["t_depth"] if has_total_depth else ""
+                bed_f.write(
+                    f"{chrom}\t{pos1 - 1}\t{pos1}\t"
+                    f"{row['Reference_Allele']}\t"
                     f"{row['Tumor_Seq_Allele2']}\t"
-                    f"{row['Tumor_Sample_Barcode']}\n"
+                    f"{row['Tumor_Sample_Barcode']}\t"
+                    f"{alt_depth}\t{total_depth}\n"
                 )
 
 
@@ -95,25 +99,18 @@ rule genie_liftover_mutations:
 
 
 rule genie_mutations_tsv:
-    """Rejoin lifted coordinates with allele metadata to produce CMA
-    mutations.tsv (1-based, hg38)."""
+    """Convert lifted BED to CMA mutations.tsv (1-based, hg38)."""
     input:
         bed=f"{OUT}/AACR_genie/mutations_hg38.bed",
-        meta=f"{OUT}/AACR_genie/mutations_hg19.meta.tsv",
     output:
         f"{OUT}/AACR_genie/mutations.tsv",
     run:
-        lifted = pd.read_csv(
+        df = pd.read_csv(
             input.bed, sep="\t", header=None,
-            names=["contig", "start0", "end", "line_id"],
+            names=["contig", "start0", "end", "ref", "alt", "sample", "alt_depth", "total_depth"],
         )
-        meta = pd.read_csv(
-            input.meta, sep="\t", header=None,
-            names=["line_id", "ref", "alt", "sample"],
-        )
-        merged = lifted.merge(meta, on="line_id")
-        merged["start"] = merged["start0"] + 1  # back to 1-based
-        merged[["contig", "start", "ref", "alt", "sample"]].to_csv(
+        df["start"] = df["start0"] + 1  # back to 1-based
+        df[["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"]].to_csv(
             output[0], sep="\t", index=False,
         )
 
@@ -286,14 +283,14 @@ rule rebc_mutations:
 
         with open(output[0], "w", newline="") as out_f:
             writer = _csv.writer(out_f, delimiter="\t", lineterminator="\n")
-            writer.writerow(["contig", "start", "ref", "alt", "sample"])
+            writer.writerow(["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"])
             for _, row in df.iterrows():
                 vcf_path = _Path(f"{REBC_DATA_DIR}/{row['file_id']}/{row['file_name']}")
                 case_id = row["submitter_id"]
                 try:
                     _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=5)
-                    for v in variants:
-                        writer.writerow([v.contig, v.start, v.ref, v.alt, case_id])
+                    for v, alt_depth, total_depth in variants:
+                        writer.writerow([v.contig, v.start, v.ref, v.alt, case_id, alt_depth, total_depth])
                 except Exception as e:
                     print(f"WARNING: skipping {vcf_path}: {e}", file=_sys.stderr)
 
