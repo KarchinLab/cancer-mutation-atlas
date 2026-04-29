@@ -40,6 +40,7 @@ rule all:
         f"{OUT}/atlas.tsv",
         f"{OUT}/qc_report.html",
         f"{OUT}/AACR_genie/liftover_stats.json",
+        f"{OUT}/exploration.html",
 
 
 # ---------------------------------------------------------------------------
@@ -424,6 +425,22 @@ rule collate:
         " --parquet-oncotree {output.parquet_oncotree}"
         " --parquet-study {output.parquet_study}"
         " --parquet-per-sample {output.parquet_per_sample}"
+
+
+rule exploration_notebook:
+    """Copy, execute, and render the exploration notebook to HTML."""
+    input:
+        template=workflow.source_path("notebooks/exploration.ipynb"),
+        parquet_per_sample=f"{OUT}/atlas.per_sample.parquet",
+        parquet_study=f"{OUT}/atlas.study.parquet",
+    output:
+        notebook=f"{OUT}/exploration.ipynb",
+        html=f"{OUT}/exploration.html",
+    shell:
+        "cp {input.template} {output.notebook} && "
+        "jupyter nbconvert --to html --execute {output.notebook} "
+        "--output-dir $(dirname {output.html}) "
+        "--ExecutePreprocessor.cwd=$(dirname {output.notebook})"
 
 
 rule report:
