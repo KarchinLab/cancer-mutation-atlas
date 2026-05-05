@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from cancer_mutation_atlas.germline import (
-    _OcModuleConfig,
     classify_variants,
     load_cancer_hotspots,
     load_pon_vcf,
@@ -234,3 +233,28 @@ def test_classify_af_exactly_at_threshold_is_kept() -> None:
     retained, stats = classify_variants([row], oc_data=oc, hotspots=frozenset(),
                                         pon_gdc=frozenset(), pon_gatk=frozenset())
     assert len(retained) == 1
+
+
+def test_classify_keeps_variant_missing_from_oc_output() -> None:
+    """Variant not annotated by OC (no entry in oc_data) is treated as AF=0 and retained."""
+    row = _row("chr1", 999, "G", "C")
+    retained, stats = classify_variants(
+        [row],
+        oc_data={},  # empty — variant not present in OC output
+        hotspots=frozenset(),
+        pon_gdc=frozenset(),
+        pon_gatk=frozenset(),
+    )
+    assert len(retained) == 1
+    assert stats.total_retained == 1
+    assert stats.total_removed == 0
+
+
+def test_classify_1000g_af_zero_is_not_germline() -> None:
+    """1000G AF = 0.0 should NOT trigger the germline filter (check is AF > 0)."""
+    row = _row("chr1", 500, "A", "T")
+    oc = _make_oc(("chr1", 500, "A", "T"), thousandgenomes=0.0)
+    retained, stats = classify_variants([row], oc_data=oc, hotspots=frozenset(),
+                                        pon_gdc=frozenset(), pon_gatk=frozenset())
+    assert len(retained) == 1
+    assert stats.removed_freq_1000g == 0

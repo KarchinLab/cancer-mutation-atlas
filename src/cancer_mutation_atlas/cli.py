@@ -71,7 +71,6 @@ def _cmd_report(args: argparse.Namespace) -> None:
 
 def _cmd_germline_filter(args: argparse.Namespace) -> None:
     from cancer_mutation_atlas.germline import (
-        _OcModuleConfig,
         classify_variants,
         load_cancer_hotspots,
         load_pon_vcf,
