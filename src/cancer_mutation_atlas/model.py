@@ -230,6 +230,27 @@ class CollateStats:
     top_variants_by_oncotree_count: dict[str, list[TopVariantEntry]]
 
 
+@dataclass
+class GermlineFilterStats:
+    """Statistics for a germline-filter run."""
+
+    total_input: int
+    removed_pon_gdc: int
+    removed_pon_gatk: int
+    removed_freq_gnomad4: int
+    removed_freq_alfa: int
+    removed_freq_regeneron: int
+    removed_freq_aou: int
+    removed_freq_esp6500: int
+    removed_freq_1000g: int
+    rescued_hotspot: int
+    total_retained: int
+
+    @property
+    def total_removed(self) -> int:
+        return self.total_input - self.total_retained
+
+
 class _CoverageIndex:
     """Precomputed breakpoint-compressed coverage aggregate for one contig.
 
