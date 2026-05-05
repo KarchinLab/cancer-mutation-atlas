@@ -13,6 +13,7 @@ from cancer_mutation_atlas.io import (
     read_dropout_stats,
     read_germline_filter_stats,
     read_liftover_stats,
+    read_ref_validation_stats,
     read_sample_coverage,
     write_atlas_stats,
     write_dropout_stats,
@@ -103,9 +104,24 @@ def _cmd_report(args: argparse.Namespace) -> None:
     dropout_stats = read_dropout_stats(args.dropout_stats)
     atlas_stats = read_atlas_stats(args.atlas_stats)
     liftover = [read_liftover_stats(p) for p in (args.liftover_stats or [])]
+    ref_val = [read_ref_validation_stats(p) for p in (args.ref_validation_stats or [])]
     gf_stats = read_germline_filter_stats(args.germline_filter_stats) if args.germline_filter_stats else None
-    generate_report(dropout_stats, atlas_stats, args.output, liftover_stats=liftover, germline_filter_stats=gf_stats)
+    generate_report(
+        dropout_stats, atlas_stats, args.output,
+        liftover_stats=liftover,
+        ref_validation_stats=ref_val,
+        germline_filter_stats=gf_stats,
+    )
     logging.info("Wrote QC report to %s", args.output)
+
+
+def _cmd_validate_refs(args: argparse.Namespace) -> None:
+    from cancer_mutation_atlas.ref_validation import validate_refs
+    stats = validate_refs(args.input, args.fasta, args.output, args.stats, args.study)
+    logging.info(
+        "validate-refs %s: kept=%d rc_fixed=%d dropped=%d",
+        args.study, stats.kept, stats.rc_fixed, stats.dropped,
+    )
 
 
 def _cmd_germline_filter(args: argparse.Namespace) -> None:
@@ -289,6 +305,15 @@ def main(argv: list[str] | None = None) -> None:
         help="Path to a liftover_stats.json (may be repeated for multiple studies).",
     )
     p_report.add_argument(
+        "--ref-validation-stats",
+        type=Path,
+        action="append",
+        default=None,
+        metavar="PATH",
+        dest="ref_validation_stats",
+        help="Path to a ref_validation_stats.json (may be repeated for multiple studies).",
+    )
+    p_report.add_argument(
         "--germline-filter-stats",
         type=Path,
         default=None,
@@ -297,6 +322,18 @@ def main(argv: list[str] | None = None) -> None:
         help="Optional path to a germline_filter_stats.json to include a Germline Filter section.",
     )
     p_report.set_defaults(func=_cmd_report)
+
+    # validate-refs subcommand
+    p_val = subparsers.add_parser(
+        "validate-refs",
+        help="Validate ref alleles against hg38 FASTA; RC-fix or drop mismatches.",
+    )
+    p_val.add_argument("--input", type=Path, required=True, help="Input mutations TSV.")
+    p_val.add_argument("--fasta", type=Path, required=True, help="Indexed hg38 FASTA.")
+    p_val.add_argument("--output", type=Path, required=True, help="Output validated mutations TSV.")
+    p_val.add_argument("--stats", type=Path, required=True, help="Output ref_validation_stats.json.")
+    p_val.add_argument("--study", required=True, help="Study name (written into stats JSON).")
+    p_val.set_defaults(func=_cmd_validate_refs)
 
     # germline-filter subcommand
     p_gf = subparsers.add_parser(

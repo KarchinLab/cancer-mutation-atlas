@@ -21,10 +21,11 @@ SCRIPTS = Path(workflow.basedir).parent / "scripts"
 # ---------------------------------------------------------------------------
 configfile: "config.yaml"
 
-BASE           = config["base_dir"]
-LIFTOVER_BIN   = f"{BASE}/{config['liftover_bin']}"
-LIFTOVER_CHAIN = f"{BASE}/{config['liftover_chain']}"
-OC_BIN         = f"{BASE}/{config['oc_bin']}"
+BASE             = config["base_dir"]
+LIFTOVER_BIN     = f"{BASE}/{config['liftover_bin']}"
+LIFTOVER_CHAIN   = f"{BASE}/{config['liftover_chain']}"
+REFERENCE_FASTA  = f"{BASE}/{config['reference_fasta']}"
+OC_BIN           = f"{BASE}/{config['oc_bin']}"
 
 GENIE_DIR      = f"{BASE}/data/AACR_genie"
 REBC_DATA_DIR  = f"{BASE}/data/REBC"
@@ -111,7 +112,7 @@ rule genie_mutations_tsv:
     input:
         bed=f"{OUT}/AACR_genie/mutations_hg38.bed",
     output:
-        f"{OUT}/AACR_genie/mutations.tsv",
+        temp(f"{OUT}/AACR_genie/mutations_unvalidated.tsv"),
     run:
         df = pd.read_csv(
             input.bed, sep="\t", header=None,
@@ -122,6 +123,19 @@ rule genie_mutations_tsv:
         df[["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"]].to_csv(
             output[0], sep="\t", index=False,
         )
+
+
+rule genie_validate_refs:
+    """Validate ref alleles against hg38 FASTA after liftover; RC-fix or drop mismatches."""
+    input:
+        tsv=f"{OUT}/AACR_genie/mutations_unvalidated.tsv",
+        fasta=REFERENCE_FASTA,
+    output:
+        tsv=f"{OUT}/AACR_genie/mutations.tsv",
+        stats=f"{OUT}/AACR_genie/ref_validation_stats.json",
+    shell:
+        "cma validate-refs --input {input.tsv} --fasta {input.fasta}"
+        " --output {output.tsv} --stats {output.stats} --study AACR_genie"
 
 
 # --- Coverage: filter includeInPanel, chr-prefix, liftover -----------------
@@ -276,7 +290,7 @@ rule rebc_mutations:
     input:
         csv=f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
     output:
-        f"{OUT}/REBC/mutations.tsv",
+        temp(f"{OUT}/REBC/mutations_unvalidated.tsv"),
     run:
         import csv as _csv
         import sys as _sys
@@ -302,6 +316,19 @@ rule rebc_mutations:
                         writer.writerow([v.contig, v.start, v.ref, v.alt, case_id, alt_depth, total_depth])
                 except Exception as e:
                     print(f"WARNING: skipping {vcf_path}: {e}", file=_sys.stderr)
+
+
+rule rebc_validate_refs:
+    """Validate ref alleles for REBC MuTect2 calls against hg38 FASTA."""
+    input:
+        tsv=f"{OUT}/REBC/mutations_unvalidated.tsv",
+        fasta=REFERENCE_FASTA,
+    output:
+        tsv=f"{OUT}/REBC/mutations.tsv",
+        stats=f"{OUT}/REBC/ref_validation_stats.json",
+    shell:
+        "cma validate-refs --input {input.tsv} --fasta {input.fasta}"
+        " --output {output.tsv} --stats {output.stats} --study REBC"
 
 
 # --- Samples: derive from metadata ----------------------------------------
@@ -480,6 +507,8 @@ rule report:
         dropout_stats=f"{OUT}/collate_dropout.json",
         atlas_stats=f"{OUT}/atlas_stats.json",
         liftover_genie=f"{OUT}/AACR_genie/liftover_stats.json",
+        ref_val_genie=f"{OUT}/AACR_genie/ref_validation_stats.json",
+        ref_val_rebc=f"{OUT}/REBC/ref_validation_stats.json",
         germline_stats=f"{OUT}/germline_filter_stats.json",
     output:
         f"{OUT}/qc_report.html",
@@ -488,6 +517,8 @@ rule report:
         " --dropout-stats {input.dropout_stats}"
         " --atlas-stats {input.atlas_stats}"
         " --liftover-stats {input.liftover_genie}"
+        " --ref-validation-stats {input.ref_val_genie}"
+        " --ref-validation-stats {input.ref_val_rebc}"
         " --germline-filter-stats {input.germline_stats}"
         " --output {output}"
 
