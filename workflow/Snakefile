@@ -36,7 +36,7 @@ OUT = "prepared"
 GF = config.get("germline_filter", {})
 _GDC_PON_URL  = GF.get("gdc_pon_url")
 _GATK_PON_URL = GF.get("gatk_pon_url", "https://storage.googleapis.com/gatk-best-practices/somatic-hg38/1000g_pon.hg38.vcf.gz")
-_HOTSPOTS_URL = GF.get("cancer_hotspots_url", "https://www.cancerhotspots.org/files/hotspots_v2.xls")
+_HOTSPOTS_XLS = f"{BASE}/{GF.get('cancer_hotspots_xls', 'tools/hotspots_v2.xls')}"
 _AF_THRESHOLD = GF.get("af_threshold", 0.0004)
 _OC_MODULES   = GF.get("oc_modules", {})
 
@@ -471,19 +471,17 @@ rule report:
 # Germline filtering
 # ===========================================================================
 
-rule download_cancer_hotspots:
-    """Download Cancer Hotspots v2 XLS from cancerhotspots.org and convert to TSV."""
+rule convert_cancer_hotspots:
+    """Convert Cancer Hotspots v2 XLS from tools/ to TSV."""
+    input:
+        _HOTSPOTS_XLS,
     output:
-        xls=temp(f"{OUT}/resources/hotspots_v2.xls"),
-        tsv=f"{OUT}/resources/cancer_hotspots.tsv",
-    params:
-        url=_HOTSPOTS_URL,
+        f"{OUT}/resources/cancer_hotspots.tsv",
     shell:
-        "curl -fSs '{params.url}' -o {output.xls} && "
         "python -c \""
         "import pandas as pd; "
-        "df = pd.read_excel('{output.xls}'); "
-        "df.to_csv('{output.tsv}', sep='\\t', index=False)"
+        "df = pd.read_excel('{input}'); "
+        "df.to_csv('{output}', sep='\\t', index=False)"
         "\""
 
 

@@ -24,6 +24,7 @@ The base directory should have downloads in this structure:
 │   └── gdc_manifest.REBC.txt
 └── tools
     ├── hg19ToHg38.over.chain.gz
+    ├── hotspots_v2.xls
     └── liftOver
 ```
 
@@ -40,6 +41,10 @@ chmod +x tools/liftOver
 # Chain file
 wget https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz -P tools/
 ```
+
+`tools/hotspots_v2.xls` must be obtained manually from
+[cancerhotspots.org](https://www.cancerhotspots.org/files/hotspots_v2.xls) and placed in
+the `tools/` directory before running the workflow.
 
 ## Running the workflow
 
