@@ -172,11 +172,14 @@ def parse_oc_output(
             row[1] for row in conn.execute("PRAGMA table_info(variant)")
         }
 
+        # Use original_input__ columns for coordinates so indel keys match the
+        # atlas VCF representation (base__ columns are OC-normalised and strip
+        # the anchor base, shifting position by 1).
         selects = [
-            '"base__chrom"',
-            '"base__pos"',
-            '"base__ref_base"',
-            '"base__alt_base"',
+            '"original_input__chrom"',
+            '"original_input__pos"',
+            '"original_input__ref_base"',
+            '"original_input__alt_base"',
         ]
         roles: list[str] = []
 
@@ -195,15 +198,15 @@ def parse_oc_output(
         query = f"SELECT {', '.join(selects)} FROM variant"
 
         for row in conn.execute(query):
-            chrom = row["base__chrom"] or ""
+            chrom = row["original_input__chrom"] or ""
             if not chrom.startswith("chr"):
                 chrom = f"chr{chrom}"
             try:
-                pos = int(row["base__pos"])
+                pos = int(row["original_input__pos"])
             except (TypeError, ValueError):
                 continue
-            ref = row["base__ref_base"] or ""
-            alt = row["base__alt_base"] or ""
+            ref = row["original_input__ref_base"] or ""
+            alt = row["original_input__alt_base"] or ""
             if not (chrom and pos and ref and alt):
                 continue
 

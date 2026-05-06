@@ -110,25 +110,30 @@ def _write_oc_sqlite(path: Path, rows: list[dict]) -> None:
     with sqlite3.connect(path) as conn:
         conn.execute("""
             CREATE TABLE variant (
-                "base__uid"               INTEGER PRIMARY KEY,
-                "base__chrom"             TEXT,
-                "base__pos"               INTEGER,
-                "base__ref_base"          TEXT,
-                "base__alt_base"          TEXT,
-                "gnomad4__af_nfe"         REAL,
-                "alfa__total_freq"        REAL,
-                "thousandgenomes__af"     REAL,
-                "regeneron__ALL_AF"       REAL,
-                "allofus250k__gvs_all_af" REAL,
-                "esp6500__ea_pop_af"      REAL
+                "base__uid"                  INTEGER PRIMARY KEY,
+                "base__chrom"                TEXT,
+                "base__pos"                  INTEGER,
+                "base__ref_base"             TEXT,
+                "base__alt_base"             TEXT,
+                "original_input__chrom"      TEXT,
+                "original_input__pos"        INTEGER,
+                "original_input__ref_base"   TEXT,
+                "original_input__alt_base"   TEXT,
+                "gnomad4__af_nfe"            REAL,
+                "alfa__total_freq"           REAL,
+                "thousandgenomes__af"        REAL,
+                "regeneron__ALL_AF"          REAL,
+                "allofus250k__gvs_all_af"    REAL,
+                "esp6500__ea_pop_af"         REAL
             )
         """)
         for uid, row in enumerate(rows, start=1):
             conn.execute(
-                "INSERT INTO variant VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO variant VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     uid,
                     row["chrom"], row["pos"], row["ref"], row["alt"],
+                    row["chrom"], row["pos"], row["ref"], row["alt"],  # original_input mirrors input
                     row.get("gnomad4_af_nfe"),
                     row.get("alfa_total_freq"),
                     row.get("thousandgenomes_af"),
@@ -200,16 +205,48 @@ def test_parse_oc_output_column_missing(tmp_path: Path) -> None:
                 "base__uid" INTEGER PRIMARY KEY,
                 "base__chrom" TEXT, "base__pos" INTEGER,
                 "base__ref_base" TEXT, "base__alt_base" TEXT,
+                "original_input__chrom" TEXT, "original_input__pos" INTEGER,
+                "original_input__ref_base" TEXT, "original_input__alt_base" TEXT,
                 "gnomad4__af_exome" REAL
             )
         """)
         conn.execute(
-            "INSERT INTO variant VALUES (1, 'chr1', 100, 'A', 'G', 0.002)"
+            "INSERT INTO variant VALUES (1,'chr1',100,'A','G','chr1',100,'A','G',0.002)"
         )
 
     data = parse_oc_output(db)
     # gnomad4__af_nfe absent → NULL → None
     assert data[("chr1", 100, "A", "G")]["gnomad4"] is None
+
+
+def test_parse_oc_output_indel_key_uses_original_input(tmp_path: Path) -> None:
+    """OC normalises indels (strips anchor base, uses '-'), but we key on
+    original_input__ columns so the atlas VCF representation matches."""
+    db = tmp_path / "oc.sqlite"
+    # Simulate a 1-base deletion: atlas sent CT→C at pos 61549669;
+    # OC normalised to T→- at pos 61549670 in base__ columns.
+    import sqlite3
+    with sqlite3.connect(db) as conn:
+        conn.execute("""
+            CREATE TABLE variant (
+                "base__uid" INTEGER PRIMARY KEY,
+                "base__chrom" TEXT, "base__pos" INTEGER,
+                "base__ref_base" TEXT, "base__alt_base" TEXT,
+                "original_input__chrom" TEXT, "original_input__pos" INTEGER,
+                "original_input__ref_base" TEXT, "original_input__alt_base" TEXT,
+                "gnomad4__af_nfe" REAL
+            )
+        """)
+        conn.execute(
+            "INSERT INTO variant VALUES "
+            "(1,'chr14',61549670,'T','-','chr14',61549669,'CT','C',0.003)"
+        )
+
+    data = parse_oc_output(db)
+    # Key should use the original VCF representation, not OC's normalised form
+    assert ("chr14", 61549669, "CT", "C") in data
+    assert ("chr14", 61549670, "T", "-") not in data
+    assert data[("chr14", 61549669, "CT", "C")]["gnomad4"] == pytest.approx(0.003)
 
 
 # ---------------------------------------------------------------------------
