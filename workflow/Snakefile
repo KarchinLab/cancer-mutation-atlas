@@ -541,7 +541,7 @@ rule run_opencravat:
     input:
         f"{OUT}/oc_input.tsv",
     output:
-        f"{OUT}/oc_output/oc_input.variant.tsv",
+        f"{OUT}/oc_output/oc_input.tsv.tsv",
     params:
         out_dir=f"{OUT}/oc_output",
         modules=" ".join(str(v) for k, v in _OC_MODULES.items()
@@ -562,7 +562,7 @@ rule germline_filter:
     """Apply germline filter to the collated atlas and produce filtered outputs."""
     input:
         atlas=f"{OUT}/atlas.tsv",
-        oc_output=f"{OUT}/oc_output/oc_input.variant.tsv",
+        oc_output=f"{OUT}/oc_output/oc_input.tsv.tsv",
         hotspots=f"{OUT}/resources/cancer_hotspots.tsv",
         pons=_pon_inputs(),
     output:
