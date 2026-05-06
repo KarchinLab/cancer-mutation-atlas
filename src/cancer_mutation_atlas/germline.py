@@ -108,21 +108,24 @@ def load_pon_vcf(path: Path) -> frozenset[VariantKey]:
 
 @dataclass
 class _OcModuleConfig:
-    """Mapping from logical role → OC module name + AF column suffix."""
+    """Mapping from logical role → OC module name + AF column name.
+
+    Column names must match those in the OC SQLite ``variant`` table, which
+    uses the ``<module>__<field>`` convention for all annotator columns.
+    """
 
     gnomad4_module: str = "gnomad4"
-    gnomad4_af_field: str = "af_nfe"         # non-cancer AF; adjust if module uses different name
-    gnomad4_non_cancer_field: str = "af_nfe"  # same default; override when module exposes non_cancer_af
+    gnomad4_non_cancer_field: str = "af_nfe"      # non-Finnish European non-cancer AF
     alfa_module: str = "alfa"
-    alfa_af_field: str = "total_af"
+    alfa_af_field: str = "total_freq"             # OC column: alfa__total_freq
     regeneron_module: str = "regeneron"
-    regeneron_af_field: str = "af"
+    regeneron_af_field: str = "ALL_AF"            # OC column: regeneron__ALL_AF
     aou_module: str = "allofus250k"
-    aou_af_field: str = "af"
+    aou_af_field: str = "gvs_all_af"             # OC column: allofus250k__gvs_all_af
     esp6500_module: str = "esp6500"
-    esp6500_af_field: str = "af"
+    esp6500_af_field: str = "ea_pop_af"           # OC column: esp6500__ea_pop_af (EA; no global AF)
     thousandgenomes_module: str = "thousandgenomes"
-    thousandgenomes_af_field: str = "af"
+    thousandgenomes_af_field: str = "af"          # OC column: thousandgenomes__af
 
 
 def parse_oc_output(
@@ -162,54 +165,50 @@ def parse_oc_output(
     with sqlite3.connect(oc_sqlite_path) as conn:
         conn.row_factory = sqlite3.Row
 
-        # Discover which tables and columns actually exist in this run.
-        existing: dict[str, set[str]] = {}
-        for (tbl,) in conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        ):
-            existing[tbl] = {
-                row[1] for row in conn.execute(f"PRAGMA table_info({tbl})")
-            }
+        # All annotator data lives in a single flat ``variant`` table.
+        # Coordinate columns use the ``base__`` prefix; annotator columns use
+        # ``<module>__<field>``.  Discover what's actually present.
+        existing_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(variant)")
+        }
 
-        selects = ["v.chrom", "v.pos", "v.ref_base", "v.alt_base"]
-        joins: list[str] = []
+        selects = [
+            '"base__chrom"',
+            '"base__pos"',
+            '"base__ref_base"',
+            '"base__alt_base"',
+        ]
+        roles: list[str] = []
 
         for module, field, role in module_roles:
-            if module in existing and field in existing[module]:
-                selects.append(f"{module}.{field} AS {role}_af")
-                joins.append(f"LEFT JOIN {module} ON v.uid = {module}.uid")
+            col = f"{module}__{field}"
+            if col in existing_cols:
+                selects.append(f'"{col}" AS {role}_af')
             else:
+                logger.warning(
+                    "Column '%s' not found in OC variant table — annotator may have errored",
+                    col,
+                )
                 selects.append(f"NULL AS {role}_af")
-                if module not in existing:
-                    logger.warning(
-                        "OC module table '%s' not found in %s — annotator may have errored",
-                        module, oc_sqlite_path,
-                    )
-                else:
-                    logger.warning(
-                        "Column '%s' not in table '%s' — check module config",
-                        field, module,
-                    )
+            roles.append(role)
 
-        query = (
-            f"SELECT {', '.join(selects)} FROM variant v {' '.join(joins)}"
-        )
+        query = f"SELECT {', '.join(selects)} FROM variant"
 
         for row in conn.execute(query):
-            chrom = row["chrom"] or ""
+            chrom = row["base__chrom"] or ""
             if not chrom.startswith("chr"):
                 chrom = f"chr{chrom}"
             try:
-                pos = int(row["pos"])
+                pos = int(row["base__pos"])
             except (TypeError, ValueError):
                 continue
-            ref = row["ref_base"] or ""
-            alt = row["alt_base"] or ""
+            ref = row["base__ref_base"] or ""
+            alt = row["base__alt_base"] or ""
             if not (chrom and pos and ref and alt):
                 continue
 
             afs: dict[str, float | None] = {}
-            for _, _, role in module_roles:
+            for role in roles:
                 val = row[f"{role}_af"]
                 try:
                     afs[role] = float(val) if val is not None else None
