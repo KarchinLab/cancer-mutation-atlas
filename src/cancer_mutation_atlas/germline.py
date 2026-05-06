@@ -10,9 +10,9 @@ Pipeline:
   4. Panel of Normals filter: variants in GDC or GATK PoN are removed with no
      rescue.
 
-OpenCravat output is parsed from the tab-separated text output file produced by
-``oc run -t text``.  Column names follow the pattern ``<module>__<field>``.
-The exact module names and AF field names are configurable via the caller
+OpenCravat output is read from the SQLite database produced by ``oc run``.
+Each annotator module has its own table; the ``variant`` table holds coordinates.
+The exact module names and AF column names are configurable via the caller
 (passed through from workflow/config.yaml).
 """
 
@@ -126,82 +126,99 @@ class _OcModuleConfig:
 
 
 def parse_oc_output(
-    oc_output_path: Path,
+    oc_sqlite_path: Path,
     module_config: _OcModuleConfig | None = None,
 ) -> dict[VariantKey, dict[str, float | None]]:
-    """Parse OpenCravat text output into a per-variant AF dict.
+    """Parse OpenCravat SQLite output into a per-variant AF dict.
+
+    Reads the ``*.sqlite`` database produced by ``oc run``.  Each annotator
+    module has its own table; the ``variant`` table holds coordinates.  Tables
+    or columns that are absent (e.g. because an annotator errored) are treated
+    as if all AF values are None.
 
     Args:
-        oc_output_path: Path to the ``*.variant.tsv`` (or ``.tsv``) produced by
-            ``oc run -t text``.
+        oc_sqlite_path: Path to the ``*.sqlite`` produced by ``oc run``.
         module_config: Module/field name overrides.  Uses defaults when None.
 
     Returns:
         Dict mapping (chrom, pos, ref, alt) → {role: AF_or_None}.
         Role keys: "gnomad4", "alfa", "regeneron", "aou", "esp6500", "thousandgenomes".
     """
+    import sqlite3
+
     cfg = module_config or _OcModuleConfig()
 
-    # Build the column header → role mapping.
-    # OC text output uses header names like "<module>__<field>" (two underscores).
-    col_map = {
-        f"{cfg.gnomad4_module}__{cfg.gnomad4_non_cancer_field}": "gnomad4",
-        f"{cfg.alfa_module}__{cfg.alfa_af_field}": "alfa",
-        f"{cfg.regeneron_module}__{cfg.regeneron_af_field}": "regeneron",
-        f"{cfg.aou_module}__{cfg.aou_af_field}": "aou",
-        f"{cfg.esp6500_module}__{cfg.esp6500_af_field}": "esp6500",
-        f"{cfg.thousandgenomes_module}__{cfg.thousandgenomes_af_field}": "thousandgenomes",
-    }
+    module_roles = [
+        (cfg.gnomad4_module, cfg.gnomad4_non_cancer_field, "gnomad4"),
+        (cfg.alfa_module, cfg.alfa_af_field, "alfa"),
+        (cfg.regeneron_module, cfg.regeneron_af_field, "regeneron"),
+        (cfg.aou_module, cfg.aou_af_field, "aou"),
+        (cfg.esp6500_module, cfg.esp6500_af_field, "esp6500"),
+        (cfg.thousandgenomes_module, cfg.thousandgenomes_af_field, "thousandgenomes"),
+    ]
 
     result: dict[VariantKey, dict[str, float | None]] = {}
 
-    with open(oc_output_path, newline="") as fh:
-        for line in fh:
-            if line.startswith("#"):
-                continue
-            break  # first non-comment line will be read by DictReader below
-        # Re-open so DictReader sees the header
-    with open(oc_output_path, newline="") as fh:
-        # Skip comment lines (OC prefixes metadata with #)
-        for line in fh:
-            if not line.startswith("#"):
-                header_line = line
-                break
-        else:
-            return result
+    with sqlite3.connect(oc_sqlite_path) as conn:
+        conn.row_factory = sqlite3.Row
 
-        # Reconstruct a readable stream from here
-        import io
-        remaining = header_line + fh.read()
+        # Discover which tables and columns actually exist in this run.
+        existing: dict[str, set[str]] = {}
+        for (tbl,) in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ):
+            existing[tbl] = {
+                row[1] for row in conn.execute(f"PRAGMA table_info({tbl})")
+            }
 
-    reader = csv.DictReader(io.StringIO(remaining), delimiter="\t")
-    for row in reader:
-        chrom = row.get("Chrom", row.get("chrom", ""))
-        if not chrom.startswith("chr"):
-            chrom = f"chr{chrom}"
-        try:
-            pos = int(row.get("Position", row.get("position", 0)))
-        except ValueError:
-            continue
-        ref = row.get("Ref_Base", row.get("ref_base", row.get("Ref", "")))
-        alt = row.get("Alt_Base", row.get("alt_base", row.get("Alt", "")))
-        if not (chrom and pos and ref and alt):
-            continue
+        selects = ["v.chrom", "v.pos", "v.ref_base", "v.alt_base"]
+        joins: list[str] = []
 
-        afs: dict[str, float | None] = {}
-        for col, role in col_map.items():
-            raw = row.get(col)
-            if raw is None or raw == "" or raw == ".":
-                afs[role] = None
+        for module, field, role in module_roles:
+            if module in existing and field in existing[module]:
+                selects.append(f"{module}.{field} AS {role}_af")
+                joins.append(f"LEFT JOIN {module} ON v.uid = {module}.uid")
             else:
+                selects.append(f"NULL AS {role}_af")
+                if module not in existing:
+                    logger.warning(
+                        "OC module table '%s' not found in %s — annotator may have errored",
+                        module, oc_sqlite_path,
+                    )
+                else:
+                    logger.warning(
+                        "Column '%s' not in table '%s' — check module config",
+                        field, module,
+                    )
+
+        query = (
+            f"SELECT {', '.join(selects)} FROM variant v {' '.join(joins)}"
+        )
+
+        for row in conn.execute(query):
+            chrom = row["chrom"] or ""
+            if not chrom.startswith("chr"):
+                chrom = f"chr{chrom}"
+            try:
+                pos = int(row["pos"])
+            except (TypeError, ValueError):
+                continue
+            ref = row["ref_base"] or ""
+            alt = row["alt_base"] or ""
+            if not (chrom and pos and ref and alt):
+                continue
+
+            afs: dict[str, float | None] = {}
+            for _, _, role in module_roles:
+                val = row[f"{role}_af"]
                 try:
-                    afs[role] = float(raw)
-                except ValueError:
+                    afs[role] = float(val) if val is not None else None
+                except (TypeError, ValueError):
                     afs[role] = None
 
-        result[(chrom, pos, ref, alt)] = afs
+            result[(chrom, pos, ref, alt)] = afs
 
-    logger.info("Parsed OC annotations for %d variants from %s", len(result), oc_output_path)
+    logger.info("Parsed OC annotations for %d variants from %s", len(result), oc_sqlite_path)
     return result
 
 

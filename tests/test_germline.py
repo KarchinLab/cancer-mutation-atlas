@@ -99,19 +99,54 @@ def test_load_pon_vcf_gzipped(tmp_path: Path) -> None:
 # parse_oc_output
 # ---------------------------------------------------------------------------
 
-OC_OUTPUT = textwrap.dedent("""\
-    #OC version 2.x
-    Chrom\tPosition\tRef_Base\tAlt_Base\tgnomad4__af_nfe\talfa__total_af\tregeneron__af\tallofus250k__af\tesp6500__af\tthousandgenomes__af
-    chr7\t140453136\tA\tT\t0.00001\t.\t.\t.\t.\t.
-    chr1\t100\tA\tG\t0.001\t0.0005\t.\t.\t.\t.
-    chr17\t7674220\tC\tT\t.\t.\t.\t.\t.\t0.01
-""")
+def _write_oc_sqlite(path: Path, rows: list[dict]) -> None:
+    """Create a minimal OC-style SQLite database for testing."""
+    import sqlite3
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE variant "
+            "(uid INTEGER PRIMARY KEY, chrom TEXT, pos INTEGER, ref_base TEXT, alt_base TEXT)"
+        )
+        conn.execute(
+            "CREATE TABLE gnomad4 (uid INTEGER PRIMARY KEY, af_nfe REAL)"
+        )
+        conn.execute(
+            "CREATE TABLE alfa (uid INTEGER PRIMARY KEY, total_af REAL)"
+        )
+        conn.execute(
+            "CREATE TABLE thousandgenomes (uid INTEGER PRIMARY KEY, af REAL)"
+        )
+        for uid, row in enumerate(rows, start=1):
+            conn.execute(
+                "INSERT INTO variant VALUES (?,?,?,?,?)",
+                (uid, row["chrom"], row["pos"], row["ref"], row["alt"]),
+            )
+            if "gnomad4_af_nfe" in row:
+                conn.execute(
+                    "INSERT INTO gnomad4 VALUES (?,?)", (uid, row["gnomad4_af_nfe"])
+                )
+            if "alfa_total_af" in row:
+                conn.execute(
+                    "INSERT INTO alfa VALUES (?,?)", (uid, row["alfa_total_af"])
+                )
+            if "thousandgenomes_af" in row:
+                conn.execute(
+                    "INSERT INTO thousandgenomes VALUES (?,?)",
+                    (uid, row["thousandgenomes_af"]),
+                )
 
 
 def test_parse_oc_output(tmp_path: Path) -> None:
-    tsv = tmp_path / "oc.tsv"
-    tsv.write_text(OC_OUTPUT)
-    data = parse_oc_output(tsv)
+    db = tmp_path / "oc.sqlite"
+    _write_oc_sqlite(db, [
+        {"chrom": "chr7", "pos": 140453136, "ref": "A", "alt": "T",
+         "gnomad4_af_nfe": 0.00001},
+        {"chrom": "chr1", "pos": 100, "ref": "A", "alt": "G",
+         "gnomad4_af_nfe": 0.001, "alfa_total_af": 0.0005},
+        {"chrom": "chr17", "pos": 7674220, "ref": "C", "alt": "T",
+         "thousandgenomes_af": 0.01},
+    ])
+    data = parse_oc_output(db)
 
     braf = data[("chr7", 140453136, "A", "T")]
     assert braf["gnomad4"] == pytest.approx(0.00001)
@@ -125,12 +160,64 @@ def test_parse_oc_output(tmp_path: Path) -> None:
     assert tpf["thousandgenomes"] == pytest.approx(0.01)
 
 
+def test_parse_oc_output_missing_module(tmp_path: Path) -> None:
+    """Missing module table (annotator errored) → all its AF values are None."""
+    db = tmp_path / "oc.sqlite"
+    _write_oc_sqlite(db, [
+        {"chrom": "chr1", "pos": 100, "ref": "A", "alt": "G"},
+    ])
+    # gnomad4 table exists but alfa and thousandgenomes tables do not get rows,
+    # so their AF columns will be NULL from the LEFT JOIN.
+    data = parse_oc_output(db)
+    row = data[("chr1", 100, "A", "G")]
+    assert row["gnomad4"] is None
+    assert row["alfa"] is None
+    assert row["thousandgenomes"] is None
+
+
+def test_parse_oc_output_adds_chr_prefix(tmp_path: Path) -> None:
+    """Chromosomes stored without 'chr' prefix are normalised."""
+    import sqlite3
+    db = tmp_path / "oc.sqlite"
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "CREATE TABLE variant "
+            "(uid INTEGER PRIMARY KEY, chrom TEXT, pos INTEGER, ref_base TEXT, alt_base TEXT)"
+        )
+        conn.execute("CREATE TABLE gnomad4 (uid INTEGER PRIMARY KEY, af_nfe REAL)")
+        conn.execute("INSERT INTO variant VALUES (1, '7', 140453136, 'A', 'T')")
+        conn.execute("INSERT INTO gnomad4 VALUES (1, 0.001)")
+
+    data = parse_oc_output(db)
+    assert ("chr7", 140453136, "A", "T") in data
+    assert data[("chr7", 140453136, "A", "T")]["gnomad4"] == pytest.approx(0.001)
+
+
+def test_parse_oc_output_table_exists_field_missing(tmp_path: Path) -> None:
+    """Module table present but expected AF column absent → role AF is None."""
+    import sqlite3
+    db = tmp_path / "oc.sqlite"
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "CREATE TABLE variant "
+            "(uid INTEGER PRIMARY KEY, chrom TEXT, pos INTEGER, ref_base TEXT, alt_base TEXT)"
+        )
+        # gnomad4 table exists but uses a different column name than expected (af_nfe)
+        conn.execute("CREATE TABLE gnomad4 (uid INTEGER PRIMARY KEY, af_exome REAL)")
+        conn.execute("INSERT INTO variant VALUES (1, 'chr1', 100, 'A', 'G')")
+        conn.execute("INSERT INTO gnomad4 VALUES (1, 0.002)")
+
+    data = parse_oc_output(db)
+    # gnomad4.af_nfe column missing → NULL selected → treated as None
+    assert data[("chr1", 100, "A", "G")]["gnomad4"] is None
+
+
 # ---------------------------------------------------------------------------
 # classify_variants
 # ---------------------------------------------------------------------------
 
 def _make_oc(key: tuple, **afs) -> dict:
-    roles = ["gnomad4", "alfa", "regeneron", "allofus250k", "esp6500", "thousandgenomes"]
+    roles = ["gnomad4", "alfa", "regeneron", "aou", "esp6500", "thousandgenomes"]
     return {key: {r: afs.get(r) for r in roles}}
 
 
@@ -164,6 +251,15 @@ def test_classify_removes_1000g_presence() -> None:
                                         pon_gdc=frozenset(), pon_gatk=frozenset())
     assert len(retained) == 0
     assert stats.removed_freq_1000g == 1
+
+
+def test_classify_removes_high_aou() -> None:
+    row = _row("chr1", 200, "C", "T")
+    oc = _make_oc(("chr1", 200, "C", "T"), aou=0.001)
+    retained, stats = classify_variants([row], oc_data=oc, hotspots=frozenset(),
+                                        pon_gdc=frozenset(), pon_gatk=frozenset())
+    assert len(retained) == 0
+    assert stats.removed_freq_aou == 1
 
 
 def test_classify_rescues_hotspot() -> None:

@@ -370,6 +370,26 @@ def write_parquet_study(path: Path, rows: list[OutputRow]) -> None:
     pq.write_table(table, path, compression="snappy")
 
 
+def filter_parquet_per_sample(
+    input_path: Path,
+    output_path: Path,
+    retained_keys: set[tuple[str, int, str, str]],
+) -> int:
+    """Read an unfiltered per-sample parquet, keep only retained variant keys, and write."""
+    table = pq.read_table(input_path)
+    contigs = table.column("contig").to_pylist()
+    starts = table.column("start").to_pylist()
+    refs = table.column("ref").to_pylist()
+    alts = table.column("alt").to_pylist()
+    mask = [
+        (c, s, r, a) in retained_keys
+        for c, s, r, a in zip(contigs, starts, refs, alts)
+    ]
+    filtered = table.filter(mask)
+    pq.write_table(filtered, output_path, compression="snappy")
+    return len(filtered)
+
+
 def write_parquet_per_sample(path: Path, rows: list[SampleRow]) -> None:
     """Write per-sample variant observations as parquet."""
     table = pa.table({

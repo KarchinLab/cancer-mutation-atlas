@@ -45,8 +45,8 @@ _OC_MODULES   = GF.get("oc_modules", {})
 # ---------------------------------------------------------------------------
 rule all:
     input:
+        f"{OUT}/atlas.germline_unfiltered.tsv",
         f"{OUT}/atlas.tsv",
-        f"{OUT}/atlas.germline_filtered.tsv",
         f"{OUT}/qc_report.html",
         f"{OUT}/AACR_genie/liftover_stats.json",
         f"{OUT}/exploration.html",
@@ -423,12 +423,12 @@ rule collate:
     input:
         f"{OUT}/manifest.json",
     output:
-        atlas=f"{OUT}/atlas.tsv",
+        atlas=f"{OUT}/atlas.germline_unfiltered.tsv",
         uncovered=f"{OUT}/uncovered.tsv",
         stats=f"{OUT}/stats.json",
-        parquet_oncotree=f"{OUT}/atlas.oncotree.parquet",
-        parquet_study=f"{OUT}/atlas.study.parquet",
-        parquet_per_sample=f"{OUT}/atlas.per_sample.parquet",
+        parquet_oncotree=f"{OUT}/atlas.germline_unfiltered.oncotree.parquet",
+        parquet_study=f"{OUT}/atlas.germline_unfiltered.study.parquet",
+        parquet_per_sample=f"{OUT}/atlas.germline_unfiltered.per_sample.parquet",
     shell:
         "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered} --stats {output.stats}"
         " --parquet-oncotree {output.parquet_oncotree}"
@@ -516,7 +516,7 @@ rule download_gdc_pon:
 rule atlas_to_oc_input:
     """Convert atlas.tsv unique variants to OpenCravat tab-separated input format."""
     input:
-        f"{OUT}/atlas.tsv",
+        f"{OUT}/atlas.germline_unfiltered.tsv",
     output:
         f"{OUT}/oc_input.tsv",
     run:
@@ -539,7 +539,7 @@ rule run_opencravat:
     input:
         f"{OUT}/oc_input.tsv",
     output:
-        f"{OUT}/oc_output/oc_input.tsv.tsv",
+        f"{OUT}/oc_output/oc_input.tsv.sqlite",
     params:
         out_dir=f"{OUT}/oc_output",
         modules=" ".join(str(v) for k, v in _OC_MODULES.items()
@@ -559,14 +559,16 @@ def _pon_inputs():
 rule germline_filter:
     """Apply germline filter to the collated atlas and produce filtered outputs."""
     input:
-        atlas=f"{OUT}/atlas.tsv",
-        oc_output=f"{OUT}/oc_output/oc_input.tsv.tsv",
+        atlas=f"{OUT}/atlas.germline_unfiltered.tsv",
+        oc_output=f"{OUT}/oc_output/oc_input.tsv.sqlite",
         hotspots=f"{OUT}/resources/cancer_hotspots.tsv",
         pons=_pon_inputs(),
+        parquet_per_sample=f"{OUT}/atlas.germline_unfiltered.per_sample.parquet",
     output:
-        tsv=f"{OUT}/atlas.germline_filtered.tsv",
-        parquet_oncotree=f"{OUT}/atlas.germline_filtered.oncotree.parquet",
-        parquet_study=f"{OUT}/atlas.germline_filtered.study.parquet",
+        tsv=f"{OUT}/atlas.tsv",
+        parquet_oncotree=f"{OUT}/atlas.oncotree.parquet",
+        parquet_study=f"{OUT}/atlas.study.parquet",
+        parquet_per_sample=f"{OUT}/atlas.per_sample.parquet",
         stats=f"{OUT}/germline_filter_stats.json",
     params:
         af_threshold=_AF_THRESHOLD,
@@ -581,4 +583,6 @@ rule germline_filter:
         " --output {output.tsv}"
         " --parquet-oncotree {output.parquet_oncotree}"
         " --parquet-study {output.parquet_study}"
+        " --parquet-per-sample-in {input.parquet_per_sample}"
+        " --parquet-per-sample {output.parquet_per_sample}"
         " --stats {output.stats}"

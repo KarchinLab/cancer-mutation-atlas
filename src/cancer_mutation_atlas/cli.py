@@ -109,6 +109,11 @@ def _cmd_germline_filter(args: argparse.Namespace) -> None:
         write_parquet_oncotree(args.parquet_oncotree, retained)
     if args.parquet_study:
         write_parquet_study(args.parquet_study, retained)
+    if args.parquet_per_sample and args.parquet_per_sample_in:
+        from cancer_mutation_atlas.io import filter_parquet_per_sample
+        retained_keys = {(r.contig, r.start, r.ref, r.alt) for r in retained}
+        n = filter_parquet_per_sample(args.parquet_per_sample_in, args.parquet_per_sample, retained_keys)
+        logging.info("Wrote %d per-sample rows to %s", n, args.parquet_per_sample)
     if args.stats:
         write_germline_filter_stats(args.stats, stats)
         logging.info("Wrote germline filter stats to %s", args.stats)
@@ -243,6 +248,10 @@ def main(argv: list[str] | None = None) -> None:
                       help="Optional parquet output (one row per variant+oncotree_type).")
     p_gf.add_argument("--parquet-study", type=Path, default=None, dest="parquet_study",
                       help="Optional parquet output (one row per variant+study).")
+    p_gf.add_argument("--parquet-per-sample-in", type=Path, default=None, dest="parquet_per_sample_in",
+                      help="Unfiltered per-sample parquet (produced by cma collate).")
+    p_gf.add_argument("--parquet-per-sample", type=Path, default=None, dest="parquet_per_sample",
+                      help="Output path for germline-filtered per-sample parquet.")
     p_gf.add_argument("--stats", type=Path, default=None,
                       help="Optional JSON file of germline filter statistics.")
     p_gf.set_defaults(func=_cmd_germline_filter)
