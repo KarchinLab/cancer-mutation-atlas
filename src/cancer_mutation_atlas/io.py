@@ -11,7 +11,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from cancer_mutation_atlas.model import (
-    CollateStats,
+    AtlasStats,
+    CollateDropoutStats,
     GermlineFilterStats,
     Interval,
     LiftoverStats,
@@ -20,6 +21,7 @@ from cancer_mutation_atlas.model import (
     PanelLiftoverStats,
     PanelStats,
     Sample,
+    SampleCoverageRecord,
     SampleRow,
     SampleVariantDistribution,
     StudyStats,
@@ -179,8 +181,8 @@ def write_uncovered(path: Path, variants: list[UncoveredVariant]) -> None:
             writer.writerow([v.contig, v.start, v.ref, v.alt, ",".join(sorted(v.carriers))])
 
 
-def write_stats(path: Path, stats: CollateStats) -> None:
-    """Write CollateStats as a formatted JSON file."""
+def write_dropout_stats(path: Path, stats: CollateDropoutStats) -> None:
+    """Write CollateDropoutStats as a formatted JSON file."""
     with open(path, "w") as f:
         json.dump(dataclasses.asdict(stats), f, indent=2)
         f.write("\n")
@@ -237,11 +239,11 @@ def _study_stats_from_dict(d: dict) -> StudyStats:
     )
 
 
-def read_collate_stats(path: Path) -> CollateStats:
-    """Read a CollateStats object from a JSON file written by write_stats()."""
+def read_dropout_stats(path: Path) -> CollateDropoutStats:
+    """Read a CollateDropoutStats object from a JSON file written by write_dropout_stats()."""
     with open(path) as f:
         d = json.load(f)
-    return CollateStats(
+    return CollateDropoutStats(
         per_study={k: _study_stats_from_dict(v) for k, v in d["per_study"].items()},
         unknown_samples_in_mutations=d["unknown_samples_in_mutations"],
         unknown_mutation_records=d.get("unknown_mutation_records", 0),
@@ -252,11 +254,40 @@ def read_collate_stats(path: Path) -> CollateStats:
         uncovered_unique_variants=d["uncovered_unique_variants"],
         uncovered_carrier_mismatch=d.get("uncovered_carrier_mismatch", 0),
         oncotree_sample_counts=d["oncotree_sample_counts"],
+    )
+
+
+def write_sample_coverage(path: Path, records: list[SampleCoverageRecord]) -> None:
+    """Write sample coverage records as a JSON file."""
+    with open(path, "w") as f:
+        json.dump([dataclasses.asdict(r) for r in records], f, indent=2)
+        f.write("\n")
+
+
+def read_sample_coverage(path: Path) -> list[SampleCoverageRecord]:
+    """Read sample coverage records from a JSON file written by write_sample_coverage()."""
+    with open(path) as f:
+        data = json.load(f)
+    return [SampleCoverageRecord(**r) for r in data]
+
+
+def write_atlas_stats(path: Path, stats: AtlasStats) -> None:
+    """Write AtlasStats as a formatted JSON file."""
+    with open(path, "w") as f:
+        json.dump(dataclasses.asdict(stats), f, indent=2)
+        f.write("\n")
+
+
+def read_atlas_stats(path: Path) -> AtlasStats:
+    """Read an AtlasStats object from a JSON file written by write_atlas_stats()."""
+    with open(path) as f:
+        d = json.load(f)
+    return AtlasStats(
+        per_study={k: _study_stats_from_dict(v) for k, v in d["per_study"].items()},
+        oncotree_sample_counts=d["oncotree_sample_counts"],
         oncotree_covered_variant_counts=d["oncotree_covered_variant_counts"],
         variant_types=VariantTypeStats(**d["variant_types"]),
-        covered_variants_per_sample=SampleVariantDistribution(
-            **d["covered_variants_per_sample"]
-        ),
+        covered_variants_per_sample=SampleVariantDistribution(**d["covered_variants_per_sample"]),
         top_variants=[TopVariantEntry(**e) for e in d["top_variants"]],
         top_variants_count=[TopVariantEntry(**e) for e in d.get("top_variants_count", [])],
         top_variants_by_oncotree={
@@ -267,6 +298,9 @@ def read_collate_stats(path: Path) -> CollateStats:
             k: [TopVariantEntry(**e) for e in v]
             for k, v in d.get("top_variants_by_oncotree_count", {}).items()
         },
+        total_unique_variants=d["total_unique_variants"],
+        covered_unique_variants=d["covered_unique_variants"],
+        samples_below_min_tmb_coverage=d.get("samples_below_min_tmb_coverage", {}),
     )
 
 

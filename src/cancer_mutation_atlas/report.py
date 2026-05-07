@@ -7,7 +7,7 @@ from pathlib import Path
 
 import plotly.graph_objects as go
 
-from cancer_mutation_atlas.model import CollateStats, GermlineFilterStats, LiftoverStats, PanelLiftoverStats, TopVariantEntry
+from cancer_mutation_atlas.model import AtlasStats, CollateDropoutStats, GermlineFilterStats, LiftoverStats, PanelLiftoverStats, TopVariantEntry
 
 _Z95 = 1.96
 _BLUE = "#2563eb"
@@ -287,9 +287,9 @@ def _top_variants_count_figure(entries: list[TopVariantEntry], title: str) -> go
     return fig
 
 
-def _tmb_figure(stats: CollateStats) -> go.Figure | None:
+def _tmb_figure(atlas_stats: AtlasStats) -> go.Figure | None:
     traces = []
-    for name, s in sorted(stats.per_study.items()):
+    for name, s in sorted(atlas_stats.per_study.items()):
         if s.tmb_per_mb is None:
             continue
         tmb = s.tmb_per_mb
@@ -329,17 +329,17 @@ def _tmb_figure(stats: CollateStats) -> go.Figure | None:
 _NA = '<span class="na">—</span>'
 
 
-def _data_quality_section(stats: CollateStats) -> str:
-    """Build the Data Quality section body."""
+def _data_quality_section(dropout_stats: CollateDropoutStats) -> str:
+    """Build the Data Quality section body (collation-time attrition, pre-filter)."""
     # Global dropout cards
     cards = (
         '<div class="cards">'
-        + _card(f"{stats.unknown_mutation_records:,}", "Mutation records — unknown sample", "dq_unknown_records")
-        + _card(f"{stats.unknown_samples_in_mutations:,}", "Unique unknown sample IDs", "dq_unknown_ids")
-        + _card(f"{stats.uncovered_unique_variants:,}", "Variants — outside all panels", "dq_no_coverage")
-        + _card(f"{stats.uncovered_carrier_mismatch:,}", "Variants — carrier/coverage mismatch", "dq_mismatch")
+        + _card(f"{dropout_stats.unknown_mutation_records:,}", "Mutation records — unknown sample", "dq_unknown_records")
+        + _card(f"{dropout_stats.unknown_samples_in_mutations:,}", "Unique unknown sample IDs", "dq_unknown_ids")
+        + _card(f"{dropout_stats.uncovered_unique_variants:,}", "Variants — outside all panels", "dq_no_coverage")
+        + _card(f"{dropout_stats.uncovered_carrier_mismatch:,}", "Variants — carrier/coverage mismatch", "dq_mismatch")
         + _card(
-            f"{sum(stats.samples_below_min_tmb_coverage.values()):,}",
+            f"{sum(dropout_stats.samples_below_min_tmb_coverage.values()):,}",
             "Samples excluded from TMB (low coverage)",
             "dq_low_tmb_coverage",
         )
@@ -348,9 +348,9 @@ def _data_quality_section(stats: CollateStats) -> str:
 
     # Per-study attrition table
     rows = ""
-    for name, s in sorted(stats.per_study.items()):
-        missing_onco = stats.samples_missing_oncotree.get(name, 0)
-        below_tmb = stats.samples_below_min_tmb_coverage.get(name, 0)
+    for name, s in sorted(dropout_stats.per_study.items()):
+        missing_onco = dropout_stats.samples_missing_oncotree.get(name, 0)
+        below_tmb = dropout_stats.samples_below_min_tmb_coverage.get(name, 0)
         no_mutation = s.total_samples - s.samples_with_any_mutation
         has_mut_uncovered = s.samples_with_any_mutation - s.samples_with_covered_mutation
 
@@ -382,35 +382,55 @@ def _data_quality_section(stats: CollateStats) -> str:
     return cards + table
 
 
-def _studies_table(stats: CollateStats) -> str:
+def _studies_table(dropout_stats: CollateDropoutStats, atlas_stats: AtlasStats) -> str:
+    """Per-study table merging sample/coverage info from dropout and variant/TMB from atlas."""
+    all_studies = sorted(set(dropout_stats.per_study) | set(atlas_stats.per_study))
     rows = ""
-    for name, s in sorted(stats.per_study.items()):
-        panelled = bool(s.panels)
-        titv = (
-            f"{s.variant_types.titv_ratio:.2f}"
-            if s.variant_types.titv_ratio is not None
-            else _NA
-        )
-        # For panelled studies show average coverage across panels.
-        if panelled:
+    for name in all_studies:
+        ds = dropout_stats.per_study.get(name)
+        as_ = atlas_stats.per_study.get(name)
+
+        # Coverage display — from dropout (panel layout doesn't change with filtering)
+        if ds is not None and ds.panels:
+            total_panel_samples = sum(p.n_samples for p in ds.panels.values())
             avg_mb = (
-                sum(p.coverage_bp * p.n_samples for p in s.panels.values())
-                / sum(p.n_samples for p in s.panels.values())
+                sum(p.coverage_bp * p.n_samples for p in ds.panels.values())
+                / total_panel_samples
                 / 1e6
-            )
+            ) if total_panel_samples else 0.0
             cvg_mb = f'{avg_mb:.1f} <span class="na">(avg)</span>'
+        elif ds is not None:
+            cvg_mb = f"{ds.coverage_bp / 1e6:.1f}"
         else:
-            cvg_mb = f"{s.coverage_bp / 1e6:.1f}"
+            cvg_mb = _NA
+
+        total_samples = ds.total_samples if ds else 0
+        samples_with_covered = ds.samples_with_covered_mutation if ds else 0
         pct = (
-            f"{100 * s.samples_with_covered_mutation / s.total_samples:.1f}%"
-            if s.total_samples
+            f"{100 * samples_with_covered / total_samples:.1f}%"
+            if total_samples else _NA
+        )
+
+        # Variant stats from atlas (post-filter)
+        covered_variants = as_.covered_unique_variants if as_ else 0
+        titv = (
+            f"{as_.variant_types.titv_ratio:.2f}"
+            if as_ is not None and as_.variant_types.titv_ratio is not None
             else _NA
         )
-        tmb_med = f"{s.tmb_per_mb.median:.2f}" if s.tmb_per_mb is not None else _NA
-        bad_reads = f"{s.mutations_with_bad_read_data:,}" if s.mutations_with_bad_read_data else _NA
+        tmb_med = (
+            f"{as_.tmb_per_mb.median:.2f}"
+            if as_ is not None and as_.tmb_per_mb is not None
+            else _NA
+        )
+        bad_reads = (
+            f"{ds.mutations_with_bad_read_data:,}"
+            if ds is not None and ds.mutations_with_bad_read_data
+            else _NA
+        )
         rows += (
-            f"<tr><td>{name}</td><td>{s.total_samples:,}</td><td>{pct}</td>"
-            f"<td>{cvg_mb}</td><td>{s.covered_unique_variants:,}</td>"
+            f"<tr><td>{name}</td><td>{total_samples:,}</td><td>{pct}</td>"
+            f"<td>{cvg_mb}</td><td>{covered_variants:,}</td>"
             f"<td>{titv}</td><td>{tmb_med}</td><td>{bad_reads}</td></tr>\n"
         )
     return (
@@ -428,11 +448,12 @@ def _studies_table(stats: CollateStats) -> str:
 
 
 def _panels_liftover_table(
-    stats: CollateStats,
+    dropout_stats: CollateDropoutStats,
+    atlas_stats: AtlasStats,
     liftover_stats: list[LiftoverStats] | None,
 ) -> str | None:
     """Combined per-panel stats + liftover table.  Returns None if no panelled studies."""
-    has_panels = any(s.panels for s in stats.per_study.values())
+    has_panels = any(s.panels for s in dropout_stats.per_study.values())
     if not has_panels:
         return None
 
@@ -445,12 +466,17 @@ def _panels_liftover_table(
     has_liftover = bool(lo_by_panel)
 
     rows = ""
-    for study_name, s in sorted(stats.per_study.items()):
+    for study_name, s in sorted(dropout_stats.per_study.items()):
         if not s.panels:
             continue
         study_lo = lo_by_panel.get(study_name, {})
+        # Post-filter TMB per panel comes from atlas_stats
+        atlas_study = atlas_stats.per_study.get(study_name)
+        atlas_panels = atlas_study.panels if atlas_study else {}
         for panel_name, p in sorted(s.panels.items()):
-            tmb_med = f"{p.tmb_per_mb.median:.2f}" if p.tmb_per_mb is not None else _NA
+            atlas_panel = atlas_panels.get(panel_name)
+            tmb_per_mb = atlas_panel.tmb_per_mb if atlas_panel is not None else None
+            tmb_med = f"{tmb_per_mb.median:.2f}" if tmb_per_mb is not None else _NA
             below = (
                 f'<b style="color:#dc2626">{p.samples_below_min_tmb_coverage:,}</b>'
                 if p.samples_below_min_tmb_coverage
@@ -564,28 +590,29 @@ def _germline_filter_section(gf: GermlineFilterStats) -> str:
 
 
 def generate_report(
-    stats: CollateStats,
+    dropout_stats: CollateDropoutStats,
+    atlas_stats: AtlasStats,
     output_path: Path,
     liftover_stats: list[LiftoverStats] | None = None,
     germline_filter_stats: GermlineFilterStats | None = None,
 ) -> None:
     """Write a self-contained HTML QC report to output_path."""
-    total_samples = sum(s.total_samples for s in stats.per_study.values())
-    total_mb = sum(s.coverage_bp for s in stats.per_study.values()) / 1e6
+    total_samples = sum(s.total_samples for s in dropout_stats.per_study.values())
+    total_mb = sum(s.coverage_bp for s in dropout_stats.per_study.values()) / 1e6
 
-    # Summary cards
+    # Summary cards — sample/coverage counts from dropout, variant count from atlas
     cards = (
         '<div class="cards">'
         + _card(f"{total_samples:,}", "Samples", "samples")
-        + _card(str(len(stats.per_study)), "Studies", "studies")
-        + _card(f"{stats.covered_unique_variants:,}", "Covered variants", "covered_variants")
-        + _card(f"{stats.uncovered_unique_variants:,}", "Variants outside panel", "uncovered_variants")
+        + _card(str(len(dropout_stats.per_study)), "Studies", "studies")
+        + _card(f"{atlas_stats.covered_unique_variants:,}", "Covered variants", "covered_variants")
+        + _card(f"{dropout_stats.uncovered_unique_variants:,}", "Variants outside panel", "uncovered_variants")
         + _card(f"{total_mb:,.0f}", "Coverage (Mb)", "coverage_mb")
         + "</div>"
     )
 
-    # Variant type donut
-    vt = stats.variant_types
+    # Variant type donut — from atlas (post-filter)
+    vt = atlas_stats.variant_types
     fig_donut = go.Figure(go.Pie(
         labels=["SNP", "Insertion", "Deletion", "MNP", "Other"],
         values=[vt.snp, vt.insertion, vt.deletion, vt.mnp, vt.other],
@@ -604,10 +631,10 @@ def generate_report(
         margin=dict(l=20, r=20, t=60, b=70),
     ))
 
-    # Ti/Tv by study
+    # Ti/Tv by study — from atlas (post-filter)
     titv_data = [
         (n, s.variant_types.titv_ratio)
-        for n, s in sorted(stats.per_study.items())
+        for n, s in sorted(atlas_stats.per_study.items())
         if s.variant_types.titv_ratio is not None
     ]
     fig_titv = go.Figure(go.Bar(
@@ -619,15 +646,15 @@ def generate_report(
     fig_titv.update_layout(**_base_layout(title="Ti/Tv Ratio by Study", yaxis_title="Ti/Tv", height=400))
     fig_titv.update_yaxes(showgrid=True, gridcolor=_GRID)
 
-    # Oncotree distribution
+    # Oncotree distribution — sample counts (same in both, use atlas for consistency)
     top_onco = sorted(
-        stats.oncotree_sample_counts,
-        key=lambda t: stats.oncotree_sample_counts[t],
+        atlas_stats.oncotree_sample_counts,
+        key=lambda t: atlas_stats.oncotree_sample_counts[t],
         reverse=True,
     )[:25]
     fig_onco = go.Figure(go.Bar(
         y=top_onco[::-1],
-        x=[stats.oncotree_sample_counts[t] for t in top_onco[::-1]],
+        x=[atlas_stats.oncotree_sample_counts[t] for t in top_onco[::-1]],
         orientation="h",
         marker_color=_BLUE,
         hovertemplate="%{y}: %{x:,}<extra></extra>",
@@ -642,18 +669,18 @@ def generate_report(
     )
     fig_onco.update_xaxes(showgrid=True, gridcolor=_GRID)
 
-    # Top variants — global (by frequency and by raw count)
+    # Top variants — global (by frequency and by raw count) — from atlas (post-filter)
     fig_top_global = _top_variants_figure(
-        stats.top_variants, f"Top {len(stats.top_variants)} by Frequency — Global"
+        atlas_stats.top_variants, f"Top {len(atlas_stats.top_variants)} by Frequency — Global"
     )
     fig_top_global_count = _top_variants_count_figure(
-        stats.top_variants_count, f"Top {len(stats.top_variants_count)} by Count — Global"
-    ) if stats.top_variants_count else None
+        atlas_stats.top_variants_count, f"Top {len(atlas_stats.top_variants_count)} by Count — Global"
+    ) if atlas_stats.top_variants_count else None
 
     # Top variants by oncotree — dropdown with one panel visible at a time
     oncotree_items = [
         (ct, entries)
-        for ct, entries in stats.top_variants_by_oncotree.items()
+        for ct, entries in atlas_stats.top_variants_by_oncotree.items()
         if entries
     ]
     if not oncotree_items:
@@ -678,7 +705,7 @@ def generate_report(
         panels = ""
         for i, (ct, entries) in enumerate(oncotree_items):
             fig_frac = _top_variants_figure(entries, f"Top {len(entries)} by frequency — {ct}")
-            count_entries = stats.top_variants_by_oncotree_count.get(ct, [])
+            count_entries = atlas_stats.top_variants_by_oncotree_count.get(ct, [])
             fig_cnt = _top_variants_count_figure(
                 count_entries, f"Top {len(count_entries)} by count — {ct}"
             ) if count_entries else None
@@ -709,8 +736,8 @@ function cmaShowCt(val) {
 </script>"""
         )
 
-    # TMB
-    fig_tmb = _tmb_figure(stats)
+    # TMB — from atlas (post-filter)
+    fig_tmb = _tmb_figure(atlas_stats)
 
     # Nav
     nav_items = [
@@ -724,7 +751,7 @@ function cmaShowCt(val) {
     ]
     if fig_tmb is not None:
         nav_items.append(("tmb", "TMB"))
-    panels_liftover_html = _panels_liftover_table(stats, liftover_stats)
+    panels_liftover_html = _panels_liftover_table(dropout_stats, atlas_stats, liftover_stats)
     if panels_liftover_html:
         nav_items.append(("panels", "Panels"))
     if germline_filter_stats is not None:
@@ -738,11 +765,11 @@ function cmaShowCt(val) {
         f"<div>{_div(fig_titv)}</div>"
         "</div>"
     )
-    studies_body = _studies_table(stats)
+    studies_body = _studies_table(dropout_stats, atlas_stats)
 
     sections = (
         _sec("summary", "Summary", cards, "sec_summary")
-        + _sec("data-quality", "Data Quality", _data_quality_section(stats), "sec_data_quality")
+        + _sec("data-quality", "Data Quality", _data_quality_section(dropout_stats), "sec_data_quality")
         + _sec("studies", "Studies", studies_body, "sec_studies")
         + _sec("variant-types", "Variant Types", vtype_body, "sec_variant_types")
         + _sec("oncotree", "Oncotree Distribution", _div(fig_onco), "sec_oncotree")

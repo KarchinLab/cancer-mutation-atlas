@@ -47,6 +47,7 @@ rule all:
     input:
         f"{OUT}/atlas.germline_unfiltered.tsv",
         f"{OUT}/atlas.tsv",
+        f"{OUT}/atlas_stats.json",
         f"{OUT}/qc_report.html",
         f"{OUT}/AACR_genie/liftover_stats.json",
         f"{OUT}/exploration.html",
@@ -419,18 +420,21 @@ rule manifest:
 
 
 rule collate:
-    """Run CMA collation across all studies to produce the final atlas TSV, stats, and parquet tables."""
+    """Run CMA collation across all studies to produce the final atlas TSV, dropout stats, and parquet tables."""
     input:
         f"{OUT}/manifest.json",
     output:
         atlas=f"{OUT}/atlas.germline_unfiltered.tsv",
         uncovered=f"{OUT}/uncovered.tsv",
-        stats=f"{OUT}/stats.json",
+        dropout_stats=f"{OUT}/collate_dropout.json",
+        sample_coverage=f"{OUT}/sample_coverage.json",
         parquet_oncotree=f"{OUT}/atlas.germline_unfiltered.oncotree.parquet",
         parquet_study=f"{OUT}/atlas.germline_unfiltered.study.parquet",
         parquet_per_sample=f"{OUT}/atlas.germline_unfiltered.per_sample.parquet",
     shell:
-        "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered} --stats {output.stats}"
+        "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered}"
+        " --dropout-stats {output.dropout_stats}"
+        " --sample-coverage {output.sample_coverage}"
         " --parquet-oncotree {output.parquet_oncotree}"
         " --parquet-study {output.parquet_study}"
         " --parquet-per-sample {output.parquet_per_sample}"
@@ -452,16 +456,37 @@ rule exploration_notebook:
         "--ExecutePreprocessor.cwd=$(dirname {output.notebook})"
 
 
-rule report:
-    """Generate the HTML QC report from collation statistics and liftover stats."""
+rule compute_atlas_stats:
+    """Compute post-filter atlas statistics (TMB, top variants, variant types) from the germline-filtered atlas."""
     input:
-        stats=f"{OUT}/stats.json",
+        atlas=f"{OUT}/atlas.tsv",
+        parquet_per_sample=f"{OUT}/atlas.per_sample.parquet",
+        sample_coverage=f"{OUT}/sample_coverage.json",
+        dropout_stats=f"{OUT}/collate_dropout.json",
+    output:
+        f"{OUT}/atlas_stats.json",
+    shell:
+        "cma compute-atlas-stats"
+        " --atlas {input.atlas}"
+        " --parquet-per-sample {input.parquet_per_sample}"
+        " --sample-coverage {input.sample_coverage}"
+        " --dropout-stats {input.dropout_stats}"
+        " --output {output}"
+
+
+rule report:
+    """Generate the HTML QC report from collation dropout stats, atlas stats, and liftover stats."""
+    input:
+        dropout_stats=f"{OUT}/collate_dropout.json",
+        atlas_stats=f"{OUT}/atlas_stats.json",
         liftover_genie=f"{OUT}/AACR_genie/liftover_stats.json",
         germline_stats=f"{OUT}/germline_filter_stats.json",
     output:
         f"{OUT}/qc_report.html",
     shell:
-        "cma report --collate-stats {input.stats}"
+        "cma report"
+        " --dropout-stats {input.dropout_stats}"
+        " --atlas-stats {input.atlas_stats}"
         " --liftover-stats {input.liftover_genie}"
         " --germline-filter-stats {input.germline_stats}"
         " --output {output}"
