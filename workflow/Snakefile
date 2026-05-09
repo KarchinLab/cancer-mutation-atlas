@@ -36,7 +36,7 @@ OUT = "prepared"
 GF = config.get("germline_filter", {})
 _GDC_PON_URL  = GF.get("gdc_pon_url")
 _GATK_PON_URL = GF.get("gatk_pon_url", "https://storage.googleapis.com/gatk-best-practices/somatic-hg38/1000g_pon.hg38.vcf.gz")
-_HOTSPOTS_URL = GF.get("cancer_hotspots_url", "https://www.cancerhotspots.org/files/hotspots_v2.xls")
+_HOTSPOTS_XLS = f"{BASE}/{GF.get('cancer_hotspots_xls', 'tools/hotspots_v2.xls')}"
 _AF_THRESHOLD = GF.get("af_threshold", 0.0004)
 _OC_MODULES   = GF.get("oc_modules", {})
 
@@ -45,8 +45,9 @@ _OC_MODULES   = GF.get("oc_modules", {})
 # ---------------------------------------------------------------------------
 rule all:
     input:
+        f"{OUT}/atlas.germline_unfiltered.tsv",
         f"{OUT}/atlas.tsv",
-        f"{OUT}/atlas.germline_filtered.tsv",
+        f"{OUT}/atlas_stats.json",
         f"{OUT}/qc_report.html",
         f"{OUT}/AACR_genie/liftover_stats.json",
         f"{OUT}/exploration.html",
@@ -259,7 +260,7 @@ rule rebc_mutect2_list:
     output:
         f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
     shell:
-        r"""awk -F, 'NR==1 || ($3 == "GATK4 MuTect2" && $4 == "Raw Simple Somatic Mutation")' {input} > {output}"""
+        r"""awk -F, 'NR==1 || ($3 == "GATK4 MuTect2" && $4 == "Annotated Somatic Mutation")' {input} > {output}"""
 
 
 # --- Mutations: run cma vcf2mutations on downloaded VCFs -------------------
@@ -419,18 +420,21 @@ rule manifest:
 
 
 rule collate:
-    """Run CMA collation across all studies to produce the final atlas TSV, stats, and parquet tables."""
+    """Run CMA collation across all studies to produce the final atlas TSV, dropout stats, and parquet tables."""
     input:
         f"{OUT}/manifest.json",
     output:
-        atlas=f"{OUT}/atlas.tsv",
+        atlas=f"{OUT}/atlas.germline_unfiltered.tsv",
         uncovered=f"{OUT}/uncovered.tsv",
-        stats=f"{OUT}/stats.json",
-        parquet_oncotree=f"{OUT}/atlas.oncotree.parquet",
-        parquet_study=f"{OUT}/atlas.study.parquet",
-        parquet_per_sample=f"{OUT}/atlas.per_sample.parquet",
+        dropout_stats=f"{OUT}/collate_dropout.json",
+        sample_coverage=f"{OUT}/sample_coverage.json",
+        parquet_oncotree=f"{OUT}/atlas.germline_unfiltered.oncotree.parquet",
+        parquet_study=f"{OUT}/atlas.germline_unfiltered.study.parquet",
+        parquet_per_sample=f"{OUT}/atlas.germline_unfiltered.per_sample.parquet",
     shell:
-        "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered} --stats {output.stats}"
+        "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered}"
+        " --dropout-stats {output.dropout_stats}"
+        " --sample-coverage {output.sample_coverage}"
         " --parquet-oncotree {output.parquet_oncotree}"
         " --parquet-study {output.parquet_study}"
         " --parquet-per-sample {output.parquet_per_sample}"
@@ -452,16 +456,37 @@ rule exploration_notebook:
         "--ExecutePreprocessor.cwd=$(dirname {output.notebook})"
 
 
-rule report:
-    """Generate the HTML QC report from collation statistics and liftover stats."""
+rule compute_atlas_stats:
+    """Compute post-filter atlas statistics (TMB, top variants, variant types) from the germline-filtered atlas."""
     input:
-        stats=f"{OUT}/stats.json",
+        atlas=f"{OUT}/atlas.tsv",
+        parquet_per_sample=f"{OUT}/atlas.per_sample.parquet",
+        sample_coverage=f"{OUT}/sample_coverage.json",
+        dropout_stats=f"{OUT}/collate_dropout.json",
+    output:
+        f"{OUT}/atlas_stats.json",
+    shell:
+        "cma compute-atlas-stats"
+        " --atlas {input.atlas}"
+        " --parquet-per-sample {input.parquet_per_sample}"
+        " --sample-coverage {input.sample_coverage}"
+        " --dropout-stats {input.dropout_stats}"
+        " --output {output}"
+
+
+rule report:
+    """Generate the HTML QC report from collation dropout stats, atlas stats, and liftover stats."""
+    input:
+        dropout_stats=f"{OUT}/collate_dropout.json",
+        atlas_stats=f"{OUT}/atlas_stats.json",
         liftover_genie=f"{OUT}/AACR_genie/liftover_stats.json",
         germline_stats=f"{OUT}/germline_filter_stats.json",
     output:
         f"{OUT}/qc_report.html",
     shell:
-        "cma report --collate-stats {input.stats}"
+        "cma report"
+        " --dropout-stats {input.dropout_stats}"
+        " --atlas-stats {input.atlas_stats}"
         " --liftover-stats {input.liftover_genie}"
         " --germline-filter-stats {input.germline_stats}"
         " --output {output}"
@@ -471,19 +496,17 @@ rule report:
 # Germline filtering
 # ===========================================================================
 
-rule download_cancer_hotspots:
-    """Download Cancer Hotspots v2 XLS from cancerhotspots.org and convert to TSV."""
+rule convert_cancer_hotspots:
+    """Convert Cancer Hotspots v2 XLS from tools/ to TSV."""
+    input:
+        _HOTSPOTS_XLS,
     output:
-        xls=temp(f"{OUT}/resources/hotspots_v2.xls"),
-        tsv=f"{OUT}/resources/cancer_hotspots.tsv",
-    params:
-        url=_HOTSPOTS_URL,
+        f"{OUT}/resources/cancer_hotspots.tsv",
     shell:
-        "curl -fSs '{params.url}' -o {output.xls} && "
         "python -c \""
         "import pandas as pd; "
-        "df = pd.read_excel('{output.xls}'); "
-        "df.to_csv('{output.tsv}', sep='\\t', index=False)"
+        "df = pd.read_excel('{input}'); "
+        "df.to_csv('{output}', sep='\\t', index=False)"
         "\""
 
 
@@ -518,7 +541,7 @@ rule download_gdc_pon:
 rule atlas_to_oc_input:
     """Convert atlas.tsv unique variants to OpenCravat tab-separated input format."""
     input:
-        f"{OUT}/atlas.tsv",
+        f"{OUT}/atlas.germline_unfiltered.tsv",
     output:
         f"{OUT}/oc_input.tsv",
     run:
@@ -541,7 +564,7 @@ rule run_opencravat:
     input:
         f"{OUT}/oc_input.tsv",
     output:
-        f"{OUT}/oc_output/oc_input.variant.tsv",
+        f"{OUT}/oc_output/oc_input.tsv.sqlite",
     params:
         out_dir=f"{OUT}/oc_output",
         modules=" ".join(str(v) for k, v in _OC_MODULES.items()
@@ -561,14 +584,16 @@ def _pon_inputs():
 rule germline_filter:
     """Apply germline filter to the collated atlas and produce filtered outputs."""
     input:
-        atlas=f"{OUT}/atlas.tsv",
-        oc_output=f"{OUT}/oc_output/oc_input.variant.tsv",
+        atlas=f"{OUT}/atlas.germline_unfiltered.tsv",
+        oc_output=f"{OUT}/oc_output/oc_input.tsv.sqlite",
         hotspots=f"{OUT}/resources/cancer_hotspots.tsv",
         pons=_pon_inputs(),
+        parquet_per_sample=f"{OUT}/atlas.germline_unfiltered.per_sample.parquet",
     output:
-        tsv=f"{OUT}/atlas.germline_filtered.tsv",
-        parquet_oncotree=f"{OUT}/atlas.germline_filtered.oncotree.parquet",
-        parquet_study=f"{OUT}/atlas.germline_filtered.study.parquet",
+        tsv=f"{OUT}/atlas.tsv",
+        parquet_oncotree=f"{OUT}/atlas.oncotree.parquet",
+        parquet_study=f"{OUT}/atlas.study.parquet",
+        parquet_per_sample=f"{OUT}/atlas.per_sample.parquet",
         stats=f"{OUT}/germline_filter_stats.json",
     params:
         af_threshold=_AF_THRESHOLD,
@@ -583,4 +608,6 @@ rule germline_filter:
         " --output {output.tsv}"
         " --parquet-oncotree {output.parquet_oncotree}"
         " --parquet-study {output.parquet_study}"
+        " --parquet-per-sample-in {input.parquet_per_sample}"
+        " --parquet-per-sample {output.parquet_per_sample}"
         " --stats {output.stats}"

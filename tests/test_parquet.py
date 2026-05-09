@@ -7,6 +7,7 @@ import pytest
 
 from cancer_mutation_atlas.collate import collate, load_studies
 from cancer_mutation_atlas.io import (
+    filter_parquet_per_sample,
     write_parquet_oncotree,
     write_parquet_per_sample,
     write_parquet_study,
@@ -17,7 +18,7 @@ from cancer_mutation_atlas.model import SampleRow
 @pytest.fixture()
 def basic_collate(basic_test_dir: Path):
     itc, mutations = load_studies(basic_test_dir / "manifest.json")
-    rows, _, _, sample_rows = collate(itc, mutations)
+    rows, _, _, sample_rows, _ = collate(itc, mutations)
     return rows, sample_rows
 
 
@@ -144,3 +145,69 @@ def test_per_sample_depth_values(tmp_path: Path) -> None:
     assert table["vaf"][1] == pytest.approx(0.1, rel=1e-5)
     assert table["alt_depth"].count(None) == 0
     assert table["total_depth"].count(None) == 0
+
+
+# ---------------------------------------------------------------------------
+# filter_parquet_per_sample
+# ---------------------------------------------------------------------------
+
+def _write_sample_parquet(path: Path, rows: list[SampleRow]) -> None:
+    write_parquet_per_sample(path, rows)
+
+
+def test_filter_parquet_per_sample_keeps_retained(tmp_path: Path) -> None:
+    rows = [
+        SampleRow("chr7", 140753336, "A", "T", "SA001", "LUAD", "StudyA", 10, 50, 0.2),
+        SampleRow("chr12", 25245347, "C", "T", "SA001", "LUAD", "StudyA", 5, 40, 0.125),
+        SampleRow("chr17", 7674220, "G", "A", "SA002", "LUAD", "StudyA", 3, 30, 0.1),
+    ]
+    src = tmp_path / "unfiltered.parquet"
+    dst = tmp_path / "filtered.parquet"
+    _write_sample_parquet(src, rows)
+
+    retained = {("chr7", 140753336, "A", "T"), ("chr17", 7674220, "G", "A")}
+    n = filter_parquet_per_sample(src, dst, retained)
+
+    table = pq.read_table(dst).to_pydict()
+    assert n == 2
+    assert len(table["contig"]) == 2
+    assert set(table["contig"]) == {"chr7", "chr17"}
+    assert ("chr12", 25245347, "C", "T") not in set(
+        zip(table["contig"], table["start"], table["ref"], table["alt"])
+    )
+
+
+def test_filter_parquet_per_sample_empty_retained(tmp_path: Path) -> None:
+    rows = [SampleRow("chr7", 140753336, "A", "T", "SA001", "LUAD", "StudyA", None, None, None)]
+    src = tmp_path / "unfiltered.parquet"
+    dst = tmp_path / "filtered.parquet"
+    _write_sample_parquet(src, rows)
+
+    n = filter_parquet_per_sample(src, dst, set())
+    assert n == 0
+    assert len(pq.read_table(dst)) == 0
+
+
+def test_filter_parquet_per_sample_preserves_schema(tmp_path: Path) -> None:
+    rows = [SampleRow("chr7", 140753336, "A", "T", "SA001", "LUAD", "StudyA", 10, 50, 0.2)]
+    src = tmp_path / "unfiltered.parquet"
+    dst = tmp_path / "filtered.parquet"
+    _write_sample_parquet(src, rows)
+
+    filter_parquet_per_sample(src, dst, {("chr7", 140753336, "A", "T")})
+    assert set(pq.read_table(dst).schema.names) == PER_SAMPLE_COLUMNS
+
+
+def test_filter_parquet_per_sample_multiple_samples_same_variant(tmp_path: Path) -> None:
+    """All sample rows for a retained variant are kept."""
+    rows = [
+        SampleRow("chr7", 140753336, "A", "T", "SA001", "LUAD", "StudyA", 10, 50, 0.2),
+        SampleRow("chr7", 140753336, "A", "T", "SA002", "LUAD", "StudyA", 8, 45, 0.18),
+        SampleRow("chr12", 25245347, "C", "T", "SA001", "LUAD", "StudyA", 5, 40, 0.125),
+    ]
+    src = tmp_path / "unfiltered.parquet"
+    dst = tmp_path / "filtered.parquet"
+    _write_sample_parquet(src, rows)
+
+    n = filter_parquet_per_sample(src, dst, {("chr7", 140753336, "A", "T")})
+    assert n == 2  # both SA001 and SA002 rows for chr7 are retained

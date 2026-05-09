@@ -12,13 +12,15 @@ from typing import Any, Iterable
 
 from cancer_mutation_atlas.io import read_coverage, read_manifest, read_mutations, read_samples
 from cancer_mutation_atlas.model import (
-    CollateStats,
+    AtlasStats,
+    CollateDropoutStats,
     CoverageIndex,
     Interval,
     Mutation,
     OutputRow,
     PanelStats,
     Sample,
+    SampleCoverageRecord,
     SampleRow,
     SampleVariantDistribution,
     StudyStats,
@@ -219,11 +221,13 @@ def _add_panelled_study(
 def collate(
     itc: CoverageIndex,
     mutations: list[Mutation],
-) -> tuple[list[OutputRow], list[UncoveredVariant], CollateStats, list[SampleRow]]:
+) -> tuple[list[OutputRow], list[UncoveredVariant], CollateDropoutStats, list[SampleRow], list[SampleCoverageRecord]]:
     """Aggregate mutations into output rows.
 
     Returns:
-        (rows, uncovered, stats, sample_rows) where rows are sorted by genomic coordinate.
+        (rows, uncovered, dropout_stats, sample_rows, sample_coverage)
+        where rows are sorted by genomic coordinate and sample_coverage
+        provides per-sample coverage metadata for post-filter stats computation.
     """
     # --- Pre-pass: per-study counts from raw mutations -----------------------
     study_mutation_records: dict[str, int] = defaultdict(int)
@@ -337,7 +341,7 @@ def collate(
             study_sample_counts=[study_total[s] for s in study_labels],
         ))
 
-    # --- Build CollateStats ---------------------------------------------------
+    # --- Build CollateDropoutStats and SampleCoverageRecord list -------------
     oncotree_sample_counts: dict[str, int] = defaultdict(int)
     missing_oncotree: dict[str, int] = defaultdict(int)
     for info in itc.sample_metadata.values():
@@ -346,41 +350,32 @@ def collate(
         else:
             missing_oncotree[info.study] += 1
 
-    oncotree_covered_variant_counts: dict[str, int] = defaultdict(int)
-    for row in rows:
-        for t in row.oncotree_types:
-            oncotree_covered_variant_counts[t] += 1
-
     study_sample_totals: dict[str, int] = defaultdict(int)
     for info in itc.sample_metadata.values():
         study_sample_totals[info.study] += 1
 
     coverage_bp = itc.coverage_bp_by_study()
-
     sample_bp = itc.coverage_bp_per_sample()
-    study_sample_tmbs: dict[str, list[float]] = defaultdict(list)
-    panel_sample_tmbs: dict[tuple[str, str], list[float]] = defaultdict(list)
+
+    # Track which samples fall below the minimum TMB coverage threshold.
+    # This is a function of panel size only, independent of variant counts.
     study_below_tmb: dict[str, int] = defaultdict(int)
     panel_below_tmb: dict[tuple[str, str], int] = defaultdict(int)
     for sid, info in itc.sample_metadata.items():
         bp = sample_bp.get(sid, 0)
         panel_label = itc.sample_panel_label(sid)
-        if bp >= _MIN_TMB_COVERAGE_BP:
-            tmb = sample_covered_count.get(sid, 0) / (bp / 1_000_000)
-            study_sample_tmbs[info.study].append(tmb)
-            if panel_label is not None:
-                panel_sample_tmbs[(info.study, panel_label)].append(tmb)
-        else:
+        if bp < _MIN_TMB_COVERAGE_BP:
             study_below_tmb[info.study] += 1
             if panel_label is not None:
                 panel_below_tmb[(info.study, panel_label)] += 1
 
+    # Panel metadata (n_samples, coverage_bp, below-TMB count; no TMB distributions yet)
     study_panels: dict[str, dict[str, PanelStats]] = defaultdict(dict)
     for study, label, n_samples, cov_bp in itc.panel_group_info():
         study_panels[study][label] = PanelStats(
             n_samples=n_samples,
             coverage_bp=cov_bp,
-            tmb_per_mb=_tmb_distribution(panel_sample_tmbs.get((study, label), [])),
+            tmb_per_mb=None,   # computed post-filter in compute_atlas_stats
             samples_below_min_tmb_coverage=panel_below_tmb.get((study, label), 0),
         )
 
@@ -401,30 +396,150 @@ def collate(
             unique_variants=len(study_all_variants.get(study_name, set())),
             covered_unique_variants=len(covered_v),
             coverage_bp=coverage_bp.get(study_name, 0),
-            variant_types=_compute_variant_types((v.ref, v.alt) for v in covered_v),
-            tmb_per_mb=_tmb_distribution(study_sample_tmbs.get(study_name, [])),
+            # variant_types / tmb_per_mb intentionally absent — computed post-filter
             panels=study_panels.get(study_name, {}),
             mutations_with_bad_read_data=study_bad_read_counts.get(study_name, 0),
         )
 
-    # Distribution of covered variants per sample (all registered samples)
-    all_counts = [sample_covered_count.get(sid, 0) for sid in itc.sample_metadata]
-    dist = _sample_variant_distribution(all_counts)
+    dropout_stats = CollateDropoutStats(
+        per_study=per_study,
+        unknown_samples_in_mutations=len(unknown_sample_ids),
+        unknown_mutation_records=unknown_mutation_records,
+        samples_missing_oncotree=dict(missing_oncotree),
+        samples_below_min_tmb_coverage=dict(study_below_tmb),
+        total_unique_variants=len(variant_carriers),
+        covered_unique_variants=len(rows),
+        uncovered_unique_variants=len(uncovered),
+        uncovered_carrier_mismatch=uncovered_carrier_mismatch,
+        oncotree_sample_counts=dict(sorted(oncotree_sample_counts.items())),
+    )
 
+    sample_coverage = [
+        SampleCoverageRecord(
+            sample_id=sid,
+            study=info.study,
+            panel=itc.sample_panel_label(sid),
+            oncotree=info.oncotree,
+            coverage_bp=sample_bp.get(sid, 0),
+        )
+        for sid, info in itc.sample_metadata.items()
+    ]
+
+    return rows, uncovered, dropout_stats, sample_rows, sample_coverage
+
+
+# ---------------------------------------------------------------------------
+# Post-filter atlas statistics
+# ---------------------------------------------------------------------------
+
+def _row_to_entry(row: OutputRow, carrier_count: int, covered_samples: int) -> TopVariantEntry:
+    return TopVariantEntry(
+        contig=row.contig,
+        start=row.start,
+        ref=row.ref,
+        alt=row.alt,
+        carrier_count=carrier_count,
+        covered_samples=covered_samples,
+        fraction=carrier_count / covered_samples,
+    )
+
+
+def compute_atlas_stats(
+    rows: list[OutputRow],
+    sample_coverage: list[SampleCoverageRecord],
+    sample_variant_counts: dict[str, int],
+    oncotree_sample_counts: dict[str, int],
+    samples_below_min_tmb_coverage: dict[str, int],
+) -> AtlasStats:
+    """Compute post-filter atlas quality statistics.
+
+    Args:
+        rows: Germline-filtered OutputRows from the final atlas.
+        sample_coverage: Per-sample coverage records produced during collation.
+        sample_variant_counts: Dict mapping sample_id → number of covered variants
+            in the filtered atlas.  Typically built from atlas.per_sample.parquet.
+        oncotree_sample_counts: Dict mapping oncotree code → registered sample count.
+            Passed through from CollateDropoutStats (doesn't change with filtering).
+        samples_below_min_tmb_coverage: Per-study count of samples excluded from
+            TMB due to insufficient panel coverage.  Passed through from
+            CollateDropoutStats (depends only on panel size, not variant counts).
+
+    Returns:
+        AtlasStats with all variant quality metrics computed from filtered rows.
+    """
+    # --- Variant types (global) ----------------------------------------------
     global_vtype = _compute_variant_types((r.ref, r.alt) for r in rows)
 
-    # --- Top variants: global and per top-N oncotree types -------------------
-    def _row_to_entry(row: OutputRow, carrier_count: int, covered_samples: int) -> TopVariantEntry:
-        return TopVariantEntry(
-            contig=row.contig,
-            start=row.start,
-            ref=row.ref,
-            alt=row.alt,
-            carrier_count=carrier_count,
-            covered_samples=covered_samples,
-            fraction=carrier_count / covered_samples,
+    # --- Oncotree covered variant counts -------------------------------------
+    oncotree_covered_variant_counts: dict[str, int] = defaultdict(int)
+    for row in rows:
+        for t in row.oncotree_types:
+            oncotree_covered_variant_counts[t] += 1
+
+    # --- Per-study variant stats ---------------------------------------------
+    study_covered_variants: dict[str, set[tuple[str, int, str, str]]] = defaultdict(set)
+    for row in rows:
+        for study in row.studies:
+            study_covered_variants[study].add((row.contig, row.start, row.ref, row.alt))
+
+    # --- TMB per study and per panel from filtered variant counts ------------
+    study_tmb_values: dict[str, list[float]] = defaultdict(list)
+    panel_tmb_values: dict[tuple[str, str], list[float]] = defaultdict(list)
+
+    # Build panel → (n_samples, coverage_bp, below_tmb_count) from sample_coverage
+    panel_n_samples: dict[tuple[str, str], int] = defaultdict(int)
+    panel_coverage_bp: dict[tuple[str, str], int] = {}
+    panel_below_count: dict[tuple[str, str], int] = defaultdict(int)
+
+    for rec in sample_coverage:
+        bp = rec.coverage_bp
+        if rec.panel is not None:
+            key = (rec.study, rec.panel)
+            panel_n_samples[key] += 1
+            panel_coverage_bp[key] = bp   # same for all samples in a panel
+            if bp < _MIN_TMB_COVERAGE_BP:
+                panel_below_count[key] += 1
+        if bp >= _MIN_TMB_COVERAGE_BP:
+            tmb = sample_variant_counts.get(rec.sample_id, 0) / (bp / 1_000_000)
+            study_tmb_values[rec.study].append(tmb)
+            if rec.panel is not None:
+                panel_tmb_values[(rec.study, rec.panel)].append(tmb)
+
+    # Build PanelStats with post-filter TMB
+    study_panels: dict[str, dict[str, PanelStats]] = defaultdict(dict)
+    for (study, panel), n in panel_n_samples.items():
+        study_panels[study][panel] = PanelStats(
+            n_samples=n,
+            coverage_bp=panel_coverage_bp.get((study, panel), 0),
+            tmb_per_mb=_tmb_distribution(panel_tmb_values.get((study, panel), [])),
+            samples_below_min_tmb_coverage=panel_below_count.get((study, panel), 0),
         )
 
+    # Collect all study names seen in either rows or sample_coverage
+    all_study_names = set(study_covered_variants) | {rec.study for rec in sample_coverage}
+    per_study: dict[str, StudyStats] = {}
+    for study_name in sorted(all_study_names):
+        covered_v = study_covered_variants.get(study_name, set())
+        per_study[study_name] = StudyStats(
+            total_samples=0,          # not used from AtlasStats (comes from dropout)
+            samples_with_any_mutation=0,
+            samples_with_covered_mutation=0,
+            total_mutation_records=0,
+            unique_variants=0,
+            covered_unique_variants=len(covered_v),
+            coverage_bp=0,            # not used from AtlasStats (comes from dropout)
+            variant_types=_compute_variant_types(
+                (v[2], v[3]) for v in covered_v  # (ref, alt) from key tuple
+            ),
+            tmb_per_mb=_tmb_distribution(study_tmb_values.get(study_name, [])),
+            panels=study_panels.get(study_name, {}),
+        )
+
+    # --- Per-sample variant distribution (post-filter) -----------------------
+    all_counts = [sample_variant_counts.get(rec.sample_id, 0) for rec in sample_coverage]
+    dist = _sample_variant_distribution(all_counts)
+
+    # --- Top variants: global and per top-N oncotree types -------------------
     top_variants = [
         _row_to_entry(r, sum(r.study_variant_counts), sum(r.study_sample_counts))
         for r in heapq.nlargest(
@@ -433,7 +548,6 @@ def collate(
             key=lambda r: _wilson_lower(sum(r.study_variant_counts), sum(r.study_sample_counts)),
         )
     ]
-
     top_variants_count = [
         _row_to_entry(r, sum(r.study_variant_counts), sum(r.study_sample_counts))
         for r in heapq.nlargest(
@@ -443,7 +557,6 @@ def collate(
         )
     ]
 
-    # All oncotree types with enough samples, sorted by descending sample count
     top_oncotree = sorted(
         (t for t in oncotree_sample_counts if oncotree_sample_counts[t] > _MIN_ONCOTREE_SAMPLES),
         key=lambda t: oncotree_sample_counts[t],
@@ -451,7 +564,6 @@ def collate(
     )
     top_oncotree_set = set(top_oncotree)
 
-    # Collect (wilson_lower, carrier_count, covered_samples, row) per oncotree type
     oncotree_candidates: dict[str, list[tuple[float, int, int, OutputRow]]] = defaultdict(list)
     for row in rows:
         for t, vc, sc in zip(row.oncotree_types, row.oncotree_variant_counts, row.oncotree_sample_counts):
@@ -465,8 +577,6 @@ def collate(
         ]
         for t in top_oncotree
     }
-
-    # Same pool, independently ranked by raw carrier count
     top_variants_by_oncotree_count: dict[str, list[TopVariantEntry]] = {
         t: [
             _row_to_entry(row, vc, sc)
@@ -475,16 +585,8 @@ def collate(
         for t in top_oncotree
     }
 
-    stats = CollateStats(
+    return AtlasStats(
         per_study=per_study,
-        unknown_samples_in_mutations=len(unknown_sample_ids),
-        unknown_mutation_records=unknown_mutation_records,
-        samples_missing_oncotree=dict(missing_oncotree),
-        samples_below_min_tmb_coverage=dict(study_below_tmb),
-        total_unique_variants=len(variant_carriers),
-        covered_unique_variants=len(rows),
-        uncovered_unique_variants=len(uncovered),
-        uncovered_carrier_mismatch=uncovered_carrier_mismatch,
         oncotree_sample_counts=dict(sorted(oncotree_sample_counts.items())),
         oncotree_covered_variant_counts=dict(sorted(oncotree_covered_variant_counts.items())),
         variant_types=global_vtype,
@@ -493,6 +595,7 @@ def collate(
         top_variants_count=top_variants_count,
         top_variants_by_oncotree=top_variants_by_oncotree,
         top_variants_by_oncotree_count=top_variants_by_oncotree_count,
+        total_unique_variants=len(rows),
+        covered_unique_variants=len(rows),
+        samples_below_min_tmb_coverage=dict(samples_below_min_tmb_coverage),
     )
-
-    return rows, uncovered, stats, sample_rows

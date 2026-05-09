@@ -5,8 +5,30 @@ from pathlib import Path
 
 import pytest
 
-from cancer_mutation_atlas.collate import _add_panelled_study, _tmb_distribution, _wilson_lower, collate
+from collections import Counter
+
+from cancer_mutation_atlas.collate import (
+    _add_panelled_study,
+    _tmb_distribution,
+    _wilson_lower,
+    collate,
+    compute_atlas_stats,
+)
 from cancer_mutation_atlas.model import Interval, CoverageIndex, Mutation, Sample
+
+
+def _collate_with_atlas_stats(itc, mutations):
+    """Helper: run collate + compute_atlas_stats, return (rows, uncovered, dropout_stats, atlas_stats)."""
+    rows, uncovered, dropout_stats, sample_rows, sample_coverage = collate(itc, mutations)
+    sample_variant_counts = Counter(r.sample for r in sample_rows)
+    atlas_stats = compute_atlas_stats(
+        rows=rows,
+        sample_coverage=sample_coverage,
+        sample_variant_counts=sample_variant_counts,
+        oncotree_sample_counts=dropout_stats.oncotree_sample_counts,
+        samples_below_min_tmb_coverage=dropout_stats.samples_below_min_tmb_coverage,
+    )
+    return rows, uncovered, dropout_stats, atlas_stats
 
 
 def test_collate_single_variant() -> None:
@@ -215,8 +237,8 @@ def test_collate_stats_tmb_computed() -> None:
         Mutation("chr1", 800_000, "G", "C", "S1"),
         Mutation("chr1", 500_000, "A", "T", "S2"),
     ]
-    _, _, stats, _ = collate(itc, mutations)
-    tmb = stats.per_study["Study1"].tmb_per_mb
+    _, _, _, atlas_stats = _collate_with_atlas_stats(itc, mutations)
+    tmb = atlas_stats.per_study["Study1"].tmb_per_mb
     assert tmb is not None
     assert tmb.n_samples == 2
     assert tmb.min == pytest.approx(1.0)
@@ -244,8 +266,8 @@ def test_collate_stats_tmb_uses_per_sample_panel_size() -> None:
         Mutation("chr1", 500_000, "A", "T", "A1"),
         Mutation("chr1", 500_000, "A", "T", "B1"),
     ]
-    _, _, stats, _ = collate(itc, mutations)
-    tmb = stats.per_study["Study1"].tmb_per_mb
+    _, _, _, atlas_stats = _collate_with_atlas_stats(itc, mutations)
+    tmb = atlas_stats.per_study["Study1"].tmb_per_mb
     assert tmb is not None
     assert tmb.min == pytest.approx(0.5)
     assert tmb.max == pytest.approx(1.0)
@@ -258,8 +280,8 @@ def test_collate_stats_tmb_none_when_no_coverage_bp() -> None:
         intervals=[],  # no coverage → coverage_bp == 0 → no TMB
     )
     mutations = [Mutation("chr1", 500, "A", "T", "S1")]
-    _, _, stats, _ = collate(itc, mutations)
-    assert stats.per_study["Study1"].tmb_per_mb is None
+    _, _, _, atlas_stats = _collate_with_atlas_stats(itc, mutations)
+    assert atlas_stats.per_study["Study1"].tmb_per_mb is None
 
 
 # --- Top-variant Wilson sort order ------------------------------------------
@@ -279,9 +301,9 @@ def test_top_variants_wilson_sort_deprioritizes_small_n() -> None:
         [Mutation("chr1", 50_000, "A", "T", f"A{i}") for i in range(100)]  # 100/200
         + [Mutation("chr2", 50_000, "G", "C", "B1")]                        # 1/1
     )
-    _, _, stats, _ = collate(itc, mutations)
+    _, _, _, atlas_stats = _collate_with_atlas_stats(itc, mutations)
 
-    assert len(stats.top_variants) == 2
+    assert len(atlas_stats.top_variants) == 2
     # chr1 (100/200, Wilson lower ≈ 0.43) should outrank chr2 (1/1, Wilson lower ≈ 0.21).
-    assert stats.top_variants[0].contig == "chr1"
-    assert stats.top_variants[1].contig == "chr2"
+    assert atlas_stats.top_variants[0].contig == "chr1"
+    assert atlas_stats.top_variants[1].contig == "chr2"

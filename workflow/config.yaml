@@ -19,8 +19,8 @@ germline_filter:
   af_threshold: 0.0004
 
   # Cancer Hotspots allele-level rescue.
-  # v2 hotspots TSV from cancerhotspots.org.
-  cancer_hotspots_url: "https://www.cancerhotspots.org/files/hotspots_v2.xls"
+  # Path to hotspots_v2.xls, relative to base_dir.
+  cancer_hotspots_xls: "tools/hotspots_v2.xls"
 
   # GATK best-practices Panel of Normals (hg38, publicly accessible via HTTPS).
   gatk_pon_url: "https://storage.googleapis.com/gatk-best-practices/somatic-hg38/1000g_pon.hg38.vcf.gz"

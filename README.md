@@ -172,15 +172,16 @@ not appear in two different studies.
 
 ### Atlas TSV (`atlas.tsv`)
 
-The primary output is a TSV file with one row per variant and the columns
-described in [Data Type Definition](#data-type-definition).
+The primary output is a germline-filtered TSV file with one row per variant and the columns
+described in [Data Type Definition](#data-type-definition). The pre-filter atlas is also
+retained as `atlas.germline_unfiltered.tsv`.
 
 ### Parquet outputs
 
 Three parquet files are produced alongside the TSV for downstream analysis
 in Python, R, or SQL (e.g. DuckDB). All use snappy compression.
 
-**`atlas.oncotree.parquet`** — one row per variant × OncoTree type:
+**`atlas.oncotree.parquet`** — germline-filtered, one row per variant × OncoTree type:
 
 | column | type | description |
 |---|---|---|
@@ -193,10 +194,12 @@ in Python, R, or SQL (e.g. DuckDB). All use snappy compression.
 | sample_count | int32 | samples covered at this position |
 | frequency | float32 | variant_count / sample_count |
 
-**`atlas.study.parquet`** — one row per variant × study, same columns as
+**`atlas.study.parquet`** — germline-filtered, one row per variant × study, same columns as
 above with `study` in place of `oncotree_type`.
 
-**`atlas.per_sample.parquet`** — one row per variant × sample observation:
+**`atlas.per_sample.parquet`** — germline-filtered, one row per variant × sample observation:
+
+**`atlas.germline_unfiltered.per_sample.parquet`** — pre-filter equivalent of the above.
 
 | column | type | description |
 |---|---|---|
@@ -224,10 +227,12 @@ flowchart LR
   C[Coverage Files] --> I[Coverage Index]
   S[Sample Files] --> I
   I --> P
-  P --> O[atlas.tsv]
-  P --> Q1[atlas.oncotree.parquet]
-  P --> Q2[atlas.study.parquet]
-  P --> Q3[atlas.per_sample.parquet]
+  P --> O[atlas.germline_unfiltered.tsv]
+  P --> Q3[atlas.germline_unfiltered.per_sample.parquet]
+  O --> GF{Germline Filter}
+  GF --> O2[atlas.tsv]
+  GF --> Q1[atlas.oncotree.parquet]
+  GF --> Q2[atlas.study.parquet]
 ```
 
 Mutation files are concatenated together, grouped by genomic

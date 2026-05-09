@@ -208,10 +208,26 @@ class TopVariantEntry:
 
 
 @dataclass
-class CollateStats:
-    """QC statistics for a collation run."""
+class SampleCoverageRecord:
+    """Per-sample coverage metadata emitted by collation for post-filter stats."""
 
-    per_study: dict[str, StudyStats]
+    sample_id: str
+    study: str
+    panel: str | None   # None for non-panelled studies
+    oncotree: str
+    coverage_bp: int
+
+
+@dataclass
+class CollateDropoutStats:
+    """Attrition/dropout statistics produced at collation time (pre-filter).
+
+    Contains sample counts, coverage metadata, and collation-time dropout
+    counts.  Variant quality metrics (TMB, top variants, variant types) are
+    intentionally absent — those belong in AtlasStats, computed post-filter.
+    """
+
+    per_study: dict[str, StudyStats]   # variant_types / tmb_per_mb fields unused here
     unknown_samples_in_mutations: int
     unknown_mutation_records: int
     samples_missing_oncotree: dict[str, int]
@@ -221,6 +237,18 @@ class CollateStats:
     uncovered_unique_variants: int
     uncovered_carrier_mismatch: int
     oncotree_sample_counts: dict[str, int]
+
+
+@dataclass
+class AtlasStats:
+    """Content statistics computed from the final germline-filtered atlas.
+
+    All variant quality metrics (TMB, top variants, variant types) reflect
+    the post-germline-filter state of the atlas.
+    """
+
+    per_study: dict[str, StudyStats]  # covered_unique_variants, variant_types, tmb_per_mb, panels
+    oncotree_sample_counts: dict[str, int]   # duplicated from dropout for self-contained rendering
     oncotree_covered_variant_counts: dict[str, int]
     variant_types: VariantTypeStats
     covered_variants_per_sample: SampleVariantDistribution
@@ -228,6 +256,9 @@ class CollateStats:
     top_variants_count: list[TopVariantEntry]
     top_variants_by_oncotree: dict[str, list[TopVariantEntry]]
     top_variants_by_oncotree_count: dict[str, list[TopVariantEntry]]
+    total_unique_variants: int
+    covered_unique_variants: int
+    samples_below_min_tmb_coverage: dict[str, int]
 
 
 @dataclass

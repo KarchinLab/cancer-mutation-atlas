@@ -10,9 +10,9 @@ Pipeline:
   4. Panel of Normals filter: variants in GDC or GATK PoN are removed with no
      rescue.
 
-OpenCravat output is parsed from the tab-separated text output file produced by
-``oc run -t text``.  Column names follow the pattern ``<module>__<field>``.
-The exact module names and AF field names are configurable via the caller
+OpenCravat output is read from the SQLite database produced by ``oc run``.
+Each annotator module has its own table; the ``variant`` table holds coordinates.
+The exact module names and AF column names are configurable via the caller
 (passed through from workflow/config.yaml).
 """
 
@@ -108,100 +108,119 @@ def load_pon_vcf(path: Path) -> frozenset[VariantKey]:
 
 @dataclass
 class _OcModuleConfig:
-    """Mapping from logical role → OC module name + AF column suffix."""
+    """Mapping from logical role → OC module name + AF column name.
+
+    Column names must match those in the OC SQLite ``variant`` table, which
+    uses the ``<module>__<field>`` convention for all annotator columns.
+    """
 
     gnomad4_module: str = "gnomad4"
-    gnomad4_af_field: str = "af_nfe"         # non-cancer AF; adjust if module uses different name
-    gnomad4_non_cancer_field: str = "af_nfe"  # same default; override when module exposes non_cancer_af
+    gnomad4_non_cancer_field: str = "af_nfe"      # non-Finnish European non-cancer AF
     alfa_module: str = "alfa"
-    alfa_af_field: str = "total_af"
+    alfa_af_field: str = "total_freq"             # OC column: alfa__total_freq
     regeneron_module: str = "regeneron"
-    regeneron_af_field: str = "af"
+    regeneron_af_field: str = "ALL_AF"            # OC column: regeneron__ALL_AF
     aou_module: str = "allofus250k"
-    aou_af_field: str = "af"
+    aou_af_field: str = "gvs_all_af"             # OC column: allofus250k__gvs_all_af
     esp6500_module: str = "esp6500"
-    esp6500_af_field: str = "af"
+    esp6500_af_field: str = "ea_pop_af"           # OC column: esp6500__ea_pop_af (EA; no global AF)
     thousandgenomes_module: str = "thousandgenomes"
-    thousandgenomes_af_field: str = "af"
+    thousandgenomes_af_field: str = "af"          # OC column: thousandgenomes__af
 
 
 def parse_oc_output(
-    oc_output_path: Path,
+    oc_sqlite_path: Path,
     module_config: _OcModuleConfig | None = None,
 ) -> dict[VariantKey, dict[str, float | None]]:
-    """Parse OpenCravat text output into a per-variant AF dict.
+    """Parse OpenCravat SQLite output into a per-variant AF dict.
+
+    Reads the ``*.sqlite`` database produced by ``oc run``.  Each annotator
+    module has its own table; the ``variant`` table holds coordinates.  Tables
+    or columns that are absent (e.g. because an annotator errored) are treated
+    as if all AF values are None.
 
     Args:
-        oc_output_path: Path to the ``*.variant.tsv`` (or ``.tsv``) produced by
-            ``oc run -t text``.
+        oc_sqlite_path: Path to the ``*.sqlite`` produced by ``oc run``.
         module_config: Module/field name overrides.  Uses defaults when None.
 
     Returns:
         Dict mapping (chrom, pos, ref, alt) → {role: AF_or_None}.
         Role keys: "gnomad4", "alfa", "regeneron", "aou", "esp6500", "thousandgenomes".
     """
+    import sqlite3
+
     cfg = module_config or _OcModuleConfig()
 
-    # Build the column header → role mapping.
-    # OC text output uses header names like "<module>__<field>" (two underscores).
-    col_map = {
-        f"{cfg.gnomad4_module}__{cfg.gnomad4_non_cancer_field}": "gnomad4",
-        f"{cfg.alfa_module}__{cfg.alfa_af_field}": "alfa",
-        f"{cfg.regeneron_module}__{cfg.regeneron_af_field}": "regeneron",
-        f"{cfg.aou_module}__{cfg.aou_af_field}": "aou",
-        f"{cfg.esp6500_module}__{cfg.esp6500_af_field}": "esp6500",
-        f"{cfg.thousandgenomes_module}__{cfg.thousandgenomes_af_field}": "thousandgenomes",
-    }
+    module_roles = [
+        (cfg.gnomad4_module, cfg.gnomad4_non_cancer_field, "gnomad4"),
+        (cfg.alfa_module, cfg.alfa_af_field, "alfa"),
+        (cfg.regeneron_module, cfg.regeneron_af_field, "regeneron"),
+        (cfg.aou_module, cfg.aou_af_field, "aou"),
+        (cfg.esp6500_module, cfg.esp6500_af_field, "esp6500"),
+        (cfg.thousandgenomes_module, cfg.thousandgenomes_af_field, "thousandgenomes"),
+    ]
 
     result: dict[VariantKey, dict[str, float | None]] = {}
 
-    with open(oc_output_path, newline="") as fh:
-        for line in fh:
-            if line.startswith("#"):
-                continue
-            break  # first non-comment line will be read by DictReader below
-        # Re-open so DictReader sees the header
-    with open(oc_output_path, newline="") as fh:
-        # Skip comment lines (OC prefixes metadata with #)
-        for line in fh:
-            if not line.startswith("#"):
-                header_line = line
-                break
-        else:
-            return result
+    with sqlite3.connect(oc_sqlite_path) as conn:
+        conn.row_factory = sqlite3.Row
 
-        # Reconstruct a readable stream from here
-        import io
-        remaining = header_line + fh.read()
+        # All annotator data lives in a single flat ``variant`` table.
+        # Coordinate columns use the ``base__`` prefix; annotator columns use
+        # ``<module>__<field>``.  Discover what's actually present.
+        existing_cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(variant)")
+        }
 
-    reader = csv.DictReader(io.StringIO(remaining), delimiter="\t")
-    for row in reader:
-        chrom = row.get("Chrom", row.get("chrom", ""))
-        if not chrom.startswith("chr"):
-            chrom = f"chr{chrom}"
-        try:
-            pos = int(row.get("Position", row.get("position", 0)))
-        except ValueError:
-            continue
-        ref = row.get("Ref_Base", row.get("ref_base", row.get("Ref", "")))
-        alt = row.get("Alt_Base", row.get("alt_base", row.get("Alt", "")))
-        if not (chrom and pos and ref and alt):
-            continue
+        # Use original_input__ columns for coordinates so indel keys match the
+        # atlas VCF representation (base__ columns are OC-normalised and strip
+        # the anchor base, shifting position by 1).
+        selects = [
+            '"original_input__chrom"',
+            '"original_input__pos"',
+            '"original_input__ref_base"',
+            '"original_input__alt_base"',
+        ]
+        roles: list[str] = []
 
-        afs: dict[str, float | None] = {}
-        for col, role in col_map.items():
-            raw = row.get(col)
-            if raw is None or raw == "" or raw == ".":
-                afs[role] = None
+        for module, field, role in module_roles:
+            col = f"{module}__{field}"
+            if col in existing_cols:
+                selects.append(f'"{col}" AS {role}_af')
             else:
+                logger.warning(
+                    "Column '%s' not found in OC variant table — annotator may have errored",
+                    col,
+                )
+                selects.append(f"NULL AS {role}_af")
+            roles.append(role)
+
+        query = f"SELECT {', '.join(selects)} FROM variant"
+
+        for row in conn.execute(query):
+            chrom = row["original_input__chrom"] or ""
+            if not chrom.startswith("chr"):
+                chrom = f"chr{chrom}"
+            try:
+                pos = int(row["original_input__pos"])
+            except (TypeError, ValueError):
+                continue
+            ref = row["original_input__ref_base"] or ""
+            alt = row["original_input__alt_base"] or ""
+            if not (chrom and pos and ref and alt):
+                continue
+
+            afs: dict[str, float | None] = {}
+            for role in roles:
+                val = row[f"{role}_af"]
                 try:
-                    afs[role] = float(raw)
-                except ValueError:
+                    afs[role] = float(val) if val is not None else None
+                except (TypeError, ValueError):
                     afs[role] = None
 
-        result[(chrom, pos, ref, alt)] = afs
+            result[(chrom, pos, ref, alt)] = afs
 
-    logger.info("Parsed OC annotations for %d variants from %s", len(result), oc_output_path)
+    logger.info("Parsed OC annotations for %d variants from %s", len(result), oc_sqlite_path)
     return result
 
 

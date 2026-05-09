@@ -24,6 +24,7 @@ The base directory should have downloads in this structure:
 │   └── gdc_manifest.REBC.txt
 └── tools
     ├── hg19ToHg38.over.chain.gz
+    ├── hotspots_v2.xls
     └── liftOver
 ```
 
@@ -40,6 +41,10 @@ chmod +x tools/liftOver
 # Chain file
 wget https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz -P tools/
 ```
+
+`tools/hotspots_v2.xls` must be obtained manually from
+[cancerhotspots.org](https://www.cancerhotspots.org/files/hotspots_v2.xls) and placed in
+the `tools/` directory before running the workflow.
 
 ## Running the workflow
 
@@ -63,10 +68,14 @@ All outputs are written to `prepared/` (configurable via `config.yaml`):
 
 | File | Description |
 |---|---|
-| `atlas.tsv` | Main atlas: one row per variant with per-oncotree and per-study counts |
-| `atlas.oncotree.parquet` | One row per variant × OncoTree type with frequency |
-| `atlas.study.parquet` | One row per variant × study with frequency |
-| `atlas.per_sample.parquet` | One row per variant × sample with depth and VAF (nullable) |
+| `atlas.tsv` | Germline-filtered atlas: one row per variant with per-oncotree and per-study counts |
+| `atlas.oncotree.parquet` | Germline-filtered: one row per variant × OncoTree type with frequency |
+| `atlas.study.parquet` | Germline-filtered: one row per variant × study with frequency |
+| `atlas.per_sample.parquet` | Germline-filtered: one row per variant × sample with depth and VAF (nullable) |
+| `atlas.germline_unfiltered.tsv` | Pre-filter atlas (all somatic calls before germline removal) |
+| `atlas.germline_unfiltered.oncotree.parquet` | Pre-filter: one row per variant × OncoTree type |
+| `atlas.germline_unfiltered.study.parquet` | Pre-filter: one row per variant × study |
+| `atlas.germline_unfiltered.per_sample.parquet` | Pre-filter: one row per variant × sample with depth and VAF (nullable) |
 | `exploration.ipynb` | Executed exploration notebook |
 | `exploration.html` | HTML render of the exploration notebook |
 | `qc_report.html` | QC report with per-study statistics and liftover summary |
