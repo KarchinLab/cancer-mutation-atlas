@@ -468,7 +468,7 @@ rule collate:
         " --parquet-per-sample {output.parquet_per_sample}"
 
 
-rule exploration_notebook:
+rule report_exploration_notebook:
     """Copy, execute, and render the exploration notebook to HTML."""
     input:
         template=workflow.source_path("notebooks/exploration.ipynb"),
@@ -484,7 +484,7 @@ rule exploration_notebook:
         "--ExecutePreprocessor.cwd=$(dirname {output.notebook})"
 
 
-rule compute_atlas_stats:
+rule stats_atlas:
     """Compute post-filter atlas statistics (TMB, top variants, variant types) from the germline-filtered atlas."""
     input:
         atlas=f"{OUT}/atlas.tsv",
@@ -502,7 +502,7 @@ rule compute_atlas_stats:
         " --output {output}"
 
 
-rule report:
+rule report_main:
     """Generate the HTML QC report from collation dropout stats, atlas stats, and liftover stats."""
     input:
         dropout_stats=f"{OUT}/collate_dropout.json",
@@ -528,7 +528,7 @@ rule report:
 # Germline filtering
 # ===========================================================================
 
-rule convert_cancer_hotspots:
+rule annot_cancer_hotspots:
     """Convert Cancer Hotspots v2 XLS from tools/ to TSV."""
     input:
         _HOTSPOTS_XLS,
@@ -542,7 +542,7 @@ rule convert_cancer_hotspots:
         "\""
 
 
-rule download_gatk_pon:
+rule annot_gatk_pon:
     """Download GATK best-practices Panel of Normals for hg38."""
     output:
         f"{OUT}/resources/gatk_pon.vcf.gz",
@@ -570,7 +570,7 @@ rule download_gdc_pon:
         shell(f"curl -fSs '{{params.url}}' -o {{output}}")
 
 
-rule atlas_to_oc_input:
+rule annot_oc_input:
     """Convert atlas.tsv unique variants to OpenCravat tab-separated input format."""
     input:
         f"{OUT}/atlas.germline_unfiltered.tsv",
@@ -591,7 +591,7 @@ rule atlas_to_oc_input:
         oc.to_csv(output[0], sep="\t", index=False, header=False)
 
 
-rule run_opencravat:
+rule annot_opencravat:
     """Annotate atlas variants with population frequency databases via OpenCravat."""
     input:
         f"{OUT}/oc_input.tsv",
