@@ -626,7 +626,7 @@ rule germline_opencravat:
         "{OC_BIN} run {input} -l hg38 -d {params.out_dir} -t text -a {params.modules}"
 
 
-def germline_pon_inputs():
+def _pon_inputs():
     """Return the list of PoN inputs depending on whether GDC PoN URL is set."""
     inputs = [f"{OUT}/resources/gatk_pon.vcf.gz"]
     if _GDC_PON_URL:
