@@ -21,17 +21,19 @@ SCRIPTS = Path(workflow.basedir).parent / "scripts"
 # ---------------------------------------------------------------------------
 configfile: "config.yaml"
 
-BASE           = config["base_dir"]
-LIFTOVER_BIN   = f"{BASE}/{config['liftover_bin']}"
-LIFTOVER_CHAIN = f"{BASE}/{config['liftover_chain']}"
-OC_BIN         = f"{BASE}/{config['oc_bin']}"
+BASE             = config["base_dir"]
+LIFTOVER_BIN     = f"{BASE}/{config['liftover_bin']}"
+LIFTOVER_CHAIN   = f"{BASE}/{config['liftover_chain']}"
+REFERENCE_FASTA  = f"{BASE}/{config['reference_fasta']}"
+OC_BIN           = f"{BASE}/{config['oc_bin']}"
 
 GENIE_DIR      = f"{BASE}/data/AACR_genie"
 REBC_DATA_DIR  = f"{BASE}/data/REBC"
 MANIFEST_DIR   = f"{BASE}/Manifests"
-METADATA_DIR   = f"{BASE}/Metadata"
 
 OUT = "prepared"
+
+METADATA_DIR   = f"{OUT}/metadata"
 
 GF = config.get("germline_filter", {})
 _GDC_PON_URL  = GF.get("gdc_pon_url")
@@ -45,11 +47,8 @@ _OC_MODULES   = GF.get("oc_modules", {})
 # ---------------------------------------------------------------------------
 rule all:
     input:
-        f"{OUT}/atlas.germline_unfiltered.tsv",
-        f"{OUT}/atlas.tsv",
-        f"{OUT}/atlas_stats.json",
         f"{OUT}/qc_report.html",
-        f"{OUT}/AACR_genie/liftover_stats.json",
+        f"{OUT}/atlas_stats.json",
         f"{OUT}/exploration.html",
 
 
@@ -74,6 +73,7 @@ rule oncotree:
 rule genie_mutations_hg19:
     """Extract mutation data from GENIE MAF into a BED for liftOver (0-based).
     Extra columns (ref, alt, sample, depth) are passed through liftOver unchanged."""
+    group: "genie"
     input:
         maf=f"{GENIE_DIR}/data_mutations_extended.txt",
     output:
@@ -96,6 +96,7 @@ rule genie_mutations_hg19:
 
 rule genie_liftover_mutations:
     """Lift mutation positions from hg19 to hg38."""
+    group: "genie"
     input:
         bed=f"{OUT}/AACR_genie/mutations_hg19.bed",
         chain=LIFTOVER_CHAIN,
@@ -108,10 +109,11 @@ rule genie_liftover_mutations:
 
 rule genie_mutations_tsv:
     """Convert lifted BED to CMA mutations.tsv (1-based, hg38)."""
+    group: "genie"
     input:
         bed=f"{OUT}/AACR_genie/mutations_hg38.bed",
     output:
-        f"{OUT}/AACR_genie/mutations.tsv",
+        temp(f"{OUT}/AACR_genie/mutations_unvalidated.tsv"),
     run:
         df = pd.read_csv(
             input.bed, sep="\t", header=None,
@@ -124,11 +126,26 @@ rule genie_mutations_tsv:
         )
 
 
+rule genie_validate_refs:
+    """Validate ref alleles against hg38 FASTA after liftover; RC-fix or drop mismatches."""
+    group: "genie"
+    input:
+        tsv=f"{OUT}/AACR_genie/mutations_unvalidated.tsv",
+        fasta=REFERENCE_FASTA,
+    output:
+        tsv=f"{OUT}/AACR_genie/mutations.tsv",
+        stats=f"{OUT}/AACR_genie/ref_validation_stats.json",
+    shell:
+        "cma validate-refs --input {input.tsv} --fasta {input.fasta}"
+        " --output {output.tsv} --stats {output.stats} --study AACR_genie"
+
+
 # --- Coverage: filter includeInPanel, chr-prefix, liftover -----------------
 
 rule genie_coverage_hg19:
     """Convert GENIE genomic_information.txt to BED4 (chrom, start0, end,
     panel) filtered to includeInPanel == True."""
+    group: "genie"
     input:
         f"{GENIE_DIR}/genomic_information.txt",
     output:
@@ -147,6 +164,7 @@ rule genie_coverage_hg19:
 rule genie_liftover_coverage:
     """Lift coverage intervals from hg19 to hg38.
     liftOver preserves the 4th column (panel name) in BED4."""
+    group: "genie"
     input:
         bed=f"{OUT}/AACR_genie/coverage_hg19.bed",
         chain=LIFTOVER_CHAIN,
@@ -159,6 +177,7 @@ rule genie_liftover_coverage:
 
 rule genie_liftover_stats:
     """Compute per-panel bp before/after liftover from hg19 BED and unmapped BED."""
+    group: "genie"
     input:
         before=f"{OUT}/AACR_genie/coverage_hg19.bed",
         unmapped=f"{OUT}/AACR_genie/coverage_unmapped.bed",
@@ -219,6 +238,7 @@ rule genie_liftover_stats:
 
 rule genie_samples:
     """Convert GENIE clinical sample file to CMA samples.tsv with panel."""
+    group: "genie"
     input:
         f"{GENIE_DIR}/data_clinical_sample.txt",
     output:
@@ -241,6 +261,7 @@ rule genie_samples:
 
 rule rebc_metadata:
     """Query GDC API for file metadata and map disease types to OncoTree."""
+    group: "rebc"
     input:
         manifest=f"{MANIFEST_DIR}/gdc_manifest.REBC.txt",
         mapping=ancient(f"{workflow.basedir}/oncotree_mapping.REBC.csv"),
@@ -255,12 +276,13 @@ rule rebc_metadata:
 
 rule rebc_mutect2_list:
     """Filter metadata to GATK4 MuTect2 raw somatic mutation rows (header preserved)."""
+    group: "rebc"
     input:
         f"{METADATA_DIR}/metadata.REBC.txt",
     output:
         f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
     shell:
-        r"""awk -F, 'NR==1 || ($3 == "GATK4 MuTect2" && $4 == "Annotated Somatic Mutation")' {input} > {output}"""
+        r"""awk -F, 'NR==1 || ($3 == "GATK4 MuTect2" && $4 == "Raw Simple Somatic Mutation")' {input} > {output}"""
 
 
 # --- Mutations: run cma vcf2mutations on downloaded VCFs -------------------
@@ -273,10 +295,11 @@ rule rebc_mutations:
     VCFs carry an aliquot-level ##tumor_sample= barcode that would otherwise
     mismatch and cause every REBC mutation to be counted as unknown.
     """
+    group: "rebc"
     input:
         csv=f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
     output:
-        f"{OUT}/REBC/mutations.tsv",
+        temp(f"{OUT}/REBC/mutations_unvalidated.tsv"),
     run:
         import csv as _csv
         import sys as _sys
@@ -287,7 +310,7 @@ rule rebc_mutations:
         if df.empty:
             raise ValueError(
                 f"No GATK4 MuTect2 / Raw Simple Somatic Mutation rows found in "
-                f"{METADATA_DIR}/metadata.REBC.txt — check workflow_type and data_type values"
+                f"{METADATA_DIR}/metadata.REBC.txt - check workflow_type and data_type values"
             )
 
         with open(output[0], "w", newline="") as out_f:
@@ -304,10 +327,25 @@ rule rebc_mutations:
                     print(f"WARNING: skipping {vcf_path}: {e}", file=_sys.stderr)
 
 
+rule rebc_validate_refs:
+    """Validate ref alleles for REBC MuTect2 calls against hg38 FASTA."""
+    group: "rebc"
+    input:
+        tsv=f"{OUT}/REBC/mutations_unvalidated.tsv",
+        fasta=REFERENCE_FASTA,
+    output:
+        tsv=f"{OUT}/REBC/mutations.tsv",
+        stats=f"{OUT}/REBC/ref_validation_stats.json",
+    shell:
+        "cma validate-refs --input {input.tsv} --fasta {input.fasta}"
+        " --output {output.tsv} --stats {output.stats} --study REBC"
+
+
 # --- Samples: derive from metadata ----------------------------------------
 
 rule rebc_samples:
     """Build CMA samples.tsv from metadata (one row per unique submitter_id)."""
+    group: "rebc"
     input:
         f"{METADATA_DIR}/metadata.REBC.txt",
     output:
@@ -326,6 +364,7 @@ rule rebc_samples:
 
 rule rebc_coverage:
     """WGS coverage BED: hg38 autosomes + X/Y minus UCSC assembly gap regions."""
+    group: "rebc"
     output:
         f"{OUT}/REBC/coverage.bed",
     run:
@@ -379,8 +418,9 @@ rule rebc_coverage:
 # Manifest: tie all studies together
 # ===========================================================================
 
-rule manifest:
+rule cma_manifest:
     """Generate the CMA manifest.json pointing at all prepared study files."""
+    group: "collate"
     input:
         # AACR-GENIE
         f"{OUT}/AACR_genie/mutations.tsv",
@@ -419,8 +459,9 @@ rule manifest:
             f.write("\n")
 
 
-rule collate:
+rule cma_collate:
     """Run CMA collation across all studies to produce the final atlas TSV, dropout stats, and parquet tables."""
+    group: "collate"
     input:
         f"{OUT}/manifest.json",
     output:
@@ -440,8 +481,9 @@ rule collate:
         " --parquet-per-sample {output.parquet_per_sample}"
 
 
-rule exploration_notebook:
+rule report_exploration_notebook:
     """Copy, execute, and render the exploration notebook to HTML."""
+    group: "report"
     input:
         template=workflow.source_path("notebooks/exploration.ipynb"),
         parquet_per_sample=f"{OUT}/atlas.per_sample.parquet",
@@ -456,8 +498,9 @@ rule exploration_notebook:
         "--ExecutePreprocessor.cwd=$(dirname {output.notebook})"
 
 
-rule compute_atlas_stats:
+rule report_atlas_stats:
     """Compute post-filter atlas statistics (TMB, top variants, variant types) from the germline-filtered atlas."""
+    group: "report"
     input:
         atlas=f"{OUT}/atlas.tsv",
         parquet_per_sample=f"{OUT}/atlas.per_sample.parquet",
@@ -474,12 +517,15 @@ rule compute_atlas_stats:
         " --output {output}"
 
 
-rule report:
+rule report_main:
     """Generate the HTML QC report from collation dropout stats, atlas stats, and liftover stats."""
+    group: "report"
     input:
         dropout_stats=f"{OUT}/collate_dropout.json",
         atlas_stats=f"{OUT}/atlas_stats.json",
         liftover_genie=f"{OUT}/AACR_genie/liftover_stats.json",
+        ref_val_genie=f"{OUT}/AACR_genie/ref_validation_stats.json",
+        ref_val_rebc=f"{OUT}/REBC/ref_validation_stats.json",
         germline_stats=f"{OUT}/germline_filter_stats.json",
     output:
         f"{OUT}/qc_report.html",
@@ -488,6 +534,8 @@ rule report:
         " --dropout-stats {input.dropout_stats}"
         " --atlas-stats {input.atlas_stats}"
         " --liftover-stats {input.liftover_genie}"
+        " --ref-validation-stats {input.ref_val_genie}"
+        " --ref-validation-stats {input.ref_val_rebc}"
         " --germline-filter-stats {input.germline_stats}"
         " --output {output}"
 
@@ -496,8 +544,9 @@ rule report:
 # Germline filtering
 # ===========================================================================
 
-rule convert_cancer_hotspots:
+rule germline_cancer_hotspots:
     """Convert Cancer Hotspots v2 XLS from tools/ to TSV."""
+    group: "germline"
     input:
         _HOTSPOTS_XLS,
     output:
@@ -510,8 +559,9 @@ rule convert_cancer_hotspots:
         "\""
 
 
-rule download_gatk_pon:
+rule germline_gatk_pon:
     """Download GATK best-practices Panel of Normals for hg38."""
+    group: "germline"
     output:
         f"{OUT}/resources/gatk_pon.vcf.gz",
     params:
@@ -520,11 +570,12 @@ rule download_gatk_pon:
         "curl -fSs '{params.url}' -o {output}"
 
 
-rule download_gdc_pon:
+rule germline_download_gdc_pon:
     """Download GDC Panel of Normals.
 
     Set germline_filter.gdc_pon_url in config.yaml before running.
     """
+    group: "germline"
     output:
         f"{OUT}/resources/gdc_pon.vcf.gz",
     params:
@@ -538,8 +589,9 @@ rule download_gdc_pon:
         shell(f"curl -fSs '{{params.url}}' -o {{output}}")
 
 
-rule atlas_to_oc_input:
+rule germline_oc_input:
     """Convert atlas.tsv unique variants to OpenCravat tab-separated input format."""
+    group: "germline"
     input:
         f"{OUT}/atlas.germline_unfiltered.tsv",
     output:
@@ -559,8 +611,9 @@ rule atlas_to_oc_input:
         oc.to_csv(output[0], sep="\t", index=False, header=False)
 
 
-rule run_opencravat:
+rule germline_opencravat:
     """Annotate atlas variants with population frequency databases via OpenCravat."""
+    group: "germline"
     input:
         f"{OUT}/oc_input.tsv",
     output:
@@ -583,6 +636,7 @@ def _pon_inputs():
 
 rule germline_filter:
     """Apply germline filter to the collated atlas and produce filtered outputs."""
+    group: "germline"
     input:
         atlas=f"{OUT}/atlas.germline_unfiltered.tsv",
         oc_output=f"{OUT}/oc_output/oc_input.tsv.sqlite",

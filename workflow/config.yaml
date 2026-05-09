@@ -7,6 +7,7 @@ base_dir: "../../.."
 # Relative to base_dir.
 liftover_bin: "tools/liftOver"
 liftover_chain: "tools/hg19ToHg38.over.chain.gz"
+reference_fasta: "tools/hg38.fa"
 
 # OpenCravat binary.  Relative to base_dir (or an absolute path).
 oc_bin: "OC/oc/bin/oc"

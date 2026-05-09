@@ -7,7 +7,15 @@ from pathlib import Path
 
 import plotly.graph_objects as go
 
-from cancer_mutation_atlas.model import AtlasStats, CollateDropoutStats, GermlineFilterStats, LiftoverStats, PanelLiftoverStats, TopVariantEntry
+from cancer_mutation_atlas.model import (
+    AtlasStats,
+    CollateDropoutStats,
+    GermlineFilterStats,
+    LiftoverStats,
+    PanelLiftoverStats,
+    RefValidationStats,
+    TopVariantEntry,
+)
 
 _Z95 = 1.96
 _BLUE = "#2563eb"
@@ -329,7 +337,37 @@ def _tmb_figure(atlas_stats: AtlasStats) -> go.Figure | None:
 _NA = '<span class="na">—</span>'
 
 
-def _data_quality_section(dropout_stats: CollateDropoutStats) -> str:
+def _ref_validation_table(ref_val: list[RefValidationStats]) -> str:
+    """HTML table summarising ref-allele validation results per study."""
+    rows = ""
+    for s in sorted(ref_val, key=lambda x: x.study):
+        total = s.kept + s.rc_fixed + s.dropped
+        dropped_cell = (
+            f'<b style="color:#dc2626">{s.dropped:,}</b>' if s.dropped else "—"
+        )
+        rows += (
+            f"<tr><td>{s.study}</td>"
+            f"<td>{total:,}</td>"
+            f"<td>{s.kept:,}</td>"
+            f"<td>{s.rc_fixed:,}</td>"
+            f"<td>{dropped_cell}</td></tr>\n"
+        )
+    return (
+        "<h3>Ref-allele validation after liftover</h3>"
+        "<table><thead><tr>"
+        + _th("Study")
+        + _th("Total variants", "col_rv_total")
+        + _th("Kept (ref matched)", "col_rv_kept")
+        + _th("RC-fixed (rev-comp matched)", "col_rv_rc_fixed")
+        + _th("Dropped (no match)", "col_rv_dropped")
+        + f"</tr></thead><tbody>{rows}</tbody></table>"
+    )
+
+
+def _data_quality_section(
+    dropout_stats: CollateDropoutStats,
+    ref_validation_stats: list[RefValidationStats] | None = None,
+) -> str:
     """Build the Data Quality section body (collation-time attrition, pre-filter)."""
     # Global dropout cards
     cards = (
@@ -379,7 +417,8 @@ def _data_quality_section(dropout_stats: CollateDropoutStats) -> str:
         + f"</tr></thead><tbody>{rows}</tbody></table>"
     )
 
-    return cards + table
+    ref_val_html = _ref_validation_table(ref_validation_stats) if ref_validation_stats else ""
+    return cards + table + ref_val_html
 
 
 def _studies_table(dropout_stats: CollateDropoutStats, atlas_stats: AtlasStats) -> str:
@@ -594,6 +633,7 @@ def generate_report(
     atlas_stats: AtlasStats,
     output_path: Path,
     liftover_stats: list[LiftoverStats] | None = None,
+    ref_validation_stats: list[RefValidationStats] | None = None,
     germline_filter_stats: GermlineFilterStats | None = None,
 ) -> None:
     """Write a self-contained HTML QC report to output_path."""
@@ -769,7 +809,12 @@ function cmaShowCt(val) {
 
     sections = (
         _sec("summary", "Summary", cards, "sec_summary")
-        + _sec("data-quality", "Data Quality", _data_quality_section(dropout_stats), "sec_data_quality")
+        + _sec(
+            "data-quality",
+            "Data Quality",
+            _data_quality_section(dropout_stats, ref_validation_stats),
+            "sec_data_quality",
+        )
         + _sec("studies", "Studies", studies_body, "sec_studies")
         + _sec("variant-types", "Variant Types", vtype_body, "sec_variant_types")
         + _sec("oncotree", "Oncotree Distribution", _div(fig_onco), "sec_oncotree")

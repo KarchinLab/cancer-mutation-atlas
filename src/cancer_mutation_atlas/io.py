@@ -20,6 +20,7 @@ from cancer_mutation_atlas.model import (
     OutputRow,
     PanelLiftoverStats,
     PanelStats,
+    RefValidationStats,
     Sample,
     SampleCoverageRecord,
     SampleRow,
@@ -209,6 +210,19 @@ def read_liftover_stats(path: Path) -> LiftoverStats:
         total_bp_lost=d["total_bp_lost"],
         total_pct_lost=d["total_pct_lost"],
     )
+
+
+def write_ref_validation_stats(path: Path, stats: RefValidationStats) -> None:
+    """Write RefValidationStats as a formatted JSON file."""
+    with open(path, "w") as f:
+        json.dump(dataclasses.asdict(stats), f, indent=2)
+        f.write("\n")
+
+
+def read_ref_validation_stats(path: Path) -> RefValidationStats:
+    """Read a RefValidationStats object from a JSON file."""
+    with open(path) as f:
+        return RefValidationStats(**json.load(f))
 
 
 def _tmb_from_dict(d: dict | None) -> TmbDistribution | None:

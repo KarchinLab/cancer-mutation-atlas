@@ -168,6 +168,16 @@ class LiftoverStats:
 
 
 @dataclass
+class RefValidationStats:
+    """Ref-allele validation counts after liftover."""
+
+    study: str
+    kept: int      # ref already matched hg38
+    rc_fixed: int  # revcomp(ref) matched; both ref and alt were flipped
+    dropped: int   # neither matched; variant excluded
+
+
+@dataclass
 class PanelStats:
     """Coverage and TMB statistics for one panel within a panelled study."""
 

@@ -13,14 +13,14 @@ dependencies = ["pyarrow"]
 cma = "cancer_mutation_atlas.cli:main"
 
 [project.optional-dependencies]
-workflow = ["snakemake", "pandas", "requests", "nbconvert", "jupyter", "matplotlib", "numpy", "xlrd"]
+workflow = ["snakemake", "pulp<=2.7.0", "pandas", "pyfaidx", "requests", "nbconvert", "jupyter", "matplotlib", "numpy", "xlrd"]
 report = [
     "plotly>=6.7.0",
 ]
 
 [dependency-groups]
-dev = ["pytest", "ruff", "pyright", "plotly>=6.7.0"]
-workflow = ["snakemake", "pandas", "requests", "nbconvert", "jupyter", "matplotlib", "numpy", "xlrd"]
+dev = ["pytest", "ruff", "pyright", "plotly>=6.7.0", "pandas", "pyfaidx"]
+workflow = ["snakemake", "pulp<=2.7.0", "pandas", "pyfaidx", "requests", "nbconvert", "jupyter", "matplotlib", "numpy", "xlrd"]
 
 [build-system]
 requires = ["hatchling"]
