@@ -24,6 +24,8 @@ The base directory should have downloads in this structure:
 │   └── gdc_manifest.REBC.txt
 └── tools
     ├── hg19ToHg38.over.chain.gz
+    ├── hg38.fa
+    ├── hg38.fa.fai
     ├── hotspots_v2.xls
     └── liftOver
 ```
@@ -31,20 +33,38 @@ The base directory should have downloads in this structure:
 The directory `scripts/gdc_download` has sbatch scripts for performing the GDC
 downloads. Note that these often must be repeated.
 
-To install the tools, do the following:
+To install the tools, run the provided bootstrap script (requires `wget` and `samtools`):
 
 ```bash
-# Binary (Linux x86_64)
+bash workflow/bootstrap_tools.sh
+```
+
+Or install each tool manually:
+
+```bash
+# liftOver binary (Linux x86_64)
 wget https://hgdownload.soe.ucsc.edu/admin/exe/linux.x86_64/liftOver -P tools/
 chmod +x tools/liftOver
 
-# Chain file
+# hg19→hg38 chain file
 wget https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz -P tools/
+
+# hg38 reference FASTA — canonical chromosomes (chr1–22, X, Y, M); ~825 MB compressed, ~3.1 GB uncompressed
+# Requires samtools to build the .fai index afterwards.
+wget https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.fa.gz -P tools/
+gunzip tools/hg38.fa.gz
+samtools faidx tools/hg38.fa
 ```
 
-`tools/hotspots_v2.xls` must be obtained manually from
-[cancerhotspots.org](https://www.cancerhotspots.org/files/hotspots_v2.xls) and placed in
-the `tools/` directory before running the workflow.
+`tools/hotspots_v2.xls` can be fetched with:
+
+```bash
+wget https://www.cancerhotspots.org/files/hotspots_v2.xls -P tools/
+```
+
+If the server rejects the automated download, visit
+[cancerhotspots.org/files/hotspots_v2.xls](https://www.cancerhotspots.org/files/hotspots_v2.xls)
+in a browser and save the file to `tools/hotspots_v2.xls` manually.
 
 ## Running the workflow
 
