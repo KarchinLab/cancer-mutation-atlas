@@ -154,7 +154,6 @@ def parse_mutect2_vcf(
 
                 # Split multi-allelic ALTs
                 alts = alt_str.split(",")
-                any_alt_passed = False
                 for alt_idx_0based, alt in enumerate(alts):
                     alt_idx_1based = alt_idx_0based + 1
                     if alt_idx_1based not in alt_indices:
@@ -175,7 +174,6 @@ def parse_mutect2_vcf(
                             continue
 
                     variants.append((Variant(chrom, pos, ref, alt), alt_depth, total_depth))
-                    any_alt_passed = True
 
             except Exception:
                 n_malformed += 1
