@@ -19,7 +19,7 @@ report = [
 ]
 
 [dependency-groups]
-dev = ["pytest", "ruff", "pyright", "plotly>=6.7.0", "pandas", "pyfaidx"]
+dev = ["pytest", "pytest-cov", "ruff", "pyright", "plotly>=6.7.0", "pandas", "pyfaidx"]
 workflow = ["snakemake", "pulp<=2.7.0", "pandas", "pyfaidx", "requests", "nbconvert", "jupyter", "matplotlib", "numpy", "xlrd"]
 
 [build-system]
@@ -28,6 +28,15 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "--cov --cov-report=term-missing"
+
+[tool.coverage.run]
+source = ["cancer_mutation_atlas"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
 
 [tool.pyright]
 venvPath = "."

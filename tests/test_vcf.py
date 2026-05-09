@@ -129,3 +129,31 @@ def test_vcfs_to_mutations_output(vcf_path: Path, tmp_path: Path) -> None:
         fields = line.split("\t")
         assert len(fields) == 7
         assert fields[4] == "TUMOR_01"
+
+
+def test_vcfs_to_mutations_returns_drop_counts(vcf_path: Path, tmp_path: Path) -> None:
+    """vcfs_to_mutations returns a dict of per-reason drop counts aggregated across files."""
+    output = tmp_path / "mutations.tsv"
+    counts = vcfs_to_mutations([vcf_path], output, min_tumor_ad=3)
+
+    assert set(counts) == {"vcf_filter", "normal_not_ref", "tumor_ref", "low_alt_depth", "malformed", "vcf_parse_error"}
+    # The test VCF has 1 germline-filtered, 1 normal non-ref, 1 tumor ref, >=1 low AD
+    assert counts["vcf_filter"] == 1
+    assert counts["normal_not_ref"] == 1
+    assert counts["tumor_ref"] == 1
+    assert counts["low_alt_depth"] >= 1
+    assert counts["vcf_parse_error"] == 0
+
+
+def test_vcfs_to_mutations_on_vcf_error_warn(vcf_path: Path, tmp_path: Path) -> None:
+    """on_vcf_error='warn' skips unreadable VCFs and records them under vcf_parse_error."""
+    bad_path = tmp_path / "nonexistent.vcf"
+    output = tmp_path / "mutations.tsv"
+    counts = vcfs_to_mutations(
+        [vcf_path, bad_path], output, min_tumor_ad=3, on_vcf_error="warn"
+    )
+
+    assert counts["vcf_parse_error"] == 1
+    # The good VCF's variants are still written
+    lines = output.read_text().splitlines()
+    assert len(lines) > 1  # header + at least one data row

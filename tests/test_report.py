@@ -10,7 +10,7 @@ from cancer_mutation_atlas.io import (
     write_atlas_stats,
     write_dropout_stats,
 )
-from cancer_mutation_atlas.model import CoverageIndex, Interval, Mutation, Sample
+from cancer_mutation_atlas.model import CoverageIndex, Interval, Mutation, Sample, StudyPrepStats
 from cancer_mutation_atlas.report import generate_report
 
 
@@ -58,8 +58,32 @@ def test_generate_report_contains_all_sections(tmp_path: Path) -> None:
     out = tmp_path / "report.html"
     generate_report(*_make_stats(), out)
     html = out.read_text()
-    for section_id in ("summary", "studies", "variant-types", "oncotree", "top-variants", "top-by-type"):
+    for section_id in (
+        "terminology", "summary", "attrition",
+        "studies", "variant-types", "oncotree", "top-variants", "top-by-type",
+    ):
         assert f'id="{section_id}"' in html, f"Missing section: {section_id}"
+
+
+def test_generate_report_with_prep_stats(tmp_path: Path) -> None:
+    """prep_stats causes terminology, attrition, and prep-detail sections to appear."""
+    out = tmp_path / "report.html"
+    ps = StudyPrepStats(
+        study="Study1",
+        input_mutation_records=500,
+        output_mutation_records=450,
+        dropped_mutation_records={"liftover_unmapped": 50},
+        input_samples=20,
+        output_samples=18,
+        dropped_samples={"no_vcf": 2},
+    )
+    generate_report(*_make_stats(), out, prep_stats=[ps])
+    html = out.read_text()
+    assert 'id="terminology"' in html
+    assert 'id="attrition"' in html
+    assert 'id="prep-detail"' in html
+    assert "liftover unmapped" in html
+    assert "no vcf" in html
 
 
 def test_generate_report_includes_plotly_cdn(tmp_path: Path) -> None:
