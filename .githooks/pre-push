@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "[ pre-push ] ruff..."
+uv run ruff check src/ tests/
+
+echo "[ pre-push ] pytest..."
+uv run pytest -q
+
+echo "[ pre-push ] all checks passed."

@@ -303,6 +303,10 @@ Future improvements:
 - Variant annotation columns (e.g. variant classification, gene/transcript,
   HGVS notation).
 
+## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup instructions, coding conventions, and the PR workflow.
+
 ## Citations
 
 [^1]: Kundra et al 2021 [OncoTree: A Cancer Classification System for Precision Oncology](https://ascopubs.org/doi/10.1200/CCI.20.00108) JCO Clin Cancer Inform.
