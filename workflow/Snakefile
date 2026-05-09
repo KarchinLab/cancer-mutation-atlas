@@ -30,9 +30,10 @@ OC_BIN           = f"{BASE}/{config['oc_bin']}"
 GENIE_DIR      = f"{BASE}/data/AACR_genie"
 REBC_DATA_DIR  = f"{BASE}/data/REBC"
 MANIFEST_DIR   = f"{BASE}/Manifests"
-METADATA_DIR   = f"{BASE}/Metadata"
 
 OUT = "prepared"
+
+METADATA_DIR   = f"{OUT}/metadata"
 
 GF = config.get("germline_filter", {})
 _GDC_PON_URL  = GF.get("gdc_pon_url")
