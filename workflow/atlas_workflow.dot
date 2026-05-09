@@ -3,10 +3,17 @@ digraph snakemake_dag {
     node [shape=box, style=rounded, fontname="Helvetica", fontsize=10, penwidth=2];
     edge [penwidth=2, color=grey, fontname="Helvetica"];
 
-    0  [label = "all",      color = "0.63 0.6 0.85", style="rounded"];
-    1  [label = "collate",  color = "0.47 0.6 0.85", style="rounded"];
-    2  [label = "manifest", color = "0.16 0.6 0.85", style="rounded"];
-    14 [label = "report",   color = "0.51 0.6 0.85", style="rounded"];
+    0  [label = "all",                    color = "0.16 0.6 0.85", style="rounded"];
+    1  [label = "collate",                color = "0.32 0.6 0.85", style="rounded"];
+    2  [label = "manifest",               color = "0.11 0.6 0.85", style="rounded"];
+    14 [label = "germline_filter",        color = "0.24 0.6 0.85", style="rounded"];
+    15 [label = "run_opencravat",         color = "0.53 0.6 0.85", style="rounded"];
+    16 [label = "atlas_to_oc_input",      color = "0.21 0.6 0.85", style="rounded"];
+    17 [label = "convert_cancer_hotspots",color = "0.40 0.6 0.85", style="rounded"];
+    18 [label = "download_gatk_pon",      color = "0.59 0.6 0.85", style="rounded"];
+    19 [label = "compute_atlas_stats",    color = "0.00 0.6 0.85", style="rounded"];
+    20 [label = "report",                 color = "0.19 0.6 0.85", style="rounded"];
+    22 [label = "exploration_notebook",   color = "0.43 0.6 0.85", style="rounded"];
 
     subgraph cluster_genie {
         label = "GENIE";
@@ -16,13 +23,13 @@ digraph snakemake_dag {
         margin = 20;
         fontname = "Helvetica Bold";
         fontsize = 14;
-        3  [label = "genie_mutations_tsv",      color = "0.55 0.6 0.85", style="rounded"];
-        4  [label = "genie_liftover_mutations", color = "0.24 0.6 0.85", style="rounded"];
-        5  [label = "genie_mutations_hg19",     color = "0.27 0.6 0.85", style="rounded"];
-        6  [label = "genie_liftover_coverage",  color = "0.08 0.6 0.85", style="rounded"];
-        7  [label = "genie_coverage_hg19",      color = "0.04 0.6 0.85", style="rounded"];
-        8  [label = "genie_samples",            color = "0.31 0.6 0.85", style="rounded"];
-        15 [label = "genie_liftover_stats",     color = "0.35 0.6 0.85", style="rounded"];
+        3  [label = "genie_mutations_tsv",      color = "0.45 0.6 0.85", style="rounded"];
+        4  [label = "genie_liftover_mutations", color = "0.05 0.6 0.85", style="rounded"];
+        5  [label = "genie_mutations_hg19",     color = "0.56 0.6 0.85", style="rounded"];
+        6  [label = "genie_liftover_coverage",  color = "0.51 0.6 0.85", style="rounded"];
+        7  [label = "genie_coverage_hg19",      color = "0.29 0.6 0.85", style="rounded"];
+        8  [label = "genie_samples",            color = "0.64 0.6 0.85", style="rounded"];
+        21 [label = "genie_liftover_stats",     color = "0.27 0.6 0.85", style="rounded"];
     }
 
     subgraph cluster_rebc {
@@ -33,16 +40,19 @@ digraph snakemake_dag {
         margin = 20;
         fontname = "Helvetica Bold";
         fontsize = 14;
-        9  [label = "rebc_mutations",    color = "0.39 0.6 0.85", style="rounded"];
-        10 [label = "rebc_mutect2_list", color = "0.12 0.6 0.85", style="rounded"];
-        11 [label = "rebc_metadata",     color = "0.43 0.6 0.85", style="rounded"];
-        12 [label = "rebc_coverage",     color = "0.20 0.6 0.85", style="rounded"];
-        13 [label = "rebc_samples",      color = "0.00 0.6 0.85", style="rounded"];
+        9  [label = "rebc_mutations",    color = "0.37 0.6 0.85", style="rounded"];
+        10 [label = "rebc_mutect2_list", color = "0.35 0.6 0.85", style="rounded"];
+        11 [label = "rebc_metadata",     color = "0.13 0.6 0.85", style="rounded"];
+        12 [label = "rebc_coverage",     color = "0.03 0.6 0.85", style="rounded"];
+        13 [label = "rebc_samples",      color = "0.48 0.6 0.85", style="rounded"];
     }
 
     1 -> 0
     14 -> 0
-    15 -> 0
+    19 -> 0
+    20 -> 0
+    21 -> 0
+    22 -> 0
     2 -> 1
     3 -> 2
     6 -> 2
@@ -58,6 +68,17 @@ digraph snakemake_dag {
     11 -> 13
     1 -> 14
     15 -> 14
-    7 -> 15
-    6 -> 15
+    17 -> 14
+    18 -> 14
+    16 -> 15
+    1 -> 16
+    14 -> 19
+    1 -> 19
+    1 -> 20
+    19 -> 20
+    21 -> 20
+    14 -> 20
+    7 -> 21
+    6 -> 21
+    14 -> 22
 }
