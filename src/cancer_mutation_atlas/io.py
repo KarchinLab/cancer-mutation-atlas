@@ -27,6 +27,7 @@ from cancer_mutation_atlas.model import (
     SampleCoverageRecord,
     SampleRow,
     SampleVariantDistribution,
+    StudyPrepStats,
     StudyStats,
     TmbDistribution,
     TopVariantEntry,
@@ -159,6 +160,28 @@ def read_output(path: Path) -> list[OutputRow]:
                 study_sample_counts=[int(x) for x in row["study_sample_counts"].split(",") if x],
             ))
     return rows
+
+
+def write_prep_stats(path: Path, stats: StudyPrepStats) -> None:
+    """Write StudyPrepStats as a formatted JSON file."""
+    with open(path, "w") as f:
+        json.dump(dataclasses.asdict(stats), f, indent=2)
+        f.write("\n")
+
+
+def read_prep_stats(path: Path) -> StudyPrepStats:
+    """Read a StudyPrepStats object from a JSON file."""
+    with open(path) as f:
+        d = json.load(f)
+    return StudyPrepStats(
+        study=d["study"],
+        input_mutation_records=d["input_mutation_records"],
+        output_mutation_records=d["output_mutation_records"],
+        dropped_mutation_records=d["dropped_mutation_records"],
+        input_samples=d["input_samples"],
+        output_samples=d["output_samples"],
+        dropped_samples=d["dropped_samples"],
+    )
 
 
 def write_germline_filter_stats(path: Path, stats: GermlineFilterStats) -> None:

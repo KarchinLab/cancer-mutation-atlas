@@ -14,6 +14,7 @@ from cancer_mutation_atlas.model import (
     LiftoverStats,
     PanelLiftoverStats,
     RefValidationStats,
+    StudyPrepStats,
     TopVariantEntry,
 )
 
@@ -165,6 +166,19 @@ _D: dict[str, str] = {
         "Per-panel coverage, TMB, and (where available) liftover statistics. "
         "Bold red values indicate potential data quality issues. "
         "Liftover % lost ≥ 5% may indicate panels that need review."
+    ),
+    "sec_attrition": (
+        "End-to-end count of what entered and left each pipeline stage. "
+        "Prep stages count <em>mutation records</em> (one per variant × sample pair, duplicates possible). "
+        "Collation and germline-filter stages count <em>unique variants</em> (one per genomic site). "
+        "See the terminology note at the top for definitions."
+    ),
+    "sec_prep_detail": (
+        "Detailed breakdown of dropped mutation records and samples at each study's prep stage."
+    ),
+    # --- Terminology ---------------------------------------------------------
+    "sec_terminology": (
+        "Definitions of terms used throughout this report."
     ),
 }
 
@@ -628,6 +642,155 @@ def _germline_filter_section(gf: GermlineFilterStats) -> str:
     return cards + table + rescued_note
 
 
+_TERMINOLOGY_HTML = """
+<dl style="display:grid;grid-template-columns:max-content 1fr;gap:.375rem 1.25rem;font-size:.875rem;margin:0">
+  <dt style="font-weight:600;color:#1e293b">Mutation record</dt>
+  <dd style="margin:0;color:#475569">
+    One row in a study's mutations file — a (variant × sample) pair.
+    The same genomic site may appear as multiple records if observed in multiple samples.
+    Used in prep-stage counts before collation deduplicates across samples.
+  </dd>
+  <dt style="font-weight:600;color:#1e293b">Unique variant</dt>
+  <dd style="margin:0;color:#475569">
+    A distinct genomic site (contig, position, ref, alt) after collation merges all
+    observations across studies and samples.  Atlas counts always refer to unique variants.
+  </dd>
+  <dt style="font-weight:600;color:#1e293b">Sample</dt>
+  <dd style="margin:0;color:#475569">
+    A single tumor specimen.  A sample is "registered" when it appears in a study's
+    samples file; "covered" when at least one of its variants falls within its panel.
+  </dd>
+  <dt style="font-weight:600;color:#1e293b">Covered</dt>
+  <dd style="margin:0;color:#475569">
+    A variant is covered when its genomic position falls within the sequencing panel of
+    at least one carrier sample.  Uncovered variants are excluded from the atlas.
+  </dd>
+</dl>
+"""
+
+
+def _fmt_drop(label: str, count: int, total: int) -> str:
+    pct = f" ({100*count/total:.1f}%)" if total else ""
+    return f"<tr><td style='padding-left:1.5rem;color:#64748b'>{label}</td><td>{count:,}{pct}</td></tr>"
+
+
+def _attrition_table(
+    prep_stats: list[StudyPrepStats],
+    dropout_stats: CollateDropoutStats,
+    germline_filter_stats: GermlineFilterStats | None,
+) -> str:
+    rows = ""
+    # --- Per-study prep stages (mutation records) ---
+    rows += (
+        "<tr style='background:#f8fafc'>"
+        "<td colspan='2' style='font-weight:600;padding:.5rem .75rem;border-top:2px solid #e2e8f0'>"
+        "Study prep stages &nbsp;<span style='font-weight:400;font-size:.75rem;color:#64748b'>"
+        "(mutation records)</span></td></tr>"
+    )
+    for ps in prep_stats:
+        rows += (
+            f"<tr><td style='font-weight:600'>{ps.study} — in</td>"
+            f"<td>{ps.input_mutation_records:,}</td></tr>"
+        )
+        for reason, count in ps.dropped_mutation_records.items():
+            rows += _fmt_drop(reason.replace("_", " "), count, ps.input_mutation_records)
+        rows += (
+            f"<tr><td style='font-weight:600'>{ps.study} — out</td>"
+            f"<td>{ps.output_mutation_records:,}</td></tr>"
+        )
+    # --- Collation (unique variants) ---
+    total_in = dropout_stats.total_unique_variants
+    rows += (
+        "<tr style='background:#f8fafc'>"
+        "<td colspan='2' style='font-weight:600;padding:.5rem .75rem;border-top:2px solid #e2e8f0'>"
+        "Collation &nbsp;<span style='font-weight:400;font-size:.75rem;color:#64748b'>"
+        "(unique variants)</span></td></tr>"
+        f"<tr><td style='font-weight:600'>Collation — in</td><td>{total_in:,}</td></tr>"
+    )
+    rows += _fmt_drop("outside panel coverage", dropout_stats.uncovered_unique_variants, total_in)
+    rows += _fmt_drop("carrier mismatch", dropout_stats.uncovered_carrier_mismatch, total_in)
+    rows += (
+        f"<tr><td style='font-weight:600'>Collation — out</td>"
+        f"<td>{dropout_stats.covered_unique_variants:,}</td></tr>"
+    )
+    # --- Germline filter (unique variants) ---
+    if germline_filter_stats is not None:
+        gf = germline_filter_stats
+        rows += (
+            "<tr style='background:#f8fafc'>"
+            "<td colspan='2' style='font-weight:600;padding:.5rem .75rem;border-top:2px solid #e2e8f0'>"
+            "Germline filter &nbsp;<span style='font-weight:400;font-size:.75rem;color:#64748b'>"
+            "(unique variants)</span></td></tr>"
+            f"<tr><td style='font-weight:600'>Germline filter — in</td><td>{gf.total_input:,}</td></tr>"
+        )
+        for label, count in [
+            ("PoN — GDC", gf.removed_pon_gdc),
+            ("PoN — GATK", gf.removed_pon_gatk),
+            ("population freq — gnomAD4", gf.removed_freq_gnomad4),
+            ("population freq — ALFA", gf.removed_freq_alfa),
+            ("population freq — Regeneron", gf.removed_freq_regeneron),
+            ("population freq — All of Us", gf.removed_freq_aou),
+            ("population freq — ESP6500", gf.removed_freq_esp6500),
+            ("population freq — 1000G", gf.removed_freq_1000g),
+        ]:
+            if count:
+                rows += _fmt_drop(label, count, gf.total_input)
+        if gf.rescued_hotspot:
+            rows += _fmt_drop("rescued by Cancer Hotspots", -gf.rescued_hotspot, gf.total_input)
+        rows += (
+            f"<tr><td style='font-weight:600'>Germline filter — out</td>"
+            f"<td>{gf.total_retained:,}</td></tr>"
+        )
+    return (
+        "<table><thead><tr><th>Stage</th><th>Count</th></tr></thead>"
+        f"<tbody>{rows}</tbody></table>"
+    )
+
+
+def _prep_detail_section(prep_stats: list[StudyPrepStats]) -> str:
+    parts = []
+    for ps in prep_stats:
+        # Mutation records breakdown
+        mut_rows = ""
+        for reason, count in ps.dropped_mutation_records.items():
+            pct = f" ({100*count/ps.input_mutation_records:.1f}%)" if ps.input_mutation_records else ""
+            mut_rows += f"<tr><td>{reason.replace('_',' ')}</td><td>{count:,}{pct}</td></tr>"
+        if not mut_rows:
+            mut_rows = "<tr><td colspan='2' class='na'>No drops recorded.</td></tr>"
+
+        sample_rows = ""
+        for reason, count in ps.dropped_samples.items():
+            pct = f" ({100*count/ps.input_samples:.1f}%)" if ps.input_samples else ""
+            sample_rows += f"<tr><td>{reason.replace('_',' ')}</td><td>{count:,}{pct}</td></tr>"
+        if not sample_rows:
+            sample_rows = "<tr><td colspan='2' class='na'>No drops recorded.</td></tr>"
+
+        parts.append(
+            f"<h3>{ps.study}</h3>"
+            '<div style="display:flex;gap:2rem;flex-wrap:wrap">'
+            "<div>"
+            "<p style='font-size:.8125rem;font-weight:600;margin:.5rem 0 .25rem'>Mutation records</p>"
+            f"<p style='font-size:.8125rem;color:#475569;margin:0 0 .5rem'>"
+            f"In: {ps.input_mutation_records:,} &rarr; Out: {ps.output_mutation_records:,} "
+            f"({ps.input_mutation_records - ps.output_mutation_records:,} dropped)</p>"
+            "<table style='min-width:260px'>"
+            "<thead><tr><th>Reason</th><th>Dropped</th></tr></thead>"
+            f"<tbody>{mut_rows}</tbody></table>"
+            "</div>"
+            "<div>"
+            "<p style='font-size:.8125rem;font-weight:600;margin:.5rem 0 .25rem'>Samples</p>"
+            f"<p style='font-size:.8125rem;color:#475569;margin:0 0 .5rem'>"
+            f"In: {ps.input_samples:,} &rarr; Out: {ps.output_samples:,} "
+            f"({ps.input_samples - ps.output_samples:,} dropped)</p>"
+            "<table style='min-width:260px'>"
+            "<thead><tr><th>Reason</th><th>Dropped</th></tr></thead>"
+            f"<tbody>{sample_rows}</tbody></table>"
+            "</div>"
+            "</div>"
+        )
+    return "".join(parts)
+
+
 def generate_report(
     dropout_stats: CollateDropoutStats,
     atlas_stats: AtlasStats,
@@ -635,6 +798,7 @@ def generate_report(
     liftover_stats: list[LiftoverStats] | None = None,
     ref_validation_stats: list[RefValidationStats] | None = None,
     germline_filter_stats: GermlineFilterStats | None = None,
+    prep_stats: list[StudyPrepStats] | None = None,
 ) -> None:
     """Write a self-contained HTML QC report to output_path."""
     total_samples = sum(s.total_samples for s in dropout_stats.per_study.values())
@@ -781,7 +945,9 @@ function cmaShowCt(val) {
 
     # Nav
     nav_items = [
+        ("terminology", "Terminology"),
         ("summary", "Summary"),
+        ("attrition", "Attrition"),
         ("data-quality", "Data Quality"),
         ("studies", "Studies"),
         ("variant-types", "Variant Types"),
@@ -796,6 +962,8 @@ function cmaShowCt(val) {
         nav_items.append(("panels", "Panels"))
     if germline_filter_stats is not None:
         nav_items.append(("germline-filter", "Germline Filter"))
+    if prep_stats:
+        nav_items.append(("prep-detail", "Prep Detail"))
     nav_html = "".join(f'<a href="#{aid}">{label}</a>' for aid, label in nav_items)
 
     # Assemble
@@ -808,7 +976,14 @@ function cmaShowCt(val) {
     studies_body = _studies_table(dropout_stats, atlas_stats)
 
     sections = (
-        _sec("summary", "Summary", cards, "sec_summary")
+        _sec("terminology", "Terminology", _TERMINOLOGY_HTML, "sec_terminology")
+        + _sec("summary", "Summary", cards, "sec_summary")
+        + _sec(
+            "attrition",
+            "Pipeline Attrition",
+            _attrition_table(prep_stats or [], dropout_stats, germline_filter_stats),
+            "sec_attrition",
+        )
         + _sec(
             "data-quality",
             "Data Quality",
@@ -839,6 +1014,13 @@ function cmaShowCt(val) {
             "Germline Filter",
             _germline_filter_section(germline_filter_stats),
             "",
+        )
+    if prep_stats:
+        sections += _sec(
+            "prep-detail",
+            "Study Prep Detail",
+            _prep_detail_section(prep_stats),
+            "sec_prep_detail",
         )
 
     timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")

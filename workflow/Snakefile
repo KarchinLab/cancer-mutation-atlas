@@ -50,6 +50,9 @@ rule all:
     input:
         f"{OUT}/qc_report.html",
         f"{OUT}/atlas_stats.json",
+        f"{OUT}/AACR_genie/liftover_stats.json",
+        f"{OUT}/AACR_genie/prep_stats.json",
+        f"{OUT}/REBC/prep_stats.json",
         f"{OUT}/exploration.html",
 
 
@@ -104,7 +107,7 @@ rule genie_liftover_mutations:
         chain=LIFTOVER_CHAIN,
     output:
         mapped=temp(f"{OUT}/AACR_genie/mutations_hg38.bed"),
-        unmapped=temp(f"{OUT}/AACR_genie/mutations_unmapped.bed"),
+        unmapped=f"{OUT}/AACR_genie/mutations_unmapped.bed",
     shell:
         "{LIFTOVER_BIN} {input.bed} {input.chain} {output.mapped} {output.unmapped}"
 
@@ -212,6 +215,46 @@ rule genie_samples:
         }).to_csv(output[0], sep="\t", index=False)
 
 
+rule genie_prep_stats:
+    """Compute GENIE prep-stage attrition: mutation records and samples in vs. out."""
+    input:
+        maf=f"{GENIE_DIR}/data_mutations_extended.txt",
+        unmapped=f"{OUT}/AACR_genie/mutations_unmapped.bed",
+        mutations_out=f"{OUT}/AACR_genie/mutations.tsv",
+        samples_in=f"{GENIE_DIR}/data_clinical_sample.txt",
+        samples_out=f"{OUT}/AACR_genie/samples.tsv",
+    output:
+        f"{OUT}/AACR_genie/prep_stats.json",
+    run:
+        from cancer_mutation_atlas.io import write_prep_stats
+        from cancer_mutation_atlas.model import StudyPrepStats
+
+        maf_df = pd.read_csv(input.maf, sep="\t", dtype=str, usecols=["Tumor_Sample_Barcode"])
+        input_records = len(maf_df)
+
+        unmapped_count = sum(
+            1 for line in open(input.unmapped)
+            if line.strip() and not line.startswith("#")
+        )
+
+        out_df = pd.read_csv(input.mutations_out, sep="\t")
+        output_records = len(out_df)
+
+        # data_clinical_sample.txt has comment lines starting with '#'
+        samples_in_df = pd.read_csv(input.samples_in, sep="\t", comment="#")
+        samples_out_df = pd.read_csv(input.samples_out, sep="\t")
+
+        write_prep_stats(output[0], StudyPrepStats(
+            study="AACR_genie",
+            input_mutation_records=input_records,
+            output_mutation_records=output_records,
+            dropped_mutation_records={"liftover_unmapped": unmapped_count},
+            input_samples=len(samples_in_df),
+            output_samples=len(samples_out_df),
+            dropped_samples={},
+        ))
+
+
 # ===========================================================================
 # Study 2: REBC (hg38 native, WGS)
 # ===========================================================================
@@ -258,8 +301,10 @@ rule rebc_mutations:
     input:
         csv=f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
     output:
-        temp(f"{OUT}/REBC/mutations_unvalidated.tsv"),
+        tsv=temp(f"{OUT}/REBC/mutations_unvalidated.tsv"),
+        vcf_drop_counts=f"{OUT}/REBC/mutations_vcf_drop_counts.json",
     run:
+        import json
         from pathlib import Path
         from cancer_mutation_atlas.vcf import vcfs_to_mutations
 
@@ -280,11 +325,15 @@ rule rebc_mutations:
             Path(f"{REBC_DATA_DIR}/{row.file_id}/{row.file_name}"): row.submitter_id
             for row in df.itertuples()
         }
-        vcfs_to_mutations(
-            vcf_paths, output[0],
+        drop_counts = vcfs_to_mutations(
+            vcf_paths, output.tsv,
             min_tumor_ad=_MIN_TUMOR_AD,
             sample_id_override=sample_id_override,
+            on_vcf_error="warn",
         )
+        with open(output.vcf_drop_counts, "w") as f:
+            json.dump(drop_counts, f, indent=2)
+            f.write("\n")
 
 
 rule rebc_validate_refs:
@@ -318,6 +367,63 @@ rule rebc_samples:
             "oncotree": samples["oncotree_code"],
             "study": "REBC",
         }).to_csv(output[0], sep="\t", index=False)
+
+
+rule rebc_prep_stats:
+    """Compute REBC prep-stage attrition: metadata filtering + VCF-level drop counts."""
+    input:
+        metadata_all=f"{METADATA_DIR}/metadata.REBC.txt",
+        metadata_mutect2=f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
+        vcf_drop_counts=f"{OUT}/REBC/mutations_vcf_drop_counts.json",
+        mutations_out=f"{OUT}/REBC/mutations.tsv",
+        samples_out=f"{OUT}/REBC/samples.tsv",
+    output:
+        f"{OUT}/REBC/prep_stats.json",
+    run:
+        import json
+        from cancer_mutation_atlas.io import write_prep_stats
+        from cancer_mutation_atlas.model import StudyPrepStats
+
+        all_df = pd.read_csv(input.metadata_all)
+        mutect2_df = pd.read_csv(input.metadata_mutect2)
+        n_not_mutect2 = len(all_df) - len(mutect2_df)
+
+        with open(input.vcf_drop_counts) as f:
+            vcf_drops = json.load(f)
+
+        mutations_df = pd.read_csv(input.mutations_out, sep="\t")
+        samples_df = pd.read_csv(input.samples_out, sep="\t")
+
+        # input_mutation_records = passed variants + all VCF-level drops
+        output_records = len(mutations_df)
+        vcf_dropped_total = sum(vcf_drops.values())
+        input_records = output_records + vcf_dropped_total
+
+        # Samples: unique submitter_ids in all metadata vs. those with mutations
+        input_samples = all_df["submitter_id"].nunique()
+        excluded_samples = all_df[
+            ~all_df["submitter_id"].isin(mutect2_df["submitter_id"])
+        ]["submitter_id"].nunique()
+
+        dropped_mutation_records = {
+            "not_mutect2_data_type": n_not_mutect2,
+            **{k: v for k, v in vcf_drops.items() if v > 0},
+        }
+        dropped_samples = {}
+        if excluded_samples:
+            dropped_samples["not_mutect2_data_type"] = excluded_samples
+        if vcf_drops.get("vcf_parse_error", 0):
+            dropped_samples["vcf_parse_error"] = vcf_drops["vcf_parse_error"]
+
+        write_prep_stats(output[0], StudyPrepStats(
+            study="REBC",
+            input_mutation_records=input_records,
+            output_mutation_records=output_records,
+            dropped_mutation_records=dropped_mutation_records,
+            input_samples=input_samples,
+            output_samples=len(samples_df),
+            dropped_samples=dropped_samples,
+        ))
 
 
 # --- Coverage: hg38 whole-genome minus UCSC gaps --------------------------
@@ -487,6 +593,8 @@ rule report_main:
         ref_val_genie=f"{OUT}/AACR_genie/ref_validation_stats.json",
         ref_val_rebc=f"{OUT}/REBC/ref_validation_stats.json",
         germline_stats=f"{OUT}/germline_filter_stats.json",
+        prep_genie=f"{OUT}/AACR_genie/prep_stats.json",
+        prep_rebc=f"{OUT}/REBC/prep_stats.json",
     output:
         f"{OUT}/qc_report.html",
     shell:
@@ -497,6 +605,8 @@ rule report_main:
         " --ref-validation-stats {input.ref_val_genie}"
         " --ref-validation-stats {input.ref_val_rebc}"
         " --germline-filter-stats {input.germline_stats}"
+        " --prep-stats {input.prep_genie}"
+        " --prep-stats {input.prep_rebc}"
         " --output {output}"
 
 

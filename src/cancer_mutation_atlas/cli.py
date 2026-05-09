@@ -14,6 +14,7 @@ from cancer_mutation_atlas.io import (
     read_dropout_stats,
     read_germline_filter_stats,
     read_liftover_stats,
+    read_prep_stats,
     read_ref_validation_stats,
     read_sample_coverage,
     write_atlas_stats,
@@ -109,11 +110,13 @@ def _cmd_report(args: argparse.Namespace) -> None:
     liftover = [read_liftover_stats(p) for p in (args.liftover_stats or [])]
     ref_val = [read_ref_validation_stats(p) for p in (args.ref_validation_stats or [])]
     gf_stats = read_germline_filter_stats(args.germline_filter_stats) if args.germline_filter_stats else None
+    prep_stats = [read_prep_stats(p) for p in (args.prep_stats or [])]
     generate_report(
         dropout_stats, atlas_stats, args.output,
         liftover_stats=liftover,
         ref_validation_stats=ref_val,
         germline_filter_stats=gf_stats,
+        prep_stats=prep_stats,
     )
     logging.info("Wrote QC report to %s", args.output)
 
@@ -337,6 +340,15 @@ def main(argv: list[str] | None = None) -> None:
         metavar="PATH",
         dest="germline_filter_stats",
         help="Optional path to a germline_filter_stats.json to include a Germline Filter section.",
+    )
+    p_report.add_argument(
+        "--prep-stats",
+        type=Path,
+        action="append",
+        default=None,
+        metavar="PATH",
+        dest="prep_stats",
+        help="Path to a prep_stats.json for a study prep stage (may be repeated).",
     )
     p_report.set_defaults(func=_cmd_report)
 
