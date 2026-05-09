@@ -9,6 +9,7 @@ from pathlib import Path
 
 from cancer_mutation_atlas.collate import collate, compute_atlas_stats, load_studies
 from cancer_mutation_atlas.io import (
+    compute_liftover_stats,
     read_atlas_stats,
     read_dropout_stats,
     read_germline_filter_stats,
@@ -18,6 +19,8 @@ from cancer_mutation_atlas.io import (
     write_atlas_stats,
     write_dropout_stats,
     write_germline_filter_stats,
+    write_liftover_stats,
+    write_oc_input,
     write_output,
     write_parquet_oncotree,
     write_parquet_per_sample,
@@ -172,6 +175,20 @@ def _cmd_germline_filter(args: argparse.Namespace) -> None:
     if args.stats:
         write_germline_filter_stats(args.stats, stats)
         logging.info("Wrote germline filter stats to %s", args.stats)
+
+
+def _cmd_atlas_to_oc_input(args: argparse.Namespace) -> None:
+    write_oc_input(args.atlas, args.output)
+    logging.info("Wrote OpenCravat input to %s", args.output)
+
+
+def _cmd_compute_liftover_stats(args: argparse.Namespace) -> None:
+    stats = compute_liftover_stats(args.study, args.before, args.unmapped)
+    write_liftover_stats(args.output, stats)
+    logging.info(
+        "Wrote liftover stats for %s to %s (%.2f%% bp lost)",
+        args.study, args.output, stats.total_pct_lost,
+    )
 
 
 def _cmd_vcf2mutations(args: argparse.Namespace) -> None:
@@ -365,6 +382,32 @@ def main(argv: list[str] | None = None) -> None:
     p_gf.add_argument("--stats", type=Path, default=None,
                       help="Optional JSON file of germline filter statistics.")
     p_gf.set_defaults(func=_cmd_germline_filter)
+
+    # atlas-to-oc-input subcommand
+    p_aoi = subparsers.add_parser(
+        "atlas-to-oc-input",
+        help="Convert an atlas TSV to deduplicated OpenCravat input format.",
+    )
+    p_aoi.add_argument("--atlas", type=Path, required=True,
+                       help="atlas.tsv produced by cma collate.")
+    p_aoi.add_argument("--output", type=Path, required=True,
+                       help="Output path for the OpenCravat input TSV.")
+    p_aoi.set_defaults(func=_cmd_atlas_to_oc_input)
+
+    # compute-liftover-stats subcommand
+    p_cls = subparsers.add_parser(
+        "compute-liftover-stats",
+        help="Compute per-panel and total liftover statistics from before/unmapped BED files.",
+    )
+    p_cls.add_argument("--study", required=True,
+                       help="Study identifier stored in the output JSON.")
+    p_cls.add_argument("--before", type=Path, required=True,
+                       help="BED4 of intervals before liftover (e.g. coverage_hg19.bed).")
+    p_cls.add_argument("--unmapped", type=Path, required=True,
+                       help="BED4 of unmapped intervals produced by liftOver.")
+    p_cls.add_argument("--output", type=Path, required=True,
+                       help="Output path for liftover_stats.json.")
+    p_cls.set_defaults(func=_cmd_compute_liftover_stats)
 
     # vcf2mutations subcommand
     p_vcf = subparsers.add_parser(

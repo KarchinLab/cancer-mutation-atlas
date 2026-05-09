@@ -19,6 +19,9 @@ germline_filter:
   # Population AF above which a variant is classified as germline candidate.
   af_threshold: 0.0004
 
+  # Minimum tumor alt-allele read depth to include a variant from MuTect2 VCFs.
+  min_tumor_ad: 5
+
   # Cancer Hotspots allele-level rescue.
   # Path to hotspots_v2.xls, relative to base_dir.
   cancer_hotspots_xls: "tools/hotspots_v2.xls"
@@ -32,6 +35,8 @@ germline_filter:
 
   # OpenCravat module names as installed in your OC environment.
   # Adjust these to match the exact slugs shown by `oc module list`.
+  # Convention: keys ending in _af_field name the AF column within a module;
+  # the plain keys are the module slugs passed to `oc run -a`.
   oc_modules:
     gnomad4: "gnomad4"
     gnomad4_af_field: "af_nfe"           # field in gnomad4 module; use non-cancer AF

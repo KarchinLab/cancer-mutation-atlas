@@ -169,13 +169,29 @@ def vcfs_to_mutations(
     vcf_paths: list[Path],
     output_path: Path,
     min_tumor_ad: int = 3,
+    sample_id_override: dict[Path, str] | None = None,
 ) -> None:
-    """Convert multiple Mutect2 VCFs into a single CMA mutations.tsv."""
+    """Convert multiple Mutect2 VCFs into a single CMA mutations.tsv.
+
+    Args:
+        vcf_paths: Paths to Mutect2 VCF files.
+        output_path: Destination mutations TSV.
+        min_tumor_ad: Minimum tumor alt-allele depth to include a variant.
+        sample_id_override: Optional mapping from VCF path to sample ID. When
+            provided, overrides the ##tumor_sample name from the VCF header.
+            Use this when the VCF carries an aliquot-level barcode that must
+            be replaced with a case-level identifier (e.g. GDC submitter_id).
+    """
     with open(output_path, "w", newline="") as f:
         writer = csv.writer(f, delimiter="\t", lineterminator="\n")
         writer.writerow(["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"])
         for vcf_path in vcf_paths:
-            sample_name, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=min_tumor_ad)
+            vcf_sample, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=min_tumor_ad)
+            sample_name = (
+                sample_id_override[vcf_path]
+                if sample_id_override and vcf_path in sample_id_override
+                else vcf_sample
+            )
             for v, alt_depth, total_depth in variants:
                 writer.writerow([
                     v.contig, v.start, v.ref, v.alt, sample_name,
