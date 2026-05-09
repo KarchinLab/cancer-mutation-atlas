@@ -30,6 +30,9 @@ build-backend = "hatchling.build"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--cov --cov-report=term-missing"
+markers = [
+    "snakemake_integration: end-to-end Snakemake workflow tests (require external tool env vars and fixture data)",
+]
 
 [tool.coverage.run]
 source = ["cancer_mutation_atlas"]
