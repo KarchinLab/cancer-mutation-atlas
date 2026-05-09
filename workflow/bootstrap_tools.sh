@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# bootstrap_tools.sh - download all tools/ prerequisites for the CMA workflow.
+# bootstrap_tools.sh - download all tools/ prerequisites for the CMA workflow
+# and install OpenCravat with the required annotation modules.
 #
 # Run from the repository root (the directory containing data/, Manifests/, tools/):
 #
 #   bash workflow/bootstrap_tools.sh
 #
-# Requirements: wget, gunzip, samtools
+# Requirements: wget, gunzip, samtools, python3
 # Disk space: ~4 GB total (dominated by hg38.fa, ~3.1 GB uncompressed)
 
 set -euo pipefail
 
 TOOLS_DIR="${1:-tools}"
+OC_DIR="${2:-OC}"
 mkdir -p "$TOOLS_DIR"
 
 echo "==> Installing tools into $TOOLS_DIR/"
@@ -89,5 +91,28 @@ else
     echo "    SKIP: $TOOLS_DIR/hotspots_v2.xls already exists"
 fi
 
+# ---------------------------------------------------------------------------
+# OpenCravat
+# Installed into a dedicated venv at $OC_DIR/oc/ to match config.yaml:
+#   oc_bin: "OC/oc/bin/oc"
+# Modules required for germline filtering are installed after the venv is set up.
+# ---------------------------------------------------------------------------
+OC_BIN="$OC_DIR/oc/bin/oc"
+
+if [[ ! -x "$OC_BIN" ]]; then
+    echo "--> Creating OpenCravat venv at $OC_DIR/oc/ ..."
+    mkdir -p "$OC_DIR"
+    python3 -m venv "$OC_DIR/oc"
+    "$OC_DIR/oc/bin/pip" install --quiet open-cravat
+    echo "    OK: $OC_BIN"
+else
+    echo "    SKIP: $OC_BIN already exists"
+fi
+
+OC_MODULES="thousandgenomes gnomad4 allofus250k alfa regeneron esp6500"
+echo "--> Installing OpenCravat modules: $OC_MODULES"
+"$OC_BIN" module install -y $OC_MODULES
+echo "    OK: OpenCravat modules installed"
+
 echo ""
-echo "==> Done. All available tools are in $TOOLS_DIR/."
+echo "==> Done. All available tools are in $TOOLS_DIR/ and OpenCravat is in $OC_DIR/."
