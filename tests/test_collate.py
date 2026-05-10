@@ -307,3 +307,45 @@ def test_top_variants_wilson_sort_deprioritizes_small_n() -> None:
     # chr1 (100/200, Wilson lower ≈ 0.43) should outrank chr2 (1/1, Wilson lower ≈ 0.21).
     assert atlas_stats.top_variants[0].contig == "chr1"
     assert atlas_stats.top_variants[1].contig == "chr2"
+
+
+# ---------------------------------------------------------------------------
+# Combined attrition scenario
+# ---------------------------------------------------------------------------
+
+def test_attrition_combined_all_reasons() -> None:
+    """Every attrition counter fires in a single collate call."""
+    itc = CoverageIndex()
+    itc.add_study(
+        samples=[
+            Sample("S1", "LUAD", "StudyA"),  # covered mutation → makes it into atlas
+            Sample("S2", "LUAD", "StudyA"),  # no mutations at all
+            Sample("S3", "", "StudyA"),      # blank oncotree
+            Sample("S4", "LUAD", "StudyA"),  # mutations outside panel
+        ],
+        intervals=[Interval("chr1", 0, 1000)],
+    )
+    itc.add_study(
+        samples=[Sample("S5", "LUAD", "StudyB")],
+        intervals=[Interval("chr2", 0, 1000)],
+    )
+    mutations = [
+        Mutation("chr1", 500, "A", "T", "S1"),    # inside StudyA → covered
+        Mutation("chr1", 9000, "G", "C", "S4"),   # outside StudyA → uncovered_unique_variants
+        Mutation("chr1", 150, "C", "T", "S5"),    # chr1 covered by StudyA but S5 ∈ StudyB → mismatch
+        Mutation("chr3", 200, "T", "A", "GHOST"), # unknown sample
+    ]
+    _, uncovered, dropout_stats, _, _ = collate(itc, mutations)
+
+    assert dropout_stats.unknown_mutation_records == 1
+    assert dropout_stats.unknown_samples_in_mutations == 1
+    assert dropout_stats.samples_missing_oncotree.get("StudyA") == 1
+
+    study_a = dropout_stats.per_study["StudyA"]
+    assert study_a.total_samples == 4
+    assert study_a.samples_with_any_mutation == 2    # S1 and S4 appear in mutations
+    assert study_a.samples_with_covered_mutation == 1  # only S1
+
+    assert any(u.start == 9000 for u in uncovered)  # S4's outside mutation
+    assert dropout_stats.uncovered_carrier_mismatch == 1  # S5 at chr1:150
+    assert dropout_stats.covered_unique_variants == 1
