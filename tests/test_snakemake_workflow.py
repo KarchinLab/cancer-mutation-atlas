@@ -177,9 +177,11 @@ def test_genie_liftover_stats(workflow_dir: Path) -> None:
 
     with open(workflow_dir / "prepared" / "AACR_genie" / "liftover_stats.json") as f:
         stats = json.load(f)
-    assert isinstance(stats, dict)
-    assert len(stats) > 0, "at least one panel should appear in liftover stats"
-    for panel, values in stats.items():
+    assert stats["study"] == "AACR_genie"
+    assert stats["total_bp_before"] >= stats["total_bp_after"] >= 0
+    panels = stats["panels"]
+    assert len(panels) > 0, "at least one panel should appear in liftover stats"
+    for values in panels.values():
         assert "bp_before" in values
         assert "bp_after" in values
         assert values["bp_before"] >= values["bp_after"] >= 0
