@@ -7,7 +7,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
-      - run: uv pip install --system -e "." pytest pytest-cov ruff pyright
+      - run: uv venv && uv pip install -e "." pytest pytest-cov ruff pyright
       - run: uv run ruff check src/ tests/
       - run: uv run pyright src/ tests/
       - run: uv run pytest
