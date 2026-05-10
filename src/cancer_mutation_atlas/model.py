@@ -292,6 +292,40 @@ class GermlineFilterStats:
         return self.total_input - self.total_retained
 
 
+@dataclass(frozen=True)
+class VcfFilterCounts:
+    """Per-variant-filter counts from parsing a single Mutect2 VCF.
+
+    Tracks how many records were dropped at each filter step so callers can
+    aggregate across files and report attrition without re-reading VCFs.
+    """
+
+    passed: int
+    dropped_filter: int      # FILTER field not in {PASS, .}
+    dropped_normal_gt: int   # normal genotype not all-ref (0/0)
+    dropped_tumor_ref: int   # tumor genotype all-ref or all-missing
+    dropped_low_ad: int      # tumor alt_depth < min_tumor_ad
+    dropped_malformed: int   # records that raised a parse exception
+
+
+@dataclass(frozen=True)
+class StudyPrepStats:
+    """Attrition statistics for a single study's data-preparation stage.
+
+    Covers the period from raw downloaded files through to the mutations.tsv
+    and samples.tsv consumed by collation.  Counts are in *mutation records*
+    (variant × sample pairs), not unique genomic variants.
+    """
+
+    study: str
+    input_mutation_records: int
+    output_mutation_records: int
+    dropped_mutation_records: dict[str, int]   # reason -> count
+    input_samples: int
+    output_samples: int
+    dropped_samples: dict[str, int]            # reason -> count (open-ended)
+
+
 class _CoverageIndex:
     """Precomputed breakpoint-compressed coverage aggregate for one contig.
 

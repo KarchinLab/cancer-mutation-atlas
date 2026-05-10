@@ -10,6 +10,8 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from collections import defaultdict
+
 from cancer_mutation_atlas.model import (
     AtlasStats,
     CollateDropoutStats,
@@ -25,6 +27,7 @@ from cancer_mutation_atlas.model import (
     SampleCoverageRecord,
     SampleRow,
     SampleVariantDistribution,
+    StudyPrepStats,
     StudyStats,
     TmbDistribution,
     TopVariantEntry,
@@ -157,6 +160,28 @@ def read_output(path: Path) -> list[OutputRow]:
                 study_sample_counts=[int(x) for x in row["study_sample_counts"].split(",") if x],
             ))
     return rows
+
+
+def write_prep_stats(path: Path, stats: StudyPrepStats) -> None:
+    """Write StudyPrepStats as a formatted JSON file."""
+    with open(path, "w") as f:
+        json.dump(dataclasses.asdict(stats), f, indent=2)
+        f.write("\n")
+
+
+def read_prep_stats(path: Path) -> StudyPrepStats:
+    """Read a StudyPrepStats object from a JSON file."""
+    with open(path) as f:
+        d = json.load(f)
+    return StudyPrepStats(
+        study=d["study"],
+        input_mutation_records=d["input_mutation_records"],
+        output_mutation_records=d["output_mutation_records"],
+        dropped_mutation_records=d["dropped_mutation_records"],
+        input_samples=d["input_samples"],
+        output_samples=d["output_samples"],
+        dropped_samples=d["dropped_samples"],
+    )
 
 
 def write_germline_filter_stats(path: Path, stats: GermlineFilterStats) -> None:
@@ -453,3 +478,82 @@ def write_parquet_per_sample(path: Path, rows: list[SampleRow]) -> None:
         "vaf": [r.vaf for r in rows],
     }, schema=_SAMPLE_SCHEMA)
     pq.write_table(table, path, compression="snappy")
+
+
+def write_oc_input(atlas_path: Path, output_path: Path) -> None:
+    """Write a deduplicated OpenCravat input TSV from an atlas TSV.
+
+    OC input format (no header): Chromosome, Position (1-based), Strand, Ref, Alt.
+    Only unique (contig, start, ref, alt) tuples are written.
+    """
+    seen: set[tuple[str, int, str, str]] = set()
+    with open(atlas_path, newline="") as fin, open(output_path, "w", newline="") as fout:
+        reader = csv.DictReader(fin, delimiter="\t")
+        writer = csv.writer(fout, delimiter="\t", lineterminator="\n")
+        for row in reader:
+            key = (row["contig"], int(row["start"]), row["ref"], row["alt"])
+            if key in seen:
+                continue
+            seen.add(key)
+            writer.writerow([row["contig"], row["start"], "+", row["ref"], row["alt"]])
+
+
+def _sum_bp_by_panel(path: Path) -> dict[str, int]:
+    """Sum base-pair spans per panel from a BED4 file.
+
+    Skips blank lines and lines starting with '#'. Uses column 4 (index 3) as
+    the panel name; falls back to '__unknown__' for BED3 rows.
+    """
+    bp: dict[str, int] = defaultdict(int)
+    with open(path) as fh:
+        for line in fh:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("\t")
+            panel = parts[3] if len(parts) > 3 else "__unknown__"
+            bp[panel] += int(parts[2]) - int(parts[1])
+    return dict(bp)
+
+
+def compute_liftover_stats(
+    study: str,
+    before_bed: Path,
+    unmapped_bed: Path,
+) -> LiftoverStats:
+    """Compute per-panel and total liftover statistics from BED files.
+
+    Args:
+        study: Study identifier string stored in the output JSON.
+        before_bed: BED4 file of intervals before liftover (coverage_hg19.bed).
+        unmapped_bed: BED4 file produced by liftOver for unmapped intervals.
+
+    Returns:
+        A LiftoverStats object ready to pass to write_liftover_stats.
+    """
+    bp_before = _sum_bp_by_panel(before_bed)
+    bp_lost = _sum_bp_by_panel(unmapped_bed)
+
+    panels: dict[str, PanelLiftoverStats] = {}
+    for panel in sorted(set(bp_before) | set(bp_lost)):
+        before = bp_before.get(panel, 0)
+        lost = bp_lost.get(panel, 0)
+        after = before - lost
+        pct = 100.0 * lost / before if before else 0.0
+        panels[panel] = PanelLiftoverStats(
+            bp_before=before, bp_after=after, bp_lost=lost, pct_lost=pct
+        )
+
+    total_before = sum(bp_before.values())
+    total_lost = sum(bp_lost.values())
+    total_after = total_before - total_lost
+    total_pct = 100.0 * total_lost / total_before if total_before else 0.0
+
+    return LiftoverStats(
+        study=study,
+        panels=panels,
+        total_bp_before=total_before,
+        total_bp_after=total_after,
+        total_bp_lost=total_lost,
+        total_pct_lost=total_pct,
+    )

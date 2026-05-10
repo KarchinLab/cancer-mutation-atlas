@@ -6,6 +6,8 @@ dist/
 build/
 .venv/
 .pytest_cache/
+.coverage
+htmlcov/
 .ruff_cache/
 .snakemake/
 prepared/

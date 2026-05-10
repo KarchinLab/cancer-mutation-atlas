@@ -39,8 +39,9 @@ GF = config.get("germline_filter", {})
 _GDC_PON_URL  = GF.get("gdc_pon_url")
 _GATK_PON_URL = GF.get("gatk_pon_url", "https://storage.googleapis.com/gatk-best-practices/somatic-hg38/1000g_pon.hg38.vcf.gz")
 _HOTSPOTS_XLS = f"{BASE}/{GF.get('cancer_hotspots_xls', 'tools/hotspots_v2.xls')}"
-_AF_THRESHOLD = GF.get("af_threshold", 0.0004)
-_OC_MODULES   = GF.get("oc_modules", {})
+_AF_THRESHOLD  = GF.get("af_threshold", 0.0004)
+_MIN_TUMOR_AD  = GF.get("min_tumor_ad", 5)
+_OC_MODULES    = GF.get("oc_modules", {})
 
 # ---------------------------------------------------------------------------
 # Top-level target
@@ -49,6 +50,9 @@ rule all:
     input:
         f"{OUT}/qc_report.html",
         f"{OUT}/atlas_stats.json",
+        f"{OUT}/AACR_genie/liftover_stats.json",
+        f"{OUT}/AACR_genie/prep_stats.json",
+        f"{OUT}/REBC/prep_stats.json",
         f"{OUT}/exploration.html",
 
 
@@ -80,18 +84,19 @@ rule genie_mutations_hg19:
         bed=temp(f"{OUT}/AACR_genie/mutations_hg19.bed"),
     run:
         df = pd.read_csv(input.maf, sep="\t", dtype=str)
-        has_alt_depth = "t_alt_count" in df.columns
-        has_total_depth = "t_depth" in df.columns
-        with open(output.bed, "w") as bed_f:
-            for _, row in df.iterrows():
-                chrom = f"chr{row['Chromosome']}"
-                pos1 = int(row["Start_Position"])  # 1-based
-                alt_depth = row["t_alt_count"] if has_alt_depth and pd.notna(row["t_alt_count"]) else ""
-                total_depth = row["t_depth"] if has_total_depth and pd.notna(row["t_depth"]) else ""
-                # Pack extra fields into BED name column (col 4) so liftOver doesn't
-                # interpret them as typed BED fields (thickStart, thickEnd, etc.)
-                name = f"{row['Reference_Allele']}|{row['Tumor_Seq_Allele2']}|{row['Tumor_Sample_Barcode']}|{alt_depth}|{total_depth}"
-                bed_f.write(f"{chrom}\t{pos1 - 1}\t{pos1}\t{name}\n")
+        pos = df["Start_Position"].astype(int)
+        # Pack extra fields into BED name column (col 4) so liftOver doesn't
+        # interpret them as typed BED fields (thickStart, thickEnd, etc.)
+        alt_depth   = df["t_alt_count"].fillna("") if "t_alt_count" in df.columns else ""
+        total_depth = df["t_depth"].fillna("")     if "t_depth"     in df.columns else ""
+        bed = pd.DataFrame({
+            "chrom":  "chr" + df["Chromosome"],
+            "start0": pos - 1,
+            "end":    pos,
+            "name":   df["Reference_Allele"] + "|" + df["Tumor_Seq_Allele2"] + "|"
+                      + df["Tumor_Sample_Barcode"] + "|" + alt_depth + "|" + total_depth,
+        })
+        bed.to_csv(output.bed, sep="\t", index=False, header=False)
 
 
 rule genie_liftover_mutations:
@@ -102,7 +107,7 @@ rule genie_liftover_mutations:
         chain=LIFTOVER_CHAIN,
     output:
         mapped=temp(f"{OUT}/AACR_genie/mutations_hg38.bed"),
-        unmapped=temp(f"{OUT}/AACR_genie/mutations_unmapped.bed"),
+        unmapped=f"{OUT}/AACR_genie/mutations_unmapped.bed",
     shell:
         "{LIFTOVER_BIN} {input.bed} {input.chain} {output.mapped} {output.unmapped}"
 
@@ -183,55 +188,12 @@ rule genie_liftover_stats:
         unmapped=f"{OUT}/AACR_genie/coverage_unmapped.bed",
     output:
         f"{OUT}/AACR_genie/liftover_stats.json",
-    run:
-        from collections import defaultdict
-        import json as _json
-        from cancer_mutation_atlas.model import LiftoverStats, PanelLiftoverStats
-
-        def _sum_bp_by_panel(path):
-            bp = defaultdict(int)
-            with open(path) as fh:
-                for line in fh:
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    parts = line.split("\t")
-                    panel = parts[3] if len(parts) > 3 else "__unknown__"
-                    bp[panel] += int(parts[2]) - int(parts[1])
-            return dict(bp)
-
-        bp_before = _sum_bp_by_panel(input.before)
-        # unmapped BED uses liftOver format: lines starting with "#" or "Partially" etc.
-        bp_lost = _sum_bp_by_panel(input.unmapped)
-
-        panels = {}
-        all_panel_names = set(bp_before) | set(bp_lost)
-        for panel in sorted(all_panel_names):
-            before = bp_before.get(panel, 0)
-            lost = bp_lost.get(panel, 0)
-            after = before - lost
-            pct = 100.0 * lost / before if before else 0.0
-            panels[panel] = PanelLiftoverStats(
-                bp_before=before, bp_after=after, bp_lost=lost, pct_lost=pct
-            )
-
-        total_before = sum(bp_before.values())
-        total_lost = sum(bp_lost.values())
-        total_after = total_before - total_lost
-        total_pct = 100.0 * total_lost / total_before if total_before else 0.0
-
-        from cancer_mutation_atlas.io import write_liftover_stats
-        write_liftover_stats(
-            output[0],
-            LiftoverStats(
-                study="AACR_genie",
-                panels=panels,
-                total_bp_before=total_before,
-                total_bp_after=total_after,
-                total_bp_lost=total_lost,
-                total_pct_lost=total_pct,
-            ),
-        )
+    shell:
+        "cma compute-liftover-stats"
+        " --study AACR_genie"
+        " --before {input.before}"
+        " --unmapped {input.unmapped}"
+        " --output {output}"
 
 
 # --- Samples: skip comment lines, extract columns -------------------------
@@ -251,6 +213,46 @@ rule genie_samples:
             "study": "AACR_genie",
             "panel": df["SEQ_ASSAY_ID"],
         }).to_csv(output[0], sep="\t", index=False)
+
+
+rule genie_prep_stats:
+    """Compute GENIE prep-stage attrition: mutation records and samples in vs. out."""
+    input:
+        maf=f"{GENIE_DIR}/data_mutations_extended.txt",
+        unmapped=f"{OUT}/AACR_genie/mutations_unmapped.bed",
+        mutations_out=f"{OUT}/AACR_genie/mutations.tsv",
+        samples_in=f"{GENIE_DIR}/data_clinical_sample.txt",
+        samples_out=f"{OUT}/AACR_genie/samples.tsv",
+    output:
+        f"{OUT}/AACR_genie/prep_stats.json",
+    run:
+        from cancer_mutation_atlas.io import write_prep_stats
+        from cancer_mutation_atlas.model import StudyPrepStats
+
+        maf_df = pd.read_csv(input.maf, sep="\t", dtype=str, usecols=["Tumor_Sample_Barcode"])
+        input_records = len(maf_df)
+
+        unmapped_count = sum(
+            1 for line in open(input.unmapped)
+            if line.strip() and not line.startswith("#")
+        )
+
+        out_df = pd.read_csv(input.mutations_out, sep="\t")
+        output_records = len(out_df)
+
+        # data_clinical_sample.txt has comment lines starting with '#'
+        samples_in_df = pd.read_csv(input.samples_in, sep="\t", comment="#")
+        samples_out_df = pd.read_csv(input.samples_out, sep="\t")
+
+        write_prep_stats(output[0], StudyPrepStats(
+            study="AACR_genie",
+            input_mutation_records=input_records,
+            output_mutation_records=output_records,
+            dropped_mutation_records={"liftover_unmapped": unmapped_count},
+            input_samples=len(samples_in_df),
+            output_samples=len(samples_out_df),
+            dropped_samples={},
+        ))
 
 
 # ===========================================================================
@@ -299,12 +301,12 @@ rule rebc_mutations:
     input:
         csv=f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
     output:
-        temp(f"{OUT}/REBC/mutations_unvalidated.tsv"),
+        tsv=temp(f"{OUT}/REBC/mutations_unvalidated.tsv"),
+        vcf_drop_counts=f"{OUT}/REBC/mutations_vcf_drop_counts.json",
     run:
-        import csv as _csv
-        import sys as _sys
-        from pathlib import Path as _Path
-        from cancer_mutation_atlas.vcf import parse_mutect2_vcf
+        import json
+        from pathlib import Path
+        from cancer_mutation_atlas.vcf import vcfs_to_mutations
 
         df = pd.read_csv(input.csv)  # header preserved by updated awk rule
         if df.empty:
@@ -313,18 +315,25 @@ rule rebc_mutations:
                 f"{METADATA_DIR}/metadata.REBC.txt - check workflow_type and data_type values"
             )
 
-        with open(output[0], "w", newline="") as out_f:
-            writer = _csv.writer(out_f, delimiter="\t", lineterminator="\n")
-            writer.writerow(["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"])
-            for _, row in df.iterrows():
-                vcf_path = _Path(f"{REBC_DATA_DIR}/{row['file_id']}/{row['file_name']}")
-                case_id = row["submitter_id"]
-                try:
-                    _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=5)
-                    for v, alt_depth, total_depth in variants:
-                        writer.writerow([v.contig, v.start, v.ref, v.alt, case_id, alt_depth, total_depth])
-                except Exception as e:
-                    print(f"WARNING: skipping {vcf_path}: {e}", file=_sys.stderr)
+        vcf_paths = [
+            Path(f"{REBC_DATA_DIR}/{row.file_id}/{row.file_name}")
+            for row in df.itertuples()
+        ]
+        # Override the aliquot-level ##tumor_sample barcode with the case-level
+        # submitter_id so mutations match the sample IDs in rebc_samples.
+        sample_id_override = {
+            Path(f"{REBC_DATA_DIR}/{row.file_id}/{row.file_name}"): row.submitter_id
+            for row in df.itertuples()
+        }
+        drop_counts = vcfs_to_mutations(
+            vcf_paths, output.tsv,
+            min_tumor_ad=_MIN_TUMOR_AD,
+            sample_id_override=sample_id_override,
+            on_vcf_error="warn",
+        )
+        with open(output.vcf_drop_counts, "w") as f:
+            json.dump(drop_counts, f, indent=2)
+            f.write("\n")
 
 
 rule rebc_validate_refs:
@@ -358,6 +367,63 @@ rule rebc_samples:
             "oncotree": samples["oncotree_code"],
             "study": "REBC",
         }).to_csv(output[0], sep="\t", index=False)
+
+
+rule rebc_prep_stats:
+    """Compute REBC prep-stage attrition: metadata filtering + VCF-level drop counts."""
+    input:
+        metadata_all=f"{METADATA_DIR}/metadata.REBC.txt",
+        metadata_mutect2=f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
+        vcf_drop_counts=f"{OUT}/REBC/mutations_vcf_drop_counts.json",
+        mutations_out=f"{OUT}/REBC/mutations.tsv",
+        samples_out=f"{OUT}/REBC/samples.tsv",
+    output:
+        f"{OUT}/REBC/prep_stats.json",
+    run:
+        import json
+        from cancer_mutation_atlas.io import write_prep_stats
+        from cancer_mutation_atlas.model import StudyPrepStats
+
+        all_df = pd.read_csv(input.metadata_all)
+        mutect2_df = pd.read_csv(input.metadata_mutect2)
+        n_not_mutect2 = len(all_df) - len(mutect2_df)
+
+        with open(input.vcf_drop_counts) as f:
+            vcf_drops = json.load(f)
+
+        mutations_df = pd.read_csv(input.mutations_out, sep="\t")
+        samples_df = pd.read_csv(input.samples_out, sep="\t")
+
+        # input_mutation_records = passed variants + all VCF-level drops
+        output_records = len(mutations_df)
+        vcf_dropped_total = sum(vcf_drops.values())
+        input_records = output_records + vcf_dropped_total
+
+        # Samples: unique submitter_ids in all metadata vs. those with mutations
+        input_samples = all_df["submitter_id"].nunique()
+        excluded_samples = all_df[
+            ~all_df["submitter_id"].isin(mutect2_df["submitter_id"])
+        ]["submitter_id"].nunique()
+
+        dropped_mutation_records = {
+            "not_mutect2_data_type": n_not_mutect2,
+            **{k: v for k, v in vcf_drops.items() if v > 0},
+        }
+        dropped_samples = {}
+        if excluded_samples:
+            dropped_samples["not_mutect2_data_type"] = excluded_samples
+        if vcf_drops.get("vcf_parse_error", 0):
+            dropped_samples["vcf_parse_error"] = vcf_drops["vcf_parse_error"]
+
+        write_prep_stats(output[0], StudyPrepStats(
+            study="REBC",
+            input_mutation_records=input_records,
+            output_mutation_records=output_records,
+            dropped_mutation_records=dropped_mutation_records,
+            input_samples=input_samples,
+            output_samples=len(samples_df),
+            dropped_samples=dropped_samples,
+        ))
 
 
 # --- Coverage: hg38 whole-genome minus UCSC gaps --------------------------
@@ -527,6 +593,8 @@ rule report_main:
         ref_val_genie=f"{OUT}/AACR_genie/ref_validation_stats.json",
         ref_val_rebc=f"{OUT}/REBC/ref_validation_stats.json",
         germline_stats=f"{OUT}/germline_filter_stats.json",
+        prep_genie=f"{OUT}/AACR_genie/prep_stats.json",
+        prep_rebc=f"{OUT}/REBC/prep_stats.json",
     output:
         f"{OUT}/qc_report.html",
     shell:
@@ -537,6 +605,8 @@ rule report_main:
         " --ref-validation-stats {input.ref_val_genie}"
         " --ref-validation-stats {input.ref_val_rebc}"
         " --germline-filter-stats {input.germline_stats}"
+        " --prep-stats {input.prep_genie}"
+        " --prep-stats {input.prep_rebc}"
         " --output {output}"
 
 
@@ -551,12 +621,8 @@ rule germline_cancer_hotspots:
         _HOTSPOTS_XLS,
     output:
         f"{OUT}/resources/cancer_hotspots.tsv",
-    shell:
-        "python -c \""
-        "import pandas as pd; "
-        "df = pd.read_excel('{input}'); "
-        "df.to_csv('{output}', sep='\\t', index=False)"
-        "\""
+    run:
+        pd.read_excel(input[0]).to_csv(output[0], sep="\t", index=False)
 
 
 rule germline_gatk_pon:
@@ -574,19 +640,15 @@ rule germline_download_gdc_pon:
     """Download GDC Panel of Normals.
 
     Set germline_filter.gdc_pon_url in config.yaml before running.
+    This rule is only scheduled when gdc_pon_url is non-null (see _pon_inputs).
     """
     group: "germline"
     output:
         f"{OUT}/resources/gdc_pon.vcf.gz",
     params:
         url=_GDC_PON_URL,
-    run:
-        if not params.url:
-            raise ValueError(
-                "germline_filter.gdc_pon_url is not set in config.yaml. "
-                "Check the GDC somatic pipeline documentation for the PoN file location."
-            )
-        shell(f"curl -fSs '{{params.url}}' -o {{output}}")
+    shell:
+        "curl -fSs '{params.url}' -o {output}"
 
 
 rule germline_oc_input:
@@ -596,19 +658,8 @@ rule germline_oc_input:
         f"{OUT}/atlas.germline_unfiltered.tsv",
     output:
         f"{OUT}/oc_input.tsv",
-    run:
-        import pandas as pd
-        df = pd.read_csv(input[0], sep="\t", usecols=["contig", "start", "ref", "alt"])
-        df = df.drop_duplicates()
-        # OC input: Chromosome, Position (1-based), Strand, Ref, Alt (no header)
-        oc = pd.DataFrame({
-            "Chromosome": df["contig"],
-            "Position": df["start"],
-            "Strand": "+",
-            "Ref": df["ref"],
-            "Alt": df["alt"],
-        })
-        oc.to_csv(output[0], sep="\t", index=False, header=False)
+    shell:
+        "cma atlas-to-oc-input --atlas {input} --output {output}"
 
 
 rule germline_opencravat:
@@ -620,6 +671,7 @@ rule germline_opencravat:
         f"{OUT}/oc_output/oc_input.tsv.sqlite",
     params:
         out_dir=f"{OUT}/oc_output",
+        # Keys ending in _af_field are column names, not module slugs; skip them.
         modules=" ".join(str(v) for k, v in _OC_MODULES.items()
                          if not k.endswith("_af_field")),
     shell:

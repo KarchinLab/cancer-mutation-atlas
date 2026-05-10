@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from cancer_mutation_atlas.model import Variant
+from cancer_mutation_atlas.model import Variant, VcfFilterCounts
 from cancer_mutation_atlas.vcf import parse_mutect2_vcf, vcfs_to_mutations
 
 # A minimal Mutect2 VCF with a mix of variants for testing filters.
@@ -42,42 +42,46 @@ def vcf_gz_path(tmp_path: Path) -> Path:
 
 
 def test_tumor_sample_name(vcf_path: Path) -> None:
-    sample_name, _ = parse_mutect2_vcf(vcf_path)
+    sample_name, _, _counts = parse_mutect2_vcf(vcf_path)
     assert sample_name == "TUMOR_01"
 
 
 def test_pass_filter(vcf_path: Path) -> None:
     """Only FILTER=PASS variants are included; 'germline' at pos 140753338 is excluded."""
-    _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=1)
+    _, variants, counts = parse_mutect2_vcf(vcf_path, min_tumor_ad=1)
     positions = {v.start for v, _, _ in variants}
     assert 140753338 not in positions
+    assert counts.dropped_filter == 1
 
 
 def test_normal_nonref_excluded(vcf_path: Path) -> None:
     """Variants where normal is non-ref (0/1) are excluded (pos 140753339)."""
-    _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=1)
+    _, variants, counts = parse_mutect2_vcf(vcf_path, min_tumor_ad=1)
     positions = {v.start for v, _, _ in variants}
     assert 140753339 not in positions
+    assert counts.dropped_normal_gt == 1
 
 
 def test_tumor_ref_excluded(vcf_path: Path) -> None:
     """Variants where tumor is 0/0 are excluded (pos 140753340)."""
-    _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=1)
+    _, variants, counts = parse_mutect2_vcf(vcf_path, min_tumor_ad=1)
     positions = {v.start for v, _, _ in variants}
     assert 140753340 not in positions
+    assert counts.dropped_tumor_ref == 1
 
 
 def test_min_tumor_ad_filter(vcf_path: Path) -> None:
     """With min_tumor_ad=3, pos 140753337 (tumor alt AD=2) is excluded."""
-    _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=3)
+    _, variants, counts = parse_mutect2_vcf(vcf_path, min_tumor_ad=3)
     positions = {v.start for v, _, _ in variants}
     assert 140753336 in positions  # AD=25, passes
     assert 140753337 not in positions  # AD=2, below threshold
+    assert counts.dropped_low_ad >= 1
 
 
 def test_multiallelic_split(vcf_path: Path) -> None:
     """Multi-allelic ALT at pos 25245347 (C -> T,A) with GT 0/1 produces one row for T."""
-    _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=3)
+    _, variants, _counts = parse_mutect2_vcf(vcf_path, min_tumor_ad=3)
     chr12_variants = [v for v, _, _ in variants if v.contig == "chr12"]
     assert len(chr12_variants) == 1
     assert chr12_variants[0] == Variant("chr12", 25245347, "C", "T")
@@ -85,15 +89,27 @@ def test_multiallelic_split(vcf_path: Path) -> None:
 
 def test_vcf_depth_captured(vcf_path: Path) -> None:
     """alt_depth and total_depth are returned for variants with AD fields."""
-    _, variants = parse_mutect2_vcf(vcf_path, min_tumor_ad=3)
+    _, variants, _counts = parse_mutect2_vcf(vcf_path, min_tumor_ad=3)
     by_pos = {v.start: (alt_d, tot_d) for v, alt_d, tot_d in variants}
     # chr7:140753336 tumor AD=10,25 -> alt_depth=25, total_depth=35
     assert by_pos[140753336] == (25, 35)
 
 
+def test_vcf_filter_counts_returned(vcf_path: Path) -> None:
+    """parse_mutect2_vcf returns a VcfFilterCounts with per-reason tallies."""
+    _, variants, counts = parse_mutect2_vcf(vcf_path, min_tumor_ad=3)
+    assert isinstance(counts, VcfFilterCounts)
+    assert counts.passed == len(variants)
+    # The test VCF has: 1 germline-filtered, 1 normal-nonref, 1 tumor-ref, 1 low-AD
+    assert counts.dropped_filter == 1
+    assert counts.dropped_normal_gt == 1
+    assert counts.dropped_tumor_ref == 1
+    assert counts.dropped_low_ad >= 1
+
+
 def test_gzipped_vcf(vcf_gz_path: Path) -> None:
     """Gzipped VCF files are read correctly."""
-    sample_name, variants = parse_mutect2_vcf(vcf_gz_path, min_tumor_ad=3)
+    sample_name, variants, _counts = parse_mutect2_vcf(vcf_gz_path, min_tumor_ad=3)
     assert sample_name == "TUMOR_01"
     assert len(variants) > 0
 
@@ -113,3 +129,31 @@ def test_vcfs_to_mutations_output(vcf_path: Path, tmp_path: Path) -> None:
         fields = line.split("\t")
         assert len(fields) == 7
         assert fields[4] == "TUMOR_01"
+
+
+def test_vcfs_to_mutations_returns_drop_counts(vcf_path: Path, tmp_path: Path) -> None:
+    """vcfs_to_mutations returns a dict of per-reason drop counts aggregated across files."""
+    output = tmp_path / "mutations.tsv"
+    counts = vcfs_to_mutations([vcf_path], output, min_tumor_ad=3)
+
+    assert set(counts) == {"vcf_filter", "normal_not_ref", "tumor_ref", "low_alt_depth", "malformed", "vcf_parse_error"}
+    # The test VCF has 1 germline-filtered, 1 normal non-ref, 1 tumor ref, >=1 low AD
+    assert counts["vcf_filter"] == 1
+    assert counts["normal_not_ref"] == 1
+    assert counts["tumor_ref"] == 1
+    assert counts["low_alt_depth"] >= 1
+    assert counts["vcf_parse_error"] == 0
+
+
+def test_vcfs_to_mutations_on_vcf_error_warn(vcf_path: Path, tmp_path: Path) -> None:
+    """on_vcf_error='warn' skips unreadable VCFs and records them under vcf_parse_error."""
+    bad_path = tmp_path / "nonexistent.vcf"
+    output = tmp_path / "mutations.tsv"
+    counts = vcfs_to_mutations(
+        [vcf_path, bad_path], output, min_tumor_ad=3, on_vcf_error="warn"
+    )
+
+    assert counts["vcf_parse_error"] == 1
+    # The good VCF's variants are still written
+    lines = output.read_text().splitlines()
+    assert len(lines) > 1  # header + at least one data row
