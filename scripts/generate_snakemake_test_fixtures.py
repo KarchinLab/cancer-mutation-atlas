@@ -17,6 +17,10 @@ Usage
         --n-genie-samples 5 \\
         --n-rebc-cases 3
 
+The --base-dir argument should have data/, tools/, etc. from bootstrapping,
+as well as a prepared/ directory from running the pipeline once (needed for
+REBC metadata, which is generated from data/).
+
 The output directory is self-contained except for the external tools
 (liftOver binary, chain file, reference FASTA) which remain on the host
 system and are supplied via environment variables when running the tests.
