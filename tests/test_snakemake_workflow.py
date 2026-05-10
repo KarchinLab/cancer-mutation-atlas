@@ -110,7 +110,7 @@ def workflow_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 def _run_snakemake(work: Path, *targets: str) -> subprocess.CompletedProcess[str]:
     cmd = [
-        "uv", "run", "snakemake",
+        "snakemake",
         "--snakefile", str(SNAKEFILE),
         "--directory", str(work),
         "--configfile", str(work / "config.yaml"),
