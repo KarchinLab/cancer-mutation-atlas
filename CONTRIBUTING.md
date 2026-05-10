@@ -26,8 +26,19 @@ This project uses [uv](https://docs.astral.sh/uv/) to manage dependencies.
 ```bash
 git clone https://github.com/KarchinLab/cancer-mutation-atlas.git
 cd cancer-mutation-atlas
-uv sync
 ```
+
+Install based on your role:
+
+- **Pipeline runner** (Snakemake workflow only):
+  ```bash
+  pip install -e ".[workflow]"   # or: uv pip install -e ".[workflow]"
+  ```
+
+- **Developer** (workflow + dev tools):
+  ```bash
+  pip install -e ".[dev]"   # or: uv pip install -e ".[dev]"
+  ```
 
 Activate the pre-push hook (runs linting and tests automatically before every push) — run once after cloning:
 

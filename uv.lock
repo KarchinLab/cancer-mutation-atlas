@@ -280,10 +280,7 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-report = [
-    { name = "plotly" },
-]
-workflow = [
+dev = [
     { name = "jupyter" },
     { name = "matplotlib", version = "3.9.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
     { name = "matplotlib", version = "3.10.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
@@ -293,26 +290,19 @@ workflow = [
     { name = "numpy", version = "2.4.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pandas", version = "3.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "pulp" },
-    { name = "pyfaidx" },
-    { name = "requests", version = "2.32.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
-    { name = "requests", version = "2.33.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
-    { name = "snakemake", version = "7.32.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "snakemake", version = "9.19.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "xlrd" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "pandas", version = "3.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "plotly" },
+    { name = "pulp" },
     { name = "pyfaidx" },
     { name = "pyright" },
     { name = "pytest", version = "8.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
     { name = "pytest", version = "9.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
     { name = "pytest-cov" },
+    { name = "requests", version = "2.32.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
+    { name = "requests", version = "2.33.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
     { name = "ruff" },
+    { name = "snakemake", version = "7.32.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "snakemake", version = "9.19.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "xlrd" },
 ]
 workflow = [
     { name = "jupyter" },
@@ -324,6 +314,7 @@ workflow = [
     { name = "numpy", version = "2.4.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pandas", version = "3.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "plotly" },
     { name = "pulp" },
     { name = "pyfaidx" },
     { name = "requests", version = "2.32.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
@@ -335,41 +326,23 @@ workflow = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cancer-mutation-atlas", extras = ["workflow"], marker = "extra == 'dev'" },
     { name = "jupyter", marker = "extra == 'workflow'" },
     { name = "matplotlib", marker = "extra == 'workflow'" },
     { name = "nbconvert", marker = "extra == 'workflow'" },
     { name = "numpy", marker = "extra == 'workflow'" },
     { name = "pandas", marker = "extra == 'workflow'" },
-    { name = "plotly", marker = "extra == 'report'", specifier = ">=6.7.0" },
+    { name = "plotly", marker = "extra == 'workflow'", specifier = ">=6.7.0" },
     { name = "pulp", marker = "extra == 'workflow'", specifier = "<=2.7.0" },
     { name = "pyarrow" },
     { name = "pyfaidx", marker = "extra == 'workflow'" },
+    { name = "pyright", marker = "extra == 'dev'" },
+    { name = "pytest", marker = "extra == 'dev'" },
+    { name = "pytest-cov", marker = "extra == 'dev'" },
     { name = "requests", marker = "extra == 'workflow'" },
+    { name = "ruff", marker = "extra == 'dev'" },
     { name = "snakemake", marker = "extra == 'workflow'" },
     { name = "xlrd", marker = "extra == 'workflow'" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pandas" },
-    { name = "plotly", specifier = ">=6.7.0" },
-    { name = "pyfaidx" },
-    { name = "pyright" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "ruff" },
-]
-workflow = [
-    { name = "jupyter" },
-    { name = "matplotlib" },
-    { name = "nbconvert" },
-    { name = "numpy" },
-    { name = "pandas" },
-    { name = "pulp", specifier = "<=2.7.0" },
-    { name = "pyfaidx" },
-    { name = "requests" },
-    { name = "snakemake" },
-    { name = "xlrd" },
 ]
 
 [[package]]
