@@ -1,23 +1,20 @@
 """Snakemake workflow integration tests.
 
 These tests run the full Snakemake workflow on synthetic fixture data and
-require external tools passed via environment variables:
+require the tools directory to be passed via an environment variable:
 
-    LIFTOVER_BIN    – path to the UCSC liftOver binary
-    LIFTOVER_CHAIN  – path to hg19ToHg38.over.chain.gz
-    REFERENCE_FASTA – path to hg38 reference FASTA (must have a .fai index beside it)
+    TOOLS_DIR – directory containing liftOver, hg19ToHg38.over.chain.gz, hg38.fa (+ hg38.fa.fai)
 
 If the fixture directory (test_data/snakemake/) does not exist, generate it
 on the remote system first:
 
-    uv run python scripts/generate_snakemake_test_fixtures.py \\
+    python scripts/generate_snakemake_test_fixtures.py \\
         --base-dir /path/to/bootstrapped/base \\
         --output-dir test_data/snakemake
 
 Run these tests with:
 
-    LIFTOVER_BIN=... LIFTOVER_CHAIN=... REFERENCE_FASTA=... \\
-        uv run pytest -m snakemake_integration
+    TOOLS_DIR=/path/to/tools pytest -m snakemake_integration
 """
 
 from __future__ import annotations
@@ -36,20 +33,15 @@ REPO_ROOT = Path(__file__).parent.parent
 FIXTURE_DIR = REPO_ROOT / "test_data" / "snakemake"
 SNAKEFILE = REPO_ROOT / "workflow" / "Snakefile"
 
-_ENV_LIFTOVER_BIN = "LIFTOVER_BIN"
-_ENV_LIFTOVER_CHAIN = "LIFTOVER_CHAIN"
-_ENV_REFERENCE_FASTA = "REFERENCE_FASTA"
+_ENV_TOOLS_DIR = "TOOLS_DIR"
 
 
-def _tool_env() -> dict[str, str]:
-    return {k: os.environ[k] for k in (_ENV_LIFTOVER_BIN, _ENV_LIFTOVER_CHAIN, _ENV_REFERENCE_FASTA) if k in os.environ}
-
-
-def _have_tools() -> bool:
-    env = _tool_env()
-    return all(k in env for k in (_ENV_LIFTOVER_BIN, _ENV_LIFTOVER_CHAIN, _ENV_REFERENCE_FASTA)) and all(
-        Path(v).exists() for v in env.values()
-    )
+def _tools_dir() -> Path | None:
+    val = os.environ.get(_ENV_TOOLS_DIR)
+    if not val:
+        return None
+    p = Path(val)
+    return p if p.is_dir() else None
 
 
 def _skip_unless_ready() -> None:
@@ -58,10 +50,10 @@ def _skip_unless_ready() -> None:
             f"Fixture dir {FIXTURE_DIR} not found — run "
             "scripts/generate_snakemake_test_fixtures.py to create it"
         )
-    if not _have_tools():
+    if _tools_dir() is None:
         pytest.skip(
-            f"Set {_ENV_LIFTOVER_BIN}, {_ENV_LIFTOVER_CHAIN}, {_ENV_REFERENCE_FASTA} "
-            "environment variables to run Snakemake integration tests"
+            f"Set {_ENV_TOOLS_DIR}=/path/to/tools to run Snakemake integration tests "
+            "(directory must contain liftOver, hg19ToHg38.over.chain.gz, hg38.fa)"
         )
 
 
@@ -79,22 +71,16 @@ def workflow_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """
     _skip_unless_ready()
 
-    env = _tool_env()
+    tools_dir = _tools_dir()
+    assert tools_dir is not None
     work = tmp_path_factory.mktemp("snakemake_run")
 
     # Copy committed fixture data so Snakemake input files are readable
     base = work / "base"
     shutil.copytree(FIXTURE_DIR, base, symlinks=True)
 
-    # Symlink real tools into base/tools/ (Snakefile does f"{BASE}/{config_key}")
-    tools = base / "tools"
-    tools.mkdir(exist_ok=True)
-    (tools / "liftOver").symlink_to(env[_ENV_LIFTOVER_BIN])
-    (tools / "hg19ToHg38.over.chain.gz").symlink_to(env[_ENV_LIFTOVER_CHAIN])
-    (tools / "hg38.fa").symlink_to(env[_ENV_REFERENCE_FASTA])
-    fai = Path(env[_ENV_REFERENCE_FASTA] + ".fai")
-    if fai.exists():
-        (tools / "hg38.fa.fai").symlink_to(fai)
+    # Symlink the entire tools/ directory (Snakefile does f"{BASE}/tools/<name>")
+    (base / "tools").symlink_to(tools_dir)
 
     # Pre-populate REBC metadata so the GDC API rule is skipped
     fixture_meta = FIXTURE_DIR / "prepared" / "metadata" / "metadata.REBC.txt"
