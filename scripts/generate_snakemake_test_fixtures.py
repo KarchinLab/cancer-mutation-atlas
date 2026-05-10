@@ -306,7 +306,15 @@ def main() -> None:
     print()
     print("Done.  Commit test_data/snakemake/ to the repo.")
     print("Run tests with:")
-    print("  LIFTOVER_BIN=... LIFTOVER_CHAIN=... REFERENCE_FASTA=... uv run pytest -m snakemake_integration")
+    print("  TOOLS_DIR=/path/to/tools pytest -m snakemake_integration")
+    print()
+    print("TOOLS_DIR must be a directory containing:")
+    print("  liftOver, hg19ToHg38.over.chain.gz, hg38.fa (+ hg38.fa.fai)")
+    print()
+    print("Note: REBC tests are skipped if REBC fixture generation was skipped above.")
+    print("      To generate REBC fixtures, first run:")
+    print("        snakemake prepared/metadata/metadata.REBC.txt")
+    print("      then re-run this script.")
 
 
 if __name__ == "__main__":
