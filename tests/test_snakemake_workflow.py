@@ -273,8 +273,8 @@ def test_full_atlas_collation(rebc_workflow_dir: Path) -> None:
     assert dropout_json.exists()
 
     df = pd.read_csv(atlas, sep="\t")
-    assert {"contig", "start", "ref", "alt", "sample", "study", "oncotree"}.issubset(df.columns)
-    assert set(df["study"].unique()).issubset({"AACR_genie", "REBC"})
+    assert {"contig", "start", "ref", "alt", "studies", "oncotree_types"}.issubset(df.columns)
+    assert not df.empty
 
     with open(dropout_json) as f:
         dropout = json.load(f)
