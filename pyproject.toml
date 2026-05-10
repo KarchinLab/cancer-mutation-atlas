@@ -30,6 +30,11 @@ build-backend = "hatchling.build"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--cov --cov-report=term-missing"
+filterwarnings = [
+    # Python 3.13 re module uses an SQLite cache for compiled patterns; the
+    # connections are never explicitly closed and trigger ResourceWarning on GC.
+    "ignore:unclosed database:ResourceWarning",
+]
 markers = [
     "snakemake_integration: end-to-end Snakemake workflow tests (require external tool env vars and fixture data)",
 ]
