@@ -44,6 +44,10 @@ def _tools_dir() -> Path | None:
     return p if p.is_dir() else None
 
 
+def _have_rebc_fixtures() -> bool:
+    return (FIXTURE_DIR / "Manifests" / "gdc_manifest.REBC.txt").exists()
+
+
 def _skip_unless_ready() -> None:
     if not FIXTURE_DIR.exists():
         pytest.skip(
@@ -54,6 +58,15 @@ def _skip_unless_ready() -> None:
         pytest.skip(
             f"Set {_ENV_TOOLS_DIR}=/path/to/tools to run Snakemake integration tests "
             "(directory must contain liftOver, hg19ToHg38.over.chain.gz, hg38.fa)"
+        )
+
+
+def _skip_unless_rebc() -> None:
+    _skip_unless_ready()
+    if not _have_rebc_fixtures():
+        pytest.skip(
+            "REBC fixtures not present — re-run generate_snakemake_test_fixtures.py "
+            "after running: snakemake prepared/metadata/metadata.REBC.txt"
         )
 
 
@@ -191,13 +204,20 @@ def test_genie_prep_stats(workflow_dir: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(scope="module")
+def rebc_workflow_dir(workflow_dir: Path) -> Path:
+    """Skip REBC tests when the REBC fixtures were not generated."""
+    _skip_unless_rebc()
+    return workflow_dir
+
+
 @pytest.mark.snakemake_integration
-def test_rebc_mutations(workflow_dir: Path) -> None:
+def test_rebc_mutations(rebc_workflow_dir: Path) -> None:
     """REBC MuTect2 VCFs → mutations.tsv (VCF parsing + ref validation)."""
-    result = _run_snakemake(workflow_dir, "prepared/REBC/mutations.tsv")
+    result = _run_snakemake(rebc_workflow_dir, "prepared/REBC/mutations.tsv")
     assert result.returncode == 0
 
-    tsv = workflow_dir / "prepared" / "REBC" / "mutations.tsv"
+    tsv = rebc_workflow_dir / "prepared" / "REBC" / "mutations.tsv"
     assert tsv.exists()
     df = pd.read_csv(tsv, sep="\t")
     # Fixtures may have few mutations after min_tumor_ad filter; just check schema
@@ -208,12 +228,12 @@ def test_rebc_mutations(workflow_dir: Path) -> None:
 
 
 @pytest.mark.snakemake_integration
-def test_rebc_samples(workflow_dir: Path) -> None:
+def test_rebc_samples(rebc_workflow_dir: Path) -> None:
     """REBC metadata → samples.tsv with synthetic IDs."""
-    result = _run_snakemake(workflow_dir, "prepared/REBC/samples.tsv")
+    result = _run_snakemake(rebc_workflow_dir, "prepared/REBC/samples.tsv")
     assert result.returncode == 0
 
-    samples = pd.read_csv(workflow_dir / "prepared" / "REBC" / "samples.tsv", sep="\t")
+    samples = pd.read_csv(rebc_workflow_dir / "prepared" / "REBC" / "samples.tsv", sep="\t")
     assert not samples.empty
     assert {"sample", "oncotree", "study"}.issubset(samples.columns)
     assert (samples["study"] == "REBC").all()
@@ -221,12 +241,12 @@ def test_rebc_samples(workflow_dir: Path) -> None:
 
 
 @pytest.mark.snakemake_integration
-def test_rebc_prep_stats(workflow_dir: Path) -> None:
+def test_rebc_prep_stats(rebc_workflow_dir: Path) -> None:
     """REBC prep_stats.json has required fields."""
-    result = _run_snakemake(workflow_dir, "prepared/REBC/prep_stats.json")
+    result = _run_snakemake(rebc_workflow_dir, "prepared/REBC/prep_stats.json")
     assert result.returncode == 0
 
-    with open(workflow_dir / "prepared" / "REBC" / "prep_stats.json") as f:
+    with open(rebc_workflow_dir / "prepared" / "REBC" / "prep_stats.json") as f:
         stats = json.load(f)
     assert stats["study"] == "REBC"
     assert stats["input_mutation_records"] >= stats["output_mutation_records"] >= 0
@@ -239,13 +259,13 @@ def test_rebc_prep_stats(workflow_dir: Path) -> None:
 
 
 @pytest.mark.snakemake_integration
-def test_full_atlas_collation(workflow_dir: Path) -> None:
+def test_full_atlas_collation(rebc_workflow_dir: Path) -> None:
     """Both studies → atlas.germline_unfiltered.tsv + dropout stats."""
-    result = _run_snakemake(workflow_dir, "prepared/atlas.germline_unfiltered.tsv")
+    result = _run_snakemake(rebc_workflow_dir, "prepared/atlas.germline_unfiltered.tsv")
     assert result.returncode == 0
 
-    atlas = workflow_dir / "prepared" / "atlas.germline_unfiltered.tsv"
-    dropout_json = workflow_dir / "prepared" / "collate_dropout.json"
+    atlas = rebc_workflow_dir / "prepared" / "atlas.germline_unfiltered.tsv"
+    dropout_json = rebc_workflow_dir / "prepared" / "collate_dropout.json"
 
     assert atlas.exists()
     assert dropout_json.exists()
