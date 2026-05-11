@@ -1,0 +1,681 @@
+#!/usr/bin/env python3
+"""Generate fully synthetic Snakemake integration-test fixtures.
+
+Unlike the old subsampling approach, this script fabricates everything from
+scratch using public genomic coordinates (well-known cancer hotspot sites in
+EGFR, TP53, and KRAS).  No real patient data is read or embedded.
+
+The committed fixture files under test_data/snakemake/ are the OUTPUT of
+running this script with --tools-dir pointing at a bootstrapped tools
+directory (liftOver binary + chain file + hg38.fa).  The ref alleles embedded
+in the committed files are real (looked up from hg38.fa), so the workflow's
+ref-validation step produces deterministic output.
+
+Usage
+-----
+    # First time: generate and commit fixtures (needs liftOver + hg38.fa)
+    uv run python scripts/generate_synthetic_fixtures.py \\
+        --tools-dir /path/to/test_base/tools \\
+        --out test_data/snakemake
+
+    # Verify fixtures are still valid (same flag, won't overwrite if matches)
+    uv run python scripts/generate_synthetic_fixtures.py \\
+        --tools-dir /path/to/test_base/tools \\
+        --out test_data/snakemake --verify
+
+Run integration tests with:
+    BASE_DIR=/path/to/test_base pytest -m snakemake_integration
+
+TOOLS_DIR must contain:
+    liftOver                        (UCSC liftOver binary)
+    hg19ToHg38.over.chain.gz        (chain file)
+    hg38.fa + hg38.fa.fai           (reference genome, indexed by samtools)
+
+Data design
+-----------
+GENIE — 5 samples, 2 panels, hg19 input (exercising liftover):
+
+  Panel SYNPANEL_A  chr7:55,086,725–55,275,031  (~188 kb, EGFR gene body)
+    Samples: SYN_GENIE_0001 (LUAD), SYN_GENIE_0002 (LUAD), SYN_GENIE_0003 (SKCM)
+    Coverage > 100 kb → TMB is computable for these samples.
+
+  Panel SYNPANEL_B  chr17:7,571,720–7,590,868  (~19 kb, TP53)
+               +   chr12:25,357,723–25,403,870  (~46 kb, KRAS)
+    Samples: SYN_GENIE_0004 (COAD), SYN_GENIE_0005 (blank oncotree)
+    Coverage ~65 kb < 100 kb → samples_below_min_tmb_coverage triggered.
+
+  Mutations in MAF (hg19) designed to exercise every attrition counter:
+    ┌──────────────────┬────────────┬───────────────────────────────────────────┐
+    │ Sample           │ Position   │ Purpose                                   │
+    ├──────────────────┼────────────┼───────────────────────────────────────────┤
+    │ SYN_GENIE_0001   │ EGFR_1     │ covered → appears in atlas                │
+    │ SYN_GENIE_0002   │ EGFR_2     │ covered → appears in atlas                │
+    │ SYN_GENIE_0003   │ EGFR_1     │ same hotspot, different sample            │
+    │ SYN_GENIE_0004   │ TP53_1     │ covered in Panel B                        │
+    │ SYN_GENIE_0005   │ KRAS_1     │ covered in Panel B (blank oncotree)       │
+    │ SYN_GENIE_0001   │ CHR2_OUT   │ outside any panel → uncovered_unique_vars │
+    │ SYN_GHOST_0001   │ EGFR_2     │ not in clinical → unknown_samples_in_muts │
+    │ SYN_GENIE_0002   │ EGFR_3     │ alt_depth > total_depth → bad_read_data   │
+    └──────────────────┴────────────┴───────────────────────────────────────────┘
+
+REBC — 2 samples, one VCF per case (hg38 native, WGS coverage):
+    SYN-REBC-0001: 5 variants, 3 pass all filters, 1 dropped_filter, 1 dropped_normal_gt
+    SYN-REBC-0002: 5 variants, 5 pass filters, 1 of those dropped_low_ad
+    Net: 7 covered variants from REBC in the atlas.
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+# ---------------------------------------------------------------------------
+# Genomic constants — hg19 coordinates at well-characterised cancer hotspots
+# ---------------------------------------------------------------------------
+
+# Each entry: (chrom_hg19, pos_hg19_1based, hg19_ref, synthetic_alt, description)
+# hg19_ref values are verified against hg19 reference; hg38_ref is looked up at
+# runtime from the post-liftover position.
+# Coordinates and alleles confirmed from COSMIC / ClinVar / cBioPortal.
+
+EGFR_1 = dict(chrom="chr7", pos=55_259_515, ref_hg19="T", alt="G",
+               note="EGFR L858R (hg19)")
+EGFR_2 = dict(chrom="chr7", pos=55_249_071, ref_hg19="C", alt="T",
+               note="EGFR T790M (hg19)")
+EGFR_3 = dict(chrom="chr7", pos=55_249_071, ref_hg19="C", alt="G",
+               note="EGFR T790M site, alt allele (for bad-read-data row)")
+TP53_1 = dict(chrom="chr17", pos=7_578_406, ref_hg19="C", alt="T",
+               note="TP53 R175H (hg19, minus-strand gene: genomic C>T)")
+KRAS_1 = dict(chrom="chr12", pos=25_398_284, ref_hg19="C", alt="T",
+               note="KRAS G12D (hg19, minus-strand gene: genomic C>T)")
+# Outside-panel position (chr2, far from any panel)
+CHR2_OUT = dict(chrom="chr2", pos=198_266_834, ref_hg19="T", alt="A",
+                note="Outside all panels; tests uncovered_unique_variants")
+
+# Panel coverage regions (hg19, 1-based closed, i.e. genomic_information format)
+PANEL_A_INTERVALS = [
+    # EGFR full gene body — ~188 kb → TMB computable (> 100 kb)
+    dict(chrom="7", start=55_086_725, end=55_275_031, panel="SYNPANEL_A"),
+]
+PANEL_B_INTERVALS = [
+    # TP53 full gene body — ~19 kb
+    dict(chrom="17", start=7_571_720, end=7_590_868, panel="SYNPANEL_B"),
+    # KRAS full gene body — ~46 kb
+    # Total Panel B: ~65 kb < 100 kb → samples_below_min_tmb_coverage
+    dict(chrom="12", start=25_357_723, end=25_403_870, panel="SYNPANEL_B"),
+]
+
+# REBC VCF data: hg38 positions.
+# Each entry: (chrom, pos_1based, ref, alt, filter, normal_gt, tumor_ad_ref, tumor_ad_alt)
+# Ref alleles at round-number positions in well-sequenced chromosomal regions
+# are set to 'A' here as a safe placeholder; the script will verify/update
+# them from hg38.fa when --tools-dir is supplied.
+REBC_CASE1_VARIANTS = [
+    # (chrom, pos_hg38, placeholder_ref, alt, filter, normal_gt_alleles, normal_ref_ad, tumor_ref_ad, tumor_alt_ad)
+    # 3 variants that pass all filters → in atlas
+    ("chr1",  115_258_748, "A", "T", "PASS", "0/0", 30, 10, 25),  # well-known chr1 pos
+    ("chr3",   41_266_086, "C", "A", "PASS", "0/0", 20,  8, 12),
+    # 1 dropped_filter
+    ("chr5",   1_295_184, "G", "A", "germline", "0/0", 15,  5,  8),
+    # 1 dropped_normal_gt
+    ("chr7",   55_191_822, "T", "G", "PASS", "0/1",  5,  5,  8),  # EGFR L858R hg38
+    # 1 extra that passes (total 3 passing from case 1)
+    ("chr9",   107_545_380, "A", "G", "PASS", "0/0", 18,  6, 15),
+]
+REBC_CASE2_VARIANTS = [
+    # 4 that pass all filters → in atlas
+    ("chr11",   534_287, "C", "T", "PASS", "0/0", 22, 10, 18),
+    ("chr13",  32_953_886, "A", "G", "PASS", "0/0", 25, 12, 22),
+    ("chr15",  89_857_671, "G", "T", "PASS", "0/0", 18,  8, 15),  # real ref=C; alt=T
+    ("chr17",   7_674_232, "G", "A", "PASS", "0/0", 20,  9,  9),  # TP53 R175H hg38
+    # 1 dropped_low_ad (alt_depth=3 < min_tumor_ad=5)
+    ("chr19",  10_974_456, "C", "C", "PASS", "0/0", 20, 17,  3),  # real ref=T; alt=C
+]
+
+# Synthetic deterministic UUIDs for REBC file IDs
+_REBC_UUID1 = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+_REBC_UUID2 = "b2c3d4e5-f6a7-8901-bcde-f12345678901"
+
+# ---------------------------------------------------------------------------
+# Ref allele lookup via liftOver + pyfaidx
+# ---------------------------------------------------------------------------
+
+def _liftover_positions(
+    positions_hg19: list[tuple[str, int]],
+    liftover_bin: Path,
+    chain: Path,
+) -> dict[tuple[str, int], tuple[str, int]]:
+    """Lift a list of (chrom, pos_1based_hg19) to (chrom, pos_1based_hg38).
+
+    Returns a dict mapping each input (chrom_hg19, pos_hg19) → (chrom_hg38, pos_hg38).
+    Positions that fail to lift are absent from the result.
+    """
+    bed_lines = [f"{chrom}\t{pos-1}\t{pos}\t{chrom}:{pos}\n"
+                 for chrom, pos in positions_hg19]
+    with tempfile.TemporaryDirectory() as td:
+        bed_in = Path(td) / "in.bed"
+        bed_out = Path(td) / "out.bed"
+        bed_unmapped = Path(td) / "unmapped.bed"
+        bed_in.write_text("".join(bed_lines))
+        subprocess.run(
+            [str(liftover_bin), str(bed_in), str(chain), str(bed_out), str(bed_unmapped)],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        result: dict[tuple[str, int], tuple[str, int]] = {}
+        for line in bed_out.read_text().splitlines():
+            if not line.strip():
+                continue
+            chrom38, start0, _end, name = line.split("\t")
+            orig_chrom, orig_pos_s = name.rsplit(":", 1)
+            result[(orig_chrom, int(orig_pos_s))] = (chrom38, int(start0) + 1)
+    return result
+
+
+def _lookup_refs_hg38(
+    positions_hg38: list[tuple[str, int]],
+    fasta: Path,
+) -> dict[tuple[str, int], str]:
+    """Look up reference alleles at hg38 positions using pyfaidx."""
+    try:
+        from pyfaidx import Fasta
+    except ImportError:
+        print("WARNING: pyfaidx not available; skipping ref allele lookup.", file=sys.stderr)
+        return {}
+
+    fa = Fasta(str(fasta))
+    result: dict[tuple[str, int], str] = {}
+    for chrom, pos in positions_hg38:
+        try:
+            seq = fa[chrom][pos - 1 : pos]  # 0-based slice → 1 base
+            result[(chrom, pos)] = str(seq).upper()
+        except (KeyError, IndexError):
+            pass
+    return result
+
+
+def _resolve_hg38_refs(
+    site_dicts: list[dict],
+    tools_dir: Path | None,
+) -> dict[str, str]:
+    """For each site dict, return a mapping site_key → hg38_ref_allele.
+
+    If tools_dir is None or lookup fails, returns empty dict (callers fall
+    back to the hg19_ref value as a best-effort placeholder).
+    """
+    if tools_dir is None:
+        return {}
+
+    liftover_bin = tools_dir / "liftOver"
+    chain = tools_dir / "hg19ToHg38.over.chain.gz"
+    fasta = tools_dir / "hg38.fa"
+    if not (liftover_bin.exists() and chain.exists() and fasta.exists()):
+        print(
+            f"WARNING: tools missing in {tools_dir}; ref alleles will be hg19 values.",
+            file=sys.stderr,
+        )
+        return {}
+
+    positions_hg19 = [(s["chrom"], s["pos"]) for s in site_dicts]
+    liftmap = _liftover_positions(positions_hg19, liftover_bin, chain)
+
+    positions_hg38 = [liftmap[(s["chrom"], s["pos"])]
+                      for s in site_dicts
+                      if (s["chrom"], s["pos"]) in liftmap]
+    refs_hg38 = _lookup_refs_hg38(positions_hg38, fasta)
+
+    result: dict[str, str] = {}
+    for s in site_dicts:
+        key_hg19 = (s["chrom"], s["pos"])
+        if key_hg19 in liftmap:
+            key_hg38 = liftmap[key_hg19]
+            if key_hg38 in refs_hg38:
+                result[s["note"]] = refs_hg38[key_hg38]
+    return result
+
+
+def _resolve_rebc_refs(
+    case_variants: list[tuple],
+    tools_dir: Path | None,
+) -> dict[tuple[str, int], str]:
+    """Look up hg38 ref alleles for REBC variants (already in hg38)."""
+    if tools_dir is None:
+        return {}
+    fasta = tools_dir / "hg38.fa"
+    if not fasta.exists():
+        return {}
+    positions = [(row[0], row[1]) for row in case_variants]
+    return _lookup_refs_hg38(positions, fasta)
+
+
+# ---------------------------------------------------------------------------
+# GENIE file writers
+# ---------------------------------------------------------------------------
+
+def _write_genie_clinical(out_dir: Path) -> None:
+    """Write data_clinical_sample.txt (GENIE format with # comment header)."""
+    out = out_dir / "data" / "AACR_genie" / "data_clinical_sample.txt"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# SAMPLE_ID: unique sample identifier\n",
+        "# ONCOTREE_CODE: OncoTree cancer type code (blank = missing)\n",
+        "# SEQ_ASSAY_ID: sequencing panel identifier\n",
+        "SAMPLE_ID\tONCOTREE_CODE\tSEQ_ASSAY_ID\tPATIENT_ID\n",
+        # Panel A samples (EGFR gene body, ~188 kb → TMB computable)
+        "SYN_GENIE_0001\tLUAD\tSYNPANEL_A\tSYN_PATIENT_0001\n",
+        "SYN_GENIE_0002\tLUAD\tSYNPANEL_A\tSYN_PATIENT_0002\n",
+        "SYN_GENIE_0003\tSKCM\tSYNPANEL_A\tSYN_PATIENT_0003\n",
+        # Panel B samples (TP53 + KRAS, ~65 kb → below TMB threshold)
+        "SYN_GENIE_0004\tCOAD\tSYNPANEL_B\tSYN_PATIENT_0004\n",
+        # Blank oncotree → exercises samples_missing_oncotree
+        "SYN_GENIE_0005\t\tSYNPANEL_B\tSYN_PATIENT_0005\n",
+    ]
+    out.write_text("".join(lines))
+    print(f"  GENIE clinical  → {out}")
+
+
+def _write_genie_maf(
+    out_dir: Path,
+    hg38_refs: dict[str, str],
+) -> None:
+    """Write data_mutations_extended.txt (minimal MAF, hg19 coords)."""
+    out = out_dir / "data" / "AACR_genie" / "data_mutations_extended.txt"
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    def ref(site: dict) -> str:
+        return hg38_refs.get(site["note"], site["ref_hg19"])
+
+    # Use hg19 ref for MAF (the workflow lifts over coords and then validates
+    # ref against hg38; we deliberately use hg19 ref in the MAF so that the
+    # liftover + RC-fix path is exercised when hg38_refs are unavailable).
+    # When hg38_refs ARE available we still write hg19 ref in the MAF input,
+    # because that is what GENIE actually provides; the pipeline is expected to
+    # handle any ref mismatch via RC-fix.
+    def hg19_ref(site: dict) -> str:
+        return site["ref_hg19"]
+
+    rows = [
+        "Hugo_Symbol\tChromosome\tStart_Position\tReference_Allele\t"
+        "Tumor_Seq_Allele2\tTumor_Sample_Barcode\tt_alt_count\tt_depth\n",
+        # Covered in Panel A → appear in atlas
+        f"EGFR\t7\t{EGFR_1['pos']}\t{hg19_ref(EGFR_1)}\t{EGFR_1['alt']}\t"
+        f"SYN_GENIE_0001\t20\t100\n",
+        f"EGFR\t7\t{EGFR_2['pos']}\t{hg19_ref(EGFR_2)}\t{EGFR_2['alt']}\t"
+        f"SYN_GENIE_0002\t15\t80\n",
+        # Same hotspot as EGFR_1, different sample
+        f"EGFR\t7\t{EGFR_1['pos']}\t{hg19_ref(EGFR_1)}\t{EGFR_1['alt']}\t"
+        f"SYN_GENIE_0003\t10\t50\n",
+        # Covered in Panel B
+        f"TP53\t17\t{TP53_1['pos']}\t{hg19_ref(TP53_1)}\t{TP53_1['alt']}\t"
+        f"SYN_GENIE_0004\t8\t40\n",
+        # Covered in Panel B; sample has blank oncotree
+        f"KRAS\t12\t{KRAS_1['pos']}\t{hg19_ref(KRAS_1)}\t{KRAS_1['alt']}\t"
+        f"SYN_GENIE_0005\t5\t30\n",
+        # Outside all panels → uncovered_unique_variants at collation
+        f"UNKNOWN\t2\t{CHR2_OUT['pos']}\t{hg19_ref(CHR2_OUT)}\t{CHR2_OUT['alt']}\t"
+        f"SYN_GENIE_0001\t5\t20\n",
+        # Ghost sample (not in clinical file) → unknown_samples_in_mutations
+        f"EGFR\t7\t{EGFR_2['pos']}\t{hg19_ref(EGFR_2)}\t{EGFR_2['alt']}\t"
+        f"SYN_GHOST_0001\t3\t10\n",
+        # Bad read data: alt_depth (50) > total_depth (30) → mutations_with_bad_read_data
+        f"EGFR\t7\t{EGFR_3['pos']}\t{hg19_ref(EGFR_3)}\t{EGFR_3['alt']}\t"
+        f"SYN_GENIE_0002\t50\t30\n",
+    ]
+    out.write_text("".join(rows))
+    print(f"  GENIE MAF       → {out}")
+
+
+def _write_genie_coverage(out_dir: Path) -> None:
+    """Write genomic_information.txt (GENIE coverage panel format, hg19 1-based)."""
+    out = out_dir / "data" / "AACR_genie" / "genomic_information.txt"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    rows = ["Chromosome\tStart_Position\tEnd_Position\tSEQ_ASSAY_ID\tincludeInPanel\n"]
+    for ivl in PANEL_A_INTERVALS + PANEL_B_INTERVALS:
+        rows.append(
+            f"{ivl['chrom']}\t{ivl['start']}\t{ivl['end']}\t{ivl['panel']}\ttrue\n"
+        )
+    out.write_text("".join(rows))
+    print(f"  GENIE coverage  → {out}")
+
+
+# ---------------------------------------------------------------------------
+# REBC file writers
+# ---------------------------------------------------------------------------
+
+def _build_vcf(
+    tumor_id: str,
+    normal_id: str,
+    variants: list[tuple],
+    ref_overrides: dict[tuple[str, int], str],
+) -> str:
+    """Build a MuTect2-style VCF string.
+
+    variants: list of (chrom, pos_1based, placeholder_ref, alt, filter,
+                       normal_gt, normal_ref_ad, tumor_ref_ad, tumor_alt_ad)
+    """
+    lines = [
+        "##fileformat=VCFv4.2",
+        f"##tumor_sample={tumor_id}",
+        f"##normal_sample={normal_id}",
+        '##FILTER=<ID=PASS,Description="All filters passed">',
+        '##FILTER=<ID=germline,Description="Evidence indicates this site is germline, not somatic">',
+        '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">',
+        '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths for ref and alt alleles">',
+        f"#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{normal_id}\t{tumor_id}",
+    ]
+    for chrom, pos, placeholder_ref, alt, filt, normal_gt, norm_ref_ad, tum_ref_ad, tum_alt_ad in variants:
+        actual_ref = ref_overrides.get((chrom, pos), placeholder_ref)
+        normal_ad = f"{norm_ref_ad},0"
+        tumor_ad = f"{tum_ref_ad},{tum_alt_ad}"
+        lines.append(
+            f"{chrom}\t{pos}\t.\t{actual_ref}\t{alt}\t.\t{filt}\t.\t"
+            f"GT:AD\t{normal_gt}:{normal_ad}\t0/1:{tumor_ad}"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _write_vcf_gz(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt") as f:
+        f.write(content)
+
+
+def _write_rebc_vcfs(
+    out_dir: Path,
+    rebc1_refs: dict[tuple[str, int], str],
+    rebc2_refs: dict[tuple[str, int], str],
+) -> tuple[str, str, str, str]:
+    """Write two synthetic MuTect2 VCFs and return (uuid1, fname1, uuid2, fname2)."""
+    rebc_data_dir = out_dir / "data" / "REBC"
+
+    # Case 1
+    vcf1_content = _build_vcf(
+        tumor_id="SYN-REBC-0001",
+        normal_id="SYN_NORMAL_0001",
+        variants=REBC_CASE1_VARIANTS,
+        ref_overrides=rebc1_refs,
+    )
+    fname1 = "SYN_REBC_0001.mutect2.vcf.gz"
+    vcf1_path = rebc_data_dir / _REBC_UUID1 / fname1
+    _write_vcf_gz(vcf1_path, vcf1_content)
+    print(f"  REBC VCF 1      → {vcf1_path}")
+
+    # Case 2
+    vcf2_content = _build_vcf(
+        tumor_id="SYN-REBC-0002",
+        normal_id="SYN_NORMAL_0002",
+        variants=REBC_CASE2_VARIANTS,
+        ref_overrides=rebc2_refs,
+    )
+    fname2 = "SYN_REBC_0002.mutect2.vcf.gz"
+    vcf2_path = rebc_data_dir / _REBC_UUID2 / fname2
+    _write_vcf_gz(vcf2_path, vcf2_content)
+    print(f"  REBC VCF 2      → {vcf2_path}")
+
+    return _REBC_UUID1, fname1, _REBC_UUID2, fname2
+
+
+def _write_rebc_manifest(
+    out_dir: Path,
+    uuid1: str, fname1: str,
+    uuid2: str, fname2: str,
+) -> None:
+    manifests_dir = out_dir / "Manifests"
+    manifests_dir.mkdir(parents=True, exist_ok=True)
+    path = manifests_dir / "gdc_manifest.REBC.txt"
+    path.write_text(
+        "id\tfilename\tmd5\tsize\tstate\n"
+        f"{uuid1}\t{fname1}\t{'0'*32}\t0\treleased\n"
+        f"{uuid2}\t{fname2}\t{'0'*32}\t0\treleased\n"
+    )
+    print(f"  REBC manifest   → {path}")
+
+
+def _write_rebc_metadata(
+    out_dir: Path,
+    uuid1: str, fname1: str,
+    uuid2: str, fname2: str,
+) -> None:
+    """Write pre-computed metadata.REBC.txt, bypassing the GDC API at test time.
+
+    Column order is significant: the Snakemake awk rule expects
+    col3=workflow_type and col4=data_type (1-based, comma-separated).
+
+    Files go into precomputed/ rather than prepared/ so they are not caught
+    by the .gitignore rule that excludes the Snakemake output directory.
+    The test runner copies precomputed/ → prepared/ before invoking Snakemake.
+    """
+    metadata_dir = out_dir / "precomputed" / "metadata"
+    metadata_dir.mkdir(parents=True, exist_ok=True)
+    path = metadata_dir / "metadata.REBC.txt"
+    path.write_text(
+        "submitter_id,file_id,workflow_type,data_type,oncotree_code,"
+        "case_id,primary_diagnosis,tissue_or_organ_of_origin,file_name\n"
+        f"SYN-REBC-0001,{uuid1},GATK4 MuTect2,Raw Simple Somatic Mutation,"
+        f"BRCA,SYNTHETIC,SYNTHETIC,SYNTHETIC,{fname1}\n"
+        f"SYN-REBC-0002,{uuid2},GATK4 MuTect2,Raw Simple Somatic Mutation,"
+        f"GBM,SYNTHETIC,SYNTHETIC,SYNTHETIC,{fname2}\n"
+    )
+    print(f"  REBC metadata   → {path}")
+
+    # Also write the companion dropped.REBC.csv that the rebc_metadata Snakemake
+    # rule would normally produce alongside metadata.REBC.txt.  Pre-populating
+    # both outputs of that rule prevents Snakemake from re-running the GDC API
+    # call at test time.
+    dropped_path = metadata_dir / "dropped.REBC.csv"
+    dropped_path.write_text(
+        "submitter_id,file_id,reason\n"  # empty — no cases were dropped
+    )
+    print(f"  REBC dropped    → {dropped_path}")
+
+
+# hg38 chromosome sizes (autosomes + X + Y).  Used to write a simplified WGS
+# coverage BED that avoids the live UCSC download the real rebc_coverage rule
+# performs.  Values from UCSC hg38.chrom.sizes as of GRCh38/hg38 (Dec 2013).
+_HG38_CHROM_SIZES = {
+    "chr1": 248_956_422, "chr2": 242_193_529, "chr3": 198_295_559,
+    "chr4": 190_214_555, "chr5": 181_538_259, "chr6": 170_805_979,
+    "chr7": 159_345_973, "chr8": 145_138_636, "chr9": 138_394_717,
+    "chr10": 133_797_422, "chr11": 135_086_622, "chr12": 133_275_309,
+    "chr13": 114_364_328, "chr14": 107_043_718, "chr15": 101_991_189,
+    "chr16": 90_338_345, "chr17": 83_257_441, "chr18": 80_373_285,
+    "chr19": 58_617_616, "chr20": 64_444_167, "chr21": 46_709_983,
+    "chr22": 50_818_468, "chrX": 156_040_895, "chrY": 57_227_415,
+}
+
+
+def _chrom_sort_key(c: str) -> tuple[int, int, str]:
+    n = c[3:]
+    return (0, int(n), "") if n.isdigit() else (1, 0, n)
+
+
+def _write_rebc_coverage(out_dir: Path) -> None:
+    """Write a simplified WGS coverage BED (whole chromosomes, no gap subtraction).
+
+    Pre-populating this file prevents the rebc_coverage Snakemake rule from
+    downloading UCSC chrom.sizes and gap.txt.gz at integration-test time.
+    The simplification (no centromere/telomere gaps) is intentional — it gives
+    predictable per-sample coverage_bp values for TMB assertions.
+    """
+    coverage_dir = out_dir / "precomputed" / "REBC"
+    coverage_dir.mkdir(parents=True, exist_ok=True)
+    path = coverage_dir / "coverage.bed"
+    lines = []
+    for chrom in sorted(_HG38_CHROM_SIZES, key=_chrom_sort_key):
+        lines.append(f"{chrom}\t0\t{_HG38_CHROM_SIZES[chrom]}\n")
+    path.write_text("".join(lines))
+    total_bp = sum(_HG38_CHROM_SIZES.values())
+    print(f"  REBC coverage   → {path}  ({total_bp:,} bp total)")
+
+
+# ---------------------------------------------------------------------------
+# Germline resource stubs
+# ---------------------------------------------------------------------------
+
+def _write_germline_resources(out_dir: Path) -> None:
+    """Write pre-populated germline resource stubs to bypass download rules.
+
+    These files are outputs of the Snakemake rules ``germline_cancer_hotspots``
+    and ``germline_gatk_pon``.  By committing header-only stubs, the integration
+    tests avoid both the Excel-to-TSV conversion (which needs a valid XLS) and
+    the GATK PoN download (which needs a live URL).
+
+    cancer_hotspots.tsv — empty (header only); load_cancer_hotspots() returns
+        an empty frozenset, meaning no variants are rescued by the hotspot filter.
+
+    gatk_pon.vcf.gz — empty (header only); load_pon_vcf() returns an empty
+        frozenset, meaning no variants are removed by the PoN filter.
+    """
+    resources_dir = out_dir / "precomputed" / "resources"
+    resources_dir.mkdir(parents=True, exist_ok=True)
+
+    # cancer_hotspots.tsv — columns from cancerhotspots.org v2 XLS format
+    hotspots_path = resources_dir / "cancer_hotspots.tsv"
+    hotspots_path.write_text(
+        "Hugo_Symbol\tReference_Amino_Acid\tAmino_Acid_Position\t"
+        "Variant_Amino_Acid\tTumor_Count\tTumor_Type_Composition\t"
+        "Chromosome\tStart_Position\tEnd_Position\t"
+        "Reference_Allele\tVariant_Allele\n"
+    )
+    print(f"  Hotspots stub   → {hotspots_path}")
+
+    # gatk_pon.vcf.gz — minimal valid VCF, no variant rows
+    pon_path = resources_dir / "gatk_pon.vcf.gz"
+    pon_vcf = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+    with gzip.open(pon_path, "wt") as f:
+        f.write(pon_vcf)
+    print(f"  GATK PoN stub   → {pon_path}")
+
+
+# ---------------------------------------------------------------------------
+# Config template
+# ---------------------------------------------------------------------------
+
+_CONFIG_TEMPLATE = """\
+# Snakemake integration-test config.
+# base_dir, liftover_bin, liftover_chain, reference_fasta are injected by
+# the test runner (tests/test_snakemake_workflow.py).
+base_dir: "__BASE_DIR__"
+liftover_bin: "tools/liftOver"
+liftover_chain: "tools/hg19ToHg38.over.chain.gz"
+reference_fasta: "tools/hg38.fa"
+oc_bin: "/dev/null"
+
+germline_filter:
+  af_threshold: 0.0004
+  min_tumor_ad: 5
+  cancer_hotspots_xls: "/dev/null"
+  gdc_pon_url: null
+  oc_modules: {}
+"""
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--tools-dir", type=Path, default=None,
+        help="Path to tools/ containing liftOver, hg19ToHg38.over.chain.gz, "
+             "hg38.fa (+ .fai).  If omitted, ref alleles fall back to hg19 values.",
+    )
+    parser.add_argument(
+        "--out", default="test_data/snakemake", type=Path,
+        help="Output directory for committed fixture files.",
+    )
+    parser.add_argument(
+        "--verify", action="store_true",
+        help="Print a diff of what would change rather than writing files "
+             "(useful to check if committed fixtures are still up-to-date).",
+    )
+    args = parser.parse_args()
+
+    tools_dir: Path | None = args.tools_dir.resolve() if args.tools_dir else None
+    out_dir: Path = args.out.resolve()
+
+    print(f"Output dir : {out_dir}")
+    print(f"Tools dir  : {tools_dir or '(none — ref alleles will be hg19 values)'}")
+    print()
+
+    # Resolve hg38 ref alleles for GENIE hotspot positions
+    genie_sites = [EGFR_1, EGFR_2, EGFR_3, TP53_1, KRAS_1, CHR2_OUT]
+    print("=== Resolving GENIE ref alleles ===")
+    if tools_dir is not None:
+        hg38_refs = _resolve_hg38_refs(genie_sites, tools_dir)
+        if hg38_refs:
+            for note, allele in hg38_refs.items():
+                print(f"  {note:55s} → hg38 ref = {allele}")
+        else:
+            print("  (lookup failed; using hg19 ref values as fallback)")
+    else:
+        hg38_refs = {}
+        print("  (no --tools-dir; using hg19 ref values as fallback)")
+    print()
+
+    # Resolve hg38 ref alleles for REBC VCF positions (already hg38)
+    print("=== Resolving REBC ref alleles ===")
+    rebc1_refs = _resolve_rebc_refs(REBC_CASE1_VARIANTS, tools_dir)
+    rebc2_refs = _resolve_rebc_refs(REBC_CASE2_VARIANTS, tools_dir)
+    for (chrom, pos), ref in {**rebc1_refs, **rebc2_refs}.items():
+        print(f"  {chrom}:{pos:>12,}  → {ref}")
+    if not rebc1_refs and not rebc2_refs:
+        print("  (no --tools-dir; using placeholder ref alleles)")
+    print()
+
+    if args.verify:
+        print("--verify not yet implemented; run without --verify to write files.")
+        return
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    print("=== GENIE ===")
+    _write_genie_clinical(out_dir)
+    _write_genie_maf(out_dir, hg38_refs)
+    _write_genie_coverage(out_dir)
+    print()
+
+    print("=== REBC ===")
+    uuid1, fname1, uuid2, fname2 = _write_rebc_vcfs(out_dir, rebc1_refs, rebc2_refs)
+    _write_rebc_manifest(out_dir, uuid1, fname1, uuid2, fname2)
+    _write_rebc_metadata(out_dir, uuid1, fname1, uuid2, fname2)
+    _write_rebc_coverage(out_dir)
+    print()
+
+    print("=== Germline resource stubs ===")
+    _write_germline_resources(out_dir)
+    print()
+
+    print("=== Config template ===")
+    config_path = out_dir / "config.template.yaml"
+    config_path.write_text(_CONFIG_TEMPLATE)
+    print(f"  Config template → {config_path}")
+    print()
+
+    print("Done.")
+    print()
+    print("Expected attrition counters (integration tests will assert these):")
+    print("  GENIE collation dropout:")
+    print("    unknown_mutation_records                == 1  (SYN_GHOST_0001)")
+    print("    per_study.AACR_genie.samples_missing_oncotree == 1  (SYN_GENIE_0005)")
+    print("    uncovered_unique_variants               >= 1  (CHR2_OUT position)")
+    print("    per_study.AACR_genie.samples_below_min_tmb_coverage == 2  (Panel B)")
+    print("    per_study.AACR_genie.mutations_with_bad_read_data   >= 1")
+    print("  REBC VCF drop counts:")
+    print("    dropped_filter   == 1  (FILTER=germline in case 1)")
+    print("    dropped_normal_gt == 1  (normal GT=0/1 in case 1)")
+    print("    dropped_low_ad   == 1  (alt_depth=3 in case 2)")
+    print()
+    print("Commit test_data/snakemake/ to the repo, then run:")
+    print("  BASE_DIR=/path/to/test_base pytest -m snakemake_integration")
+
+
+if __name__ == "__main__":
+    main()

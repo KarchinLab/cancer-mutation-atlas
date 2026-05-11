@@ -1,0 +1,15 @@
+# Snakemake integration-test config.
+# base_dir, liftover_bin, liftover_chain, reference_fasta are injected by
+# the test runner (tests/test_snakemake_workflow.py).
+base_dir: "__BASE_DIR__"
+liftover_bin: "tools/liftOver"
+liftover_chain: "tools/hg19ToHg38.over.chain.gz"
+reference_fasta: "tools/hg38.fa"
+oc_bin: "/dev/null"
+
+germline_filter:
+  af_threshold: 0.0004
+  min_tumor_ad: 5
+  cancer_hotspots_xls: "/dev/null"
+  gdc_pon_url: null
+  oc_modules: {}
