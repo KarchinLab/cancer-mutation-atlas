@@ -55,6 +55,39 @@ uv run pytest                   # tests with coverage summary
 
 All checks must pass before a pull request can be merged.
 
+## Integration Tests
+
+The unit tests above run entirely in-process and need no external tools.
+A separate suite of Snakemake integration tests exercises the full pipeline
+end-to-end; they are marked `snakemake_integration` and skipped by default.
+
+**One-time setup** — bootstrap a tools directory with liftOver, hg38.fa, and
+a minimal OpenCravat installation (~3.5 GB, dominated by hg38.fa):
+
+```bash
+mkdir -p /some/base/dir
+bash workflow/bootstrap_test_env.sh /some/base/dir/tools /some/base/dir/OC
+```
+
+The `thousandgenomes` OpenCravat module (~5 GB) is downloaded as part of the
+bootstrap and is required for the two OC-dependent tests (`test_atlas_stats`,
+`test_report_generation`).
+
+**Running the tests:**
+
+```bash
+# Full suite (all 10 tests, including OC)
+BASE_DIR=/some/base/dir uv run pytest -m snakemake_integration
+
+# Non-OC tests only (~30 s, no OpenCravat needed)
+BASE_DIR=/some/base/dir uv run pytest -m snakemake_integration \
+    -k "not test_atlas_stats and not test_report_generation"
+```
+
+The fixture data under `test_data/snakemake/` is fully synthetic (no real
+patient data).  See `test_data/snakemake/README.md` for a detailed description
+of the engineered attrition counters each fixture exercises.
+
 ## Pull Requests
 
  * Open PRs against `main`.
