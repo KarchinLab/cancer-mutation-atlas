@@ -18,13 +18,22 @@ mkdir -p "$TOOLS_DIR"
 echo "==> Installing tools into $TOOLS_DIR/"
 
 # ---------------------------------------------------------------------------
-# liftOver binary (Linux x86_64)
+# liftOver binary (architecture-aware)
 # ---------------------------------------------------------------------------
+OS="$(uname -s)"
+ARCH="$(uname -m)"
+if [[ "$OS" == "Darwin" && "$ARCH" == "arm64" ]]; then
+    LIFTOVER_URL="https://hgdownload.soe.ucsc.edu/admin/exe/macOSX.arm64/liftOver"
+elif [[ "$OS" == "Linux" ]]; then
+    LIFTOVER_URL="https://hgdownload.soe.ucsc.edu/admin/exe/linux.x86_64/liftOver"
+else
+    echo "ERROR: unsupported platform $OS/$ARCH" >&2
+    exit 1
+fi
+
 if [[ ! -x "$TOOLS_DIR/liftOver" ]]; then
-    echo "--> Downloading liftOver binary..."
-    wget -q --show-progress \
-        https://hgdownload.soe.ucsc.edu/admin/exe/linux.x86_64/liftOver \
-        -O "$TOOLS_DIR/liftOver"
+    echo "--> Downloading liftOver binary ($OS/$ARCH)..."
+    wget -q --show-progress "$LIFTOVER_URL" -O "$TOOLS_DIR/liftOver"
     chmod +x "$TOOLS_DIR/liftOver"
     echo "    OK: $TOOLS_DIR/liftOver"
 else

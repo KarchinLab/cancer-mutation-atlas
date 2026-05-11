@@ -5,6 +5,86 @@ from several studies and aggregates prevalence of individual
 mutations. It tracks prevalence according to the
 [OncoTree](https://oncotree.mskcc.org) [^1] cancer ontology.
 
+## Generating the Atlas
+
+Production runs happen in two phases: a semi-manual data download step,
+followed by the automated Snakemake workflow.
+
+### Phase 1 — Downloading study data
+
+Raw input data must be placed in a `data/` directory under a chosen base
+directory before the workflow can run.  Each study has its own subdirectory:
+
+```
+<base_dir>/
+  data/
+    AACR_genie/                  # AACR GENIE release (download from Synapse)
+      data_mutations_extended.txt
+      data_clinical_sample.txt
+      genomic_information.txt
+    REBC/                        # Renal Cell Carcinoma cohort (downloaded from GDC)
+      <uuid>/
+        <case>.mutect2.vcf.gz    # one VCF per case, fetched via GDC API
+  Manifests/
+    gdc_manifest.REBC.txt        # GDC file manifest, used to drive the VCF downloads
+  tools/
+    liftOver                     # UCSC liftOver binary
+    hg19ToHg38.over.chain.gz     # hg19 → hg38 chain file
+    hg38.fa  (+.fai)             # GRCh38 reference FASTA (indexed)
+    hotspots_v2.xls              # Cancer Hotspots v2 (cancerhotspots.org)
+```
+
+**AACR GENIE** — download a GENIE public release from
+[Synapse](https://www.synapse.org/#!Synapse:syn7222066) and extract the three
+files above into `data/AACR_genie/`.
+
+**REBC** — obtain a GDC manifest for the cohort (saved as
+`Manifests/gdc_manifest.REBC.txt`).  The workflow's `rebc_metadata` rule then
+calls the GDC API to resolve case metadata, and `rebc_mutect2_list` + the
+subsequent download rules fetch the individual MuTect2 VCFs into `data/REBC/`.
+
+**Reference tools** — `workflow/bootstrap_tools.sh` automates downloading
+liftOver, the chain file, and hg38.fa.  The Cancer Hotspots XLS must be
+downloaded manually from [cancerhotspots.org](https://www.cancerhotspots.org).
+
+### Phase 2 — Running the Snakemake workflow
+
+Once the data is in place, copy `workflow/config.yaml` to `<base_dir>/` and
+edit it to set `base_dir` and any other paths, then run:
+
+```bash
+# Dry run — show what would execute without running anything
+snakemake --snakefile workflow/Snakefile --directory <base_dir> -n
+
+# Full run with 8 cores
+snakemake --snakefile workflow/Snakefile --directory <base_dir> -j8
+```
+
+The workflow proceeds in the following stages:
+
+1. **GENIE prep** — lifts mutation and coverage coordinates from hg19 to hg38,
+   validates reference alleles against hg38.fa, and writes normalised
+   `mutations.tsv`, `samples.tsv`, and `coverage.bed` files.
+
+2. **REBC prep** — parses MuTect2 VCFs, applies VCF-level filters (FILTER
+   field, normal-genotype check, minimum alt read depth), validates reference
+   alleles, and writes the same normalised outputs.
+
+3. **Collation** — merges all study outputs into
+   `prepared/atlas.germline_unfiltered.tsv`, computing per-variant prevalence
+   across OncoTree types and studies.
+
+4. **Germline filtering** — annotates variants with population allele
+   frequencies (via OpenCravat / 1000 Genomes), removes common germline
+   variants, rescues known cancer hotspots, and applies Panel of Normals
+   filters to produce the final `prepared/atlas.tsv`.
+
+5. **Reporting** — generates `prepared/qc_report.html` (attrition and QC
+   statistics) and `prepared/exploration.html` (interactive variant explorer).
+
+All intermediate and final outputs land in `prepared/` inside the base
+directory.
+
 ## Data Type Definition
 
 The final data format is a TSV (tab-separated values) file with a
