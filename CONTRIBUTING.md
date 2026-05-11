@@ -65,7 +65,8 @@ end-to-end; they are marked `snakemake_integration` and skipped by default.
 the repo root.  Bootstrap it with:
 
 ```bash
-bash workflow/bootstrap_test_env.sh test_base/tools test_base/OC
+bash workflow/bootstrap_test_env.sh          # uses test_base/ at the repo root (default)
+bash workflow/bootstrap_test_env.sh /other/path   # explicit location
 ```
 
 This downloads liftOver, hg38.fa, and a minimal OpenCravat installation
@@ -83,7 +84,7 @@ is required for the two OC-dependent tests (`test_atlas_stats`,
 # If test_base/ is at the repo root, no env var needed:
 uv run pytest -m snakemake_integration
 
-# Or point BASE_DIR at any bootstrapped directory:
+# Or point BASE_DIR at any bootstrapped test env directory:
 BASE_DIR=/other/path uv run pytest -m snakemake_integration
 
 # Non-OC tests only (~30 s, no OpenCravat needed)

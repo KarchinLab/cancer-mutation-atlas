@@ -6,23 +6,32 @@
 # filter testing).  Much faster than the full bootstrap_tools.sh (~3.5 GB
 # vs. 80+ GB for the complete OC module set).
 #
-# Run from the base directory (the one containing data/, Manifests/, tools/):
+# Usage:
 #
-#   bash /path/to/repo/workflow/bootstrap_test_env.sh
+#   bash workflow/bootstrap_test_env.sh [BASE_DIR]
 #
-# Then run tests with:
+# BASE_DIR defaults to test_base/ at the repo root, which is also the default
+# location the integration tests look for tools without any env var.
 #
-#   BASE_DIR=/path/to/base pytest -m snakemake_integration
+# Then run tests with (no env var needed if BASE_DIR is the default):
+#
+#   uv run pytest -m snakemake_integration
 #
 # Requirements: wget, gunzip, samtools, python3
 # Disk space: ~3.5 GB (dominated by hg38.fa, ~3.1 GB uncompressed)
+#
+# WARNING: Python virtual environments contain hardcoded absolute paths.
+# Do not move BASE_DIR after bootstrapping — re-run this script at the new
+# location instead (existing tools/ files will be skipped automatically).
 
 set -euo pipefail
 
-TOOLS_DIR="${1:-tools}"
-OC_DIR="${2:-OC}"
+BASE_DIR="${1:-test_base}"
+TOOLS_DIR="$BASE_DIR/tools"
+OC_DIR="$BASE_DIR/OC"
 mkdir -p "$TOOLS_DIR"
 
+echo "==> Bootstrapping test environment in $BASE_DIR/"
 echo "==> Installing tools into $TOOLS_DIR/"
 
 # ---------------------------------------------------------------------------
@@ -105,4 +114,7 @@ echo "    OK: thousandgenomes installed"
 
 echo ""
 echo "==> Done. Run integration tests with:"
-echo "    BASE_DIR=$(pwd) pytest -m snakemake_integration"
+echo "    uv run pytest -m snakemake_integration"
+echo ""
+echo "    (BASE_DIR defaults to test_base/ at the repo root;"
+echo "     set BASE_DIR=/other/path if you used a non-default location)"
