@@ -8,6 +8,6 @@ echo "[ pre-push ] pytest..."
 # Unset BASE_DIR so Snakemake integration tests are skipped — they require a
 # bootstrapped tools directory and are too slow for a pre-push hook.
 # Run them separately with: uv run pytest -m snakemake_integration
-BASE_DIR="" uv run pytest -q
+BASE_DIR="DONT_RUN" uv run pytest -q
 
 echo "[ pre-push ] all checks passed."
