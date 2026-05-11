@@ -53,14 +53,18 @@ FIXTURE_DIR = REPO_ROOT / "test_data" / "snakemake"
 SNAKEFILE = REPO_ROOT / "workflow" / "Snakefile"
 
 _ENV_BASE_DIR = "BASE_DIR"
+# Conventional location: a test_base/ directory at the repo root.
+# If BASE_DIR is not set in the environment, this is used as the default.
+_DEFAULT_BASE_DIR = REPO_ROOT / "test_base"
 
 
 def _base_dir() -> Path | None:
     val = os.environ.get(_ENV_BASE_DIR)
-    if not val:
-        return None
-    p = Path(val)
-    return p if p.is_dir() else None
+    if val:
+        p = Path(val).expanduser().resolve()
+        return p if p.is_dir() else None
+    # Fall back to the conventional repo-root location
+    return _DEFAULT_BASE_DIR if _DEFAULT_BASE_DIR.is_dir() else None
 
 
 def _tools_dir() -> Path | None:
@@ -85,8 +89,10 @@ def _skip_unless_ready() -> None:
         )
     if _tools_dir() is None:
         pytest.skip(
-            f"Set {_ENV_BASE_DIR}=/path/to/base to run Snakemake integration tests "
-            "(must contain tools/ with liftOver, hg19ToHg38.over.chain.gz, hg38.fa)"
+            f"No tools directory found. Either place a bootstrapped test_base/ at the "
+            f"repo root ({_DEFAULT_BASE_DIR}) or set {_ENV_BASE_DIR}=/path/to/base. "
+            "The directory must contain tools/ with liftOver, hg19ToHg38.over.chain.gz, hg38.fa. "
+            "Run workflow/bootstrap_test_env.sh to create it."
         )
 
 

@@ -10,10 +10,10 @@ This project follows the [Citizen Code of Conduct](CODE_OF_CONDUCT.md). By parti
 
 Open an issue and include:
 
- * A clear description of the problem
- * Steps to reproduce it
- * What you expected to happen
- * Your OS, Python version, and relevant dependency versions
+* A clear description of the problem
+* Steps to reproduce it
+* What you expected to happen
+* Your OS, Python version, and relevant dependency versions
 
 ## Suggesting Features
 
@@ -61,26 +61,33 @@ The unit tests above run entirely in-process and need no external tools.
 A separate suite of Snakemake integration tests exercises the full pipeline
 end-to-end; they are marked `snakemake_integration` and skipped by default.
 
-**One-time setup** — bootstrap a tools directory with liftOver, hg38.fa, and
-a minimal OpenCravat installation (~3.5 GB, dominated by hg38.fa):
+**One-time setup** — the conventional location is a `test_base/` directory at
+the repo root.  Bootstrap it with:
 
 ```bash
-mkdir -p /some/base/dir
-bash workflow/bootstrap_test_env.sh /some/base/dir/tools /some/base/dir/OC
+bash workflow/bootstrap_test_env.sh test_base/tools test_base/OC
 ```
 
-The `thousandgenomes` OpenCravat module (~5 GB) is downloaded as part of the
-bootstrap and is required for the two OC-dependent tests (`test_atlas_stats`,
+This downloads liftOver, hg38.fa, and a minimal OpenCravat installation
+(~3.5 GB total).  The `thousandgenomes` module (~5 GB) is also installed and
+is required for the two OC-dependent tests (`test_atlas_stats`,
 `test_report_generation`).
+
+> **Important:** Python virtual environments contain hardcoded absolute paths.
+> Do not move `test_base/` after bootstrapping — the OC venv will break.
+> If you need to relocate it, re-run `bootstrap_test_env.sh` at the new path.
 
 **Running the tests:**
 
 ```bash
-# Full suite (all 10 tests, including OC)
-BASE_DIR=/some/base/dir uv run pytest -m snakemake_integration
+# If test_base/ is at the repo root, no env var needed:
+uv run pytest -m snakemake_integration
+
+# Or point BASE_DIR at any bootstrapped directory:
+BASE_DIR=/other/path uv run pytest -m snakemake_integration
 
 # Non-OC tests only (~30 s, no OpenCravat needed)
-BASE_DIR=/some/base/dir uv run pytest -m snakemake_integration \
+uv run pytest -m snakemake_integration \
     -k "not test_atlas_stats and not test_report_generation"
 ```
 
@@ -90,11 +97,11 @@ of the engineered attrition counters each fixture exercises.
 
 ## Pull Requests
 
- * Open PRs against `main`.
- * Keep each PR focused on a single change. If you find a separate bug while working on something, open a new issue or PR for it.
- * Describe what changed and why in the PR description.
- * Add or update tests for any new behavior.
- * CI runs ruff, pyright, and pytest on every push — check that all three pass before requesting review.
+* Open PRs against `main`.
+* Keep each PR focused on a single change. If you find a separate bug while working on something, open a new issue or PR for it.
+* Describe what changed and why in the PR description.
+* Add or update tests for any new behavior.
+* CI runs ruff, pyright, and pytest on every push — check that all three pass before requesting review.
 
 ## Project Layout
 
