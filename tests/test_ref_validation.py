@@ -190,6 +190,60 @@ def test_depth_fields_preserved(tmp_path: Path, fasta_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# validate_refs: left-normalization integration
+# ---------------------------------------------------------------------------
+
+def test_validate_refs_indel_shifts_left(tmp_path: Path, fasta_path: Path) -> None:
+    """Indel in tandem-A run shifts to leftmost position; left_normalized count reflects it."""
+    # chr2="AAACCC"; insertion at pos=3 (ref="A", alt="AA") → shifts to pos=1
+    muts = tmp_path / "muts.tsv"
+    _write_mutations(muts, [{"contig": "chr2", "start": 3, "ref": "A", "alt": "AA",
+                              "sample": "S1", "alt_depth": "10", "total_depth": "50"}])
+    stats = validate_refs(muts, fasta_path, tmp_path / "out.tsv", tmp_path / "stats.json", "test")
+    assert stats.kept == 1
+    assert stats.left_normalized == 1
+    out = pd.read_csv(tmp_path / "out.tsv", sep="\t")
+    assert int(out.iloc[0]["start"]) == 1
+    assert out.iloc[0]["ref"] == "A"
+    assert out.iloc[0]["alt"] == "AA"
+
+
+def test_validate_refs_indel_already_normalized(tmp_path: Path, fasta_path: Path) -> None:
+    """Indel already at leftmost position: kept but not counted as left_normalized."""
+    # chr2="AAACCC"; pos=1 is already the leftmost A
+    muts = tmp_path / "muts.tsv"
+    _write_mutations(muts, [{"contig": "chr2", "start": 1, "ref": "A", "alt": "AA",
+                              "sample": "S1", "alt_depth": "", "total_depth": ""}])
+    stats = validate_refs(muts, fasta_path, tmp_path / "out.tsv", tmp_path / "stats.json", "test")
+    assert stats.kept == 1
+    assert stats.left_normalized == 0
+    out = pd.read_csv(tmp_path / "out.tsv", sep="\t")
+    assert int(out.iloc[0]["start"]) == 1
+
+
+def test_validate_refs_snp_not_left_normalized(tmp_path: Path, fasta_path: Path) -> None:
+    """SNPs are never counted as left_normalized."""
+    muts = tmp_path / "muts.tsv"
+    _write_mutations(muts, [{"contig": "chr1", "start": 1, "ref": "A", "alt": "T",
+                              "sample": "S1", "alt_depth": "", "total_depth": ""}])
+    stats = validate_refs(muts, fasta_path, tmp_path / "out.tsv", tmp_path / "stats.json", "test")
+    assert stats.kept == 1
+    assert stats.left_normalized == 0
+
+
+def test_validate_refs_left_normalized_in_stats_json(tmp_path: Path, fasta_path: Path) -> None:
+    """left_normalized field appears in the written JSON stats."""
+    import json
+    muts = tmp_path / "muts.tsv"
+    _write_mutations(muts, [{"contig": "chr2", "start": 3, "ref": "A", "alt": "AA",
+                              "sample": "S1", "alt_depth": "", "total_depth": ""}])
+    validate_refs(muts, fasta_path, tmp_path / "out.tsv", tmp_path / "stats.json", "test")
+    data = json.loads((tmp_path / "stats.json").read_text())
+    assert "left_normalized" in data
+    assert data["left_normalized"] == 1
+
+
+# ---------------------------------------------------------------------------
 # write_ref_validation_stats / read_ref_validation_stats round-trip
 # ---------------------------------------------------------------------------
 
@@ -206,11 +260,11 @@ def test_stats_roundtrip(tmp_path: Path) -> None:
 
 def test_stats_json_is_readable(tmp_path: Path) -> None:
     import json
-    stats = RefValidationStats(study="X", kept=1, rc_fixed=2, dropped=3)
+    stats = RefValidationStats(study="X", kept=1, rc_fixed=2, dropped=3, left_normalized=4)
     path = tmp_path / "stats.json"
     write_ref_validation_stats(path, stats)
     data = json.loads(path.read_text())
-    assert data == {"study": "X", "kept": 1, "rc_fixed": 2, "dropped": 3}
+    assert data == {"study": "X", "kept": 1, "rc_fixed": 2, "dropped": 3, "left_normalized": 4}
 
 
 # ---------------------------------------------------------------------------
@@ -310,13 +364,14 @@ def test_report_ref_validation_table_rendered(tmp_path: Path) -> None:
     from cancer_mutation_atlas.report import generate_report
 
     dropout_stats, atlas_stats = _make_report_fixtures(tmp_path)
-    ref_val = [RefValidationStats(study="Study1", kept=90, rc_fixed=5, dropped=2)]
+    ref_val = [RefValidationStats(study="Study1", kept=90, rc_fixed=5, dropped=2, left_normalized=3)]
     out = tmp_path / "report.html"
     generate_report(dropout_stats, atlas_stats, out, ref_validation_stats=ref_val)
     html = out.read_text()
     assert "Ref-allele validation" in html
     assert "Study1" in html
     assert "RC-fixed" in html
+    assert "Left-normalized" in html
 
 
 def test_report_dropped_highlighted_in_red(tmp_path: Path) -> None:
