@@ -13,6 +13,15 @@ reference_fasta: "tools/hg38.fa"
 oc_bin: "OC/oc/bin/oc"
 
 # ---------------------------------------------------------------------------
+# AACR-GENIE artifact filtering (pre-liftover MAF filtering)
+# ---------------------------------------------------------------------------
+genie_artifact_filter:
+  # Path to curated panel blacklist TSV, relative to the workflow/ directory.
+  # Columns: panel, chrom, pos, ref, alt, reason
+  # Use panel="*" to blacklist a site across all panels.
+  panel_blacklist: "resources/genie_panel_blacklist.tsv"
+
+# ---------------------------------------------------------------------------
 # Germline filtering
 # ---------------------------------------------------------------------------
 germline_filter:

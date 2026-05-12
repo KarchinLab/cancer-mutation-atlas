@@ -35,6 +35,9 @@ OUT = "prepared"
 
 METADATA_DIR   = f"{OUT}/metadata"
 
+_GAF = config.get("genie_artifact_filter", {})
+GENIE_BLACKLIST = f"{workflow.basedir}/{_GAF.get('panel_blacklist', 'resources/genie_panel_blacklist.tsv')}"
+
 GF = config.get("germline_filter", {})
 _GDC_PON_URL  = GF.get("gdc_pon_url")
 _GATK_PON_URL = GF.get("gatk_pon_url", "https://storage.googleapis.com/gatk-best-practices/somatic-hg38/1000g_pon.hg38.vcf.gz")
@@ -52,6 +55,8 @@ rule all:
         f"{OUT}/atlas_stats.json",
         f"{OUT}/AACR_genie/liftover_stats.json",
         f"{OUT}/AACR_genie/prep_stats.json",
+        f"{OUT}/AACR_genie/panel_freq_stats_summary.tsv",
+        f"{OUT}/AACR_genie/panel_freq_stats_variants.tsv",
         f"{OUT}/REBC/prep_stats.json",
         f"{OUT}/exploration.html",
 
@@ -74,12 +79,103 @@ rule oncotree:
 
 # --- Mutations: extract from MAF, liftover hg19 → hg38 --------------------
 
+rule genie_panel_freq_stats:
+    """Compute per-panel variant frequency statistics for artifact blacklist curation.
+
+    Outputs a per-panel summary TSV (one row per panel) and a per-variant detail TSV
+    (one row per panel × variant at ≥1% carrier frequency) to help decide which sites
+    to add to the panel blacklist."""
+    group: "genie"
+    input:
+        maf=f"{GENIE_DIR}/data_mutations_extended.txt",
+        clinical=f"{GENIE_DIR}/data_clinical_sample.txt",
+    output:
+        summary=f"{OUT}/AACR_genie/panel_freq_stats_summary.tsv",
+        variants=f"{OUT}/AACR_genie/panel_freq_stats_variants.tsv",
+    run:
+        from cancer_mutation_atlas.artifact_filter import compute_panel_freq_stats
+
+        maf = pd.read_csv(input.maf, sep="\t", dtype=str)
+        clinical = pd.read_csv(input.clinical, sep="\t", comment="#")
+
+        sample_to_panel = clinical.set_index("SAMPLE_ID")["SEQ_ASSAY_ID"].to_dict()
+        panel_total_samples = clinical.groupby("SEQ_ASSAY_ID")["SAMPLE_ID"].nunique().to_dict()
+
+        maf["_panel"] = maf["Tumor_Sample_Barcode"].map(sample_to_panel)
+        normal_alt_col = "n_alt_count" if "n_alt_count" in maf.columns else None
+
+        summary, detail = compute_panel_freq_stats(
+            maf,
+            contig_col="Chromosome",
+            pos_col="Start_Position",
+            ref_col="Reference_Allele",
+            alt_col="Tumor_Seq_Allele2",
+            sample_col="Tumor_Sample_Barcode",
+            panel_col="_panel",
+            panel_total_samples=panel_total_samples,
+            normal_alt_col=normal_alt_col,
+        )
+        summary.to_csv(output.summary, sep="\t", index=False)
+        detail.to_csv(output.variants, sep="\t", index=False)
+
+
+rule genie_filter_maf:
+    """Apply the curated panel blacklist to the GENIE MAF (pre-liftover).
+
+    Reads the blacklist TSV from workflow/resources/genie_panel_blacklist.tsv.
+    Panel '*' entries blacklist a site across all panels; named entries are
+    panel-specific.  Outputs a filtered MAF and a JSON stats file."""
+    group: "genie"
+    input:
+        maf=f"{GENIE_DIR}/data_mutations_extended.txt",
+        clinical=f"{GENIE_DIR}/data_clinical_sample.txt",
+        blacklist=ancient(GENIE_BLACKLIST),
+    output:
+        maf=f"{OUT}/AACR_genie/mutations_artifact_filtered.txt",
+        stats=f"{OUT}/AACR_genie/artifact_filter_stats.json",
+    run:
+        import json
+        from cancer_mutation_atlas.artifact_filter import panel_blacklist_filter
+
+        maf = pd.read_csv(input.maf, sep="\t", dtype=str)
+        clinical = pd.read_csv(input.clinical, sep="\t", comment="#")
+
+        sample_to_panel = clinical.set_index("SAMPLE_ID")["SEQ_ASSAY_ID"].to_dict()
+        maf["_panel"] = maf["Tumor_Sample_Barcode"].map(sample_to_panel)
+
+        blacklist_df = pd.read_csv(input.blacklist, sep="\t", dtype=str)
+        # Normalise pos to string for consistent merging
+        if "pos" in blacklist_df.columns:
+            blacklist_df["pos"] = blacklist_df["pos"].astype(str)
+
+        keep = panel_blacklist_filter(
+            maf,
+            contig_col="Chromosome",
+            pos_col="Start_Position",
+            ref_col="Reference_Allele",
+            alt_col="Tumor_Seq_Allele2",
+            panel_col="_panel",
+            blacklist_df=blacklist_df.rename(columns={"chrom": "chrom"}),
+        )
+
+        filtered = maf.loc[keep].drop(columns=["_panel"])
+        filtered.to_csv(output.maf, sep="\t", index=False)
+
+        stats = {
+            "total_rows": len(maf),
+            "rows_removed_blacklist": int((~keep).sum()),
+            "rows_kept": int(keep.sum()),
+            "blacklist_entries_used": len(blacklist_df),
+        }
+        Path(output.stats).write_text(json.dumps(stats, indent=2))
+
+
 rule genie_mutations_hg19:
     """Extract mutation data from GENIE MAF into a BED for liftOver (0-based).
     Extra columns (ref, alt, sample, depth) are passed through liftOver unchanged."""
     group: "genie"
     input:
-        maf=f"{GENIE_DIR}/data_mutations_extended.txt",
+        maf=f"{OUT}/AACR_genie/mutations_artifact_filtered.txt",
     output:
         bed=temp(f"{OUT}/AACR_genie/mutations_hg19.bed"),
     run:
@@ -218,7 +314,8 @@ rule genie_samples:
 rule genie_prep_stats:
     """Compute GENIE prep-stage attrition: mutation records and samples in vs. out."""
     input:
-        maf=f"{GENIE_DIR}/data_mutations_extended.txt",
+        raw_maf=f"{GENIE_DIR}/data_mutations_extended.txt",
+        artifact_stats=f"{OUT}/AACR_genie/artifact_filter_stats.json",
         unmapped=f"{OUT}/AACR_genie/mutations_unmapped.bed",
         mutations_out=f"{OUT}/AACR_genie/mutations.tsv",
         samples_in=f"{GENIE_DIR}/data_clinical_sample.txt",
@@ -226,11 +323,15 @@ rule genie_prep_stats:
     output:
         f"{OUT}/AACR_genie/prep_stats.json",
     run:
+        import json as _json
         from cancer_mutation_atlas.io import write_prep_stats
         from cancer_mutation_atlas.model import StudyPrepStats
 
-        maf_df = pd.read_csv(input.maf, sep="\t", dtype=str, usecols=["Tumor_Sample_Barcode"])
-        input_records = len(maf_df)
+        raw_df = pd.read_csv(input.raw_maf, sep="\t", dtype=str, usecols=["Tumor_Sample_Barcode"])
+        input_records = len(raw_df)
+
+        artifact_stats = _json.loads(Path(input.artifact_stats).read_text())
+        blacklist_dropped = artifact_stats.get("rows_removed_blacklist", 0)
 
         unmapped_count = sum(
             1 for line in open(input.unmapped)
@@ -248,7 +349,10 @@ rule genie_prep_stats:
             study="AACR_genie",
             input_mutation_records=input_records,
             output_mutation_records=output_records,
-            dropped_mutation_records={"liftover_unmapped": unmapped_count},
+            dropped_mutation_records={
+                "panel_blacklist": blacklist_dropped,
+                "liftover_unmapped": unmapped_count,
+            },
             input_samples=len(samples_in_df),
             output_samples=len(samples_out_df),
             dropped_samples={},
