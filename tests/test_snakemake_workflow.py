@@ -201,6 +201,9 @@ def test_genie_mutations(workflow_dir: Path) -> None:
     assert {"contig", "start", "ref", "alt", "sample"}.issubset(df.columns)
     assert df["contig"].str.startswith("chr").all(), "contigs should be chr-prefixed after liftover"
     assert (df["start"] > 0).all(), "positions should be 1-based"
+    # The AC-repeat indel fixture should survive ref-validation and appear in output
+    indels = df[df["ref"].str.len() != df["alt"].str.len()]
+    assert len(indels) >= 1, "at least one indel should survive the pipeline"
 
 
 @pytest.mark.snakemake_integration
@@ -243,13 +246,26 @@ def test_genie_prep_stats(workflow_dir: Path) -> None:
     with open(workflow_dir / "prepared" / "AACR_genie" / "prep_stats.json") as f:
         stats = json.load(f)
     assert stats["study"] == "AACR_genie"
-    # 8 MAF rows total, output <= input (liftover may drop some)
-    assert stats["input_mutation_records"] == 8
+    # 9 MAF rows total (8 original + 1 left-normalizable indel), output <= input (liftover may drop some)
+    assert stats["input_mutation_records"] == 9
     assert stats["input_mutation_records"] >= stats["output_mutation_records"] >= 0
     # 5 clinical samples in, 5 samples out (prep doesn't filter by oncotree)
     assert stats["input_samples"] == 5
     assert stats["output_samples"] == 5
     assert "liftover_unmapped" in stats.get("dropped_mutation_records", {})
+
+
+@pytest.mark.snakemake_integration
+def test_genie_ref_validation_stats(workflow_dir: Path) -> None:
+    """GENIE ref_validation_stats.json records at least one left-normalized indel."""
+    result = _run_snakemake(workflow_dir, "prepared/AACR_genie/ref_validation_stats.json")
+    assert result.returncode == 0
+
+    with open(workflow_dir / "prepared" / "AACR_genie" / "ref_validation_stats.json") as f:
+        stats = json.load(f)
+    assert stats["study"] == "AACR_genie"
+    assert "left_normalized" in stats
+    assert stats["left_normalized"] >= 1, "the AC-repeat indel fixture should be left-normalized"
 
 
 # ---------------------------------------------------------------------------

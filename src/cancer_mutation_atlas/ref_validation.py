@@ -83,33 +83,47 @@ def validate_refs(
     fasta = pyfaidx.Fasta(str(fasta_path))
     df = pd.read_csv(input_tsv, sep="\t", dtype=str)
 
-    kept = rc_fixed = dropped = 0
+    kept = rc_fixed = dropped = left_normalized = 0
     rows: list[pd.Series] = []
     for _, row in df.iterrows():
         ref = str(row["ref"]).upper()
         alt = str(row["alt"]).upper()
         pos1 = int(str(row["start"]))
+        contig = str(row["contig"])
         try:
-            hg38_ref = str(fasta[str(row["contig"])][pos1 - 1 : pos1 - 1 + len(ref)]).upper()
+            hg38_ref = str(fasta[contig][pos1 - 1 : pos1 - 1 + len(ref)]).upper()
         except (KeyError, ValueError):
             dropped += 1
             continue
         if ref == hg38_ref:
             kept += 1
-            rows.append(row)
         elif _revcomp(ref) == hg38_ref:
-            new_row = row.copy()
-            new_row["ref"] = _revcomp(ref)
-            new_row["alt"] = _revcomp(alt)
+            ref = _revcomp(ref)
+            alt = _revcomp(alt)
             rc_fixed += 1
-            rows.append(new_row)
         else:
             dropped += 1
+            continue
+
+        new_row = row.copy()
+        new_row["ref"] = ref
+        new_row["alt"] = alt
+        if len(ref) != len(alt):
+            norm_pos, norm_ref, norm_alt = left_normalize(contig, pos1, ref, alt, fasta)
+            if (norm_pos, norm_ref, norm_alt) != (pos1, ref, alt):
+                new_row["start"] = str(norm_pos)
+                new_row["ref"] = norm_ref
+                new_row["alt"] = norm_alt
+                left_normalized += 1
+        rows.append(new_row)
 
     _COLS = ["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"]
     out_df = pd.DataFrame(rows)[_COLS] if rows else pd.DataFrame(columns=_COLS)
     out_df.to_csv(output_tsv, sep="\t", index=False)
 
-    stats = RefValidationStats(study=study, kept=kept, rc_fixed=rc_fixed, dropped=dropped)
+    stats = RefValidationStats(
+        study=study, kept=kept, rc_fixed=rc_fixed, dropped=dropped,
+        left_normalized=left_normalized,
+    )
     write_ref_validation_stats(stats_path, stats)
     return stats

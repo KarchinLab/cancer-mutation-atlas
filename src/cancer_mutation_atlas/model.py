@@ -175,6 +175,7 @@ class RefValidationStats:
     kept: int      # ref already matched hg38
     rc_fixed: int  # revcomp(ref) matched; both ref and alt were flipped
     dropped: int   # neither matched; variant excluded
+    left_normalized: int = 0  # indels whose pos/ref/alt shifted during left-normalization
 
 
 @dataclass
