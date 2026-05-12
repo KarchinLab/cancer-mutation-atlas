@@ -108,6 +108,10 @@ else
     echo "    SKIP: $OC_BIN already exists"
 fi
 
+echo "--> Installing OC base modules (hg38, go, etc.)..."
+"$OC_BIN" module install-base -y
+echo "    OK: base modules installed"
+
 echo "--> Installing thousandgenomes OC module..."
 "$OC_BIN" module install -y thousandgenomes
 echo "    OK: thousandgenomes installed"
