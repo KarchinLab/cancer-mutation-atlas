@@ -62,8 +62,12 @@ snakemake --snakefile workflow/Snakefile --directory <base_dir> -j8
 
 The workflow proceeds in the following stages:
 
-1. **GENIE prep** — lifts mutation and coverage coordinates from hg19 to hg38,
-   validates reference alleles against hg38.fa, and writes normalised
+1. **GENIE prep** — applies AACR-GENIE artifact filters (whole-panel dropout
+   for panels failing per-panel QC, site-level blacklist for variants
+   recurring at >5% in any one panel; see
+   [workflow/README.md](workflow/README.md#aacr-genie-artifact-filtering)),
+   then lifts mutation and coverage coordinates from hg19 to hg38, validates
+   reference alleles against hg38.fa, and writes normalised
    `mutations.tsv`, `samples.tsv`, and `coverage.bed` files.
 
 2. **REBC prep** — parses MuTect2 VCFs, applies VCF-level filters (FILTER

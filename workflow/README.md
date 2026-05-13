@@ -139,8 +139,65 @@ are recorded in `liftover_stats.json` and surfaced in the QC report.
 
 | Study | Variant Caller | Source Format | Source File | Filters Applied | Snakemake Rules |
 |---|---|---|---|---|---|
-| AACR_genie | Various (per institution) | MAF | `data/AACR_genie/data_mutations_extended.txt` | None — mutations are taken as-is from the GENIE MAF | `genie_mutations_hg19` → `genie_liftover_mutations` → `genie_mutations_tsv` |
+| AACR_genie | Various (per institution) | MAF | `data/AACR_genie/data_mutations_extended.txt` | Whole-panel dropout + site-level blacklist — see [AACR-GENIE Artifact Filtering](#aacr-genie-artifact-filtering) below | `genie_panel_freq_stats` → `genie_panel_dropout_list` → `genie_site_blacklist` → `genie_filter_maf` → `genie_mutations_hg19` → `genie_liftover_mutations` → `genie_mutations_tsv` |
 | REBC | GATK4 MuTect2 | Raw somatic VCF (one per case) | `data/REBC/<file_id>/<file_name>` | `data_type = Raw Simple Somatic Mutation`; min alt depth = 5 reads | `rebc_mutect2_list` → `rebc_mutations` |
+
+#### AACR-GENIE Artifact Filtering
+
+AACR-GENIE pools targeted-panel calls from many institutions whose calling
+pipelines differ substantially, and most panels have no matched-normal
+sequencing. Variants that would be filtered at calling time by a rigorous
+tumour/normal pipeline therefore survive into the MAF as platform artifacts.
+Two filters run before liftover to remove them.
+
+**1. Whole-panel dropout** ([`select_blacklisted_panels`](../src/cancer_mutation_atlas/artifact_filter.py))
+removes a panel's samples *and* their mutations entirely (so they affect neither
+prevalence numerator nor denominator). Two rules, OR-combined:
+
+| Rule | Trigger |
+|---|---|
+| Small panel without matched normals | `n_samples < min_samples` AND `n_samples_with_normal == 0` |
+| High artifact ratio | `n_var_gt5pct / n_unique_variants > max_artifact_ratio` |
+
+A small panel that has matched-normal sequencing is *rescued* — its calling has
+its own QC. The selected panels are written to `panel_dropout_list.tsv` with a
+`reason` column.
+
+**2. Site-level blacklist** ([`select_site_blacklist`](../src/cancer_mutation_atlas/artifact_filter.py))
+removes individual `(panel, variant)` calls. A variant observed at carrier
+frequency `> site_blacklist_freq_threshold` in *any* one panel is treated as a
+platform artifact and removed from every panel that lacks matched-normal
+sequencing (the assumption being that panels with normals filtered it out at
+calling time and we propagate that filter to the rest). The data-driven entries
+are union'd with hand-curated entries in
+[`workflow/resources/genie_panel_blacklist.tsv`](resources/genie_panel_blacklist.tsv)
+before being applied — use the curated TSV for surgical additions
+(`panel="*"` is a cross-panel wildcard).
+
+**Configuration** (`workflow/config.yaml`, under `genie_artifact_filter`):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `panel_dropout.min_samples` | `50` | Threshold for rule 1 of whole-panel dropout |
+| `panel_dropout.max_artifact_ratio` | `0.01` | Threshold for rule 2 of whole-panel dropout |
+| `site_blacklist_freq_threshold` | `0.05` | Carrier-frequency cutoff for an artifact site |
+| `panel_blacklist` | `resources/genie_panel_blacklist.tsv` | Hand-curated site-level overrides |
+
+**Outputs** (all under `prepared/AACR_genie/`):
+
+| File | Contents |
+|---|---|
+| `panel_freq_stats_summary.tsv` | One row per panel: counts at 5/10/25/50/75% carrier-frequency tiers, `n_samples_with_normal` |
+| `panel_freq_stats_variants.tsv` | One row per (panel, variant) at ≥1% freq, with `is_indel` flag |
+| `panel_dropout_list.tsv` | The whole-panel-dropout selections, with `reason` |
+| `site_blacklist.tsv` | Data-driven (panel, site) entries from rule 2 |
+| `artifact_filter_stats.json` | Per-rule MAF drop counts (`rows_removed_blacklisted_panel`, `rows_removed_site_blacklist`, …) |
+| `samples_dropout_stats.json` | Sample-level drop counts from `genie_samples` |
+| `panel_blacklist_analysis.html` | Executed [analysis notebook](notebooks/genie_panel_blacklist_analysis.ipynb) showing what the workflow selected and why |
+
+In `genie_filter_maf` the whole-panel filter runs first, then the site filter is
+applied to the survivors only; drop counts are attributed accordingly (no double
+counting).
 
 ### Coverage
 
