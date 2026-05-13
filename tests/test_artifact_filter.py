@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TypedDict
+
 import pandas as pd
 
 from cancer_mutation_atlas.artifact_filter import (
@@ -13,6 +15,23 @@ from cancer_mutation_atlas.artifact_filter import (
 )
 
 
+class _VariantCols(TypedDict):
+    contig_col: str
+    pos_col: str
+    ref_col: str
+    alt_col: str
+    sample_col: str
+    panel_col: str
+
+
+class _BlacklistCols(TypedDict):
+    contig_col: str
+    pos_col: str
+    ref_col: str
+    alt_col: str
+    panel_col: str
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -22,17 +41,23 @@ def _maf(rows: list[dict]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-COLS = dict(
-    contig_col="chrom",
-    pos_col="pos",
-    ref_col="ref",
-    alt_col="alt",
-    sample_col="sample",
-    panel_col="panel",
-)
+COLS: _VariantCols = {
+    "contig_col": "chrom",
+    "pos_col": "pos",
+    "ref_col": "ref",
+    "alt_col": "alt",
+    "sample_col": "sample",
+    "panel_col": "panel",
+}
 
 # panel_blacklist_filter does not use sample_col
-BL_COLS = {k: v for k, v in COLS.items() if k != "sample_col"}
+BL_COLS: _BlacklistCols = {
+    "contig_col": "chrom",
+    "pos_col": "pos",
+    "ref_col": "ref",
+    "alt_col": "alt",
+    "panel_col": "panel",
+}
 
 
 # ---------------------------------------------------------------------------

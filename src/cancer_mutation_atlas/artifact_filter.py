@@ -19,6 +19,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import cast
 
 import pandas as pd
 
@@ -112,13 +113,16 @@ def panel_frequency_filter(
     """
     key_cols = [contig_col, pos_col, ref_col, alt_col]
 
-    carrier_counts = (
+    counts = cast(
+        pd.Series,
         df.dropna(subset=[panel_col])
         .groupby(key_cols + [panel_col])[sample_col]
-        .nunique()
-        .reset_index(name="_n_carriers")
+        .nunique(),
     )
-    carrier_counts["_panel_total"] = carrier_counts[panel_col].map(panel_total_samples)
+    carrier_counts = counts.reset_index(name="_n_carriers")
+    carrier_counts["_panel_total"] = carrier_counts[panel_col].map(
+        lambda p: panel_total_samples.get(p)
+    )
     carrier_counts["_freq"] = (
         carrier_counts["_n_carriers"] / carrier_counts["_panel_total"]
     )
@@ -130,7 +134,7 @@ def panel_frequency_filter(
     )
 
     merged = df[key_cols].merge(blacklisted, on=key_cols, how="left")
-    return merged["_flag"].isna()  # True = not blacklisted = keep
+    return cast(pd.Series, merged["_flag"].isna())  # True = not blacklisted = keep
 
 
 # ---------------------------------------------------------------------------
@@ -198,14 +202,14 @@ def high_vaf_filter(
     high_vaf_keys: set[tuple] = set()
     for key, grp in dm[has_depth].groupby(key_cols):
         if len(grp) >= min_observations and (grp["_wl"] > threshold).all():
-            high_vaf_keys.add(key)
+            high_vaf_keys.add(cast(tuple, key))
 
     if not high_vaf_keys:
         return pd.Series(True, index=df.index)
 
     blacklisted = pd.DataFrame(list(high_vaf_keys), columns=key_cols).assign(_flag=True)
     merged = df[key_cols].merge(blacklisted, on=key_cols, how="left")
-    return merged["_flag"].isna()
+    return cast(pd.Series, merged["_flag"].isna())
 
 
 # ---------------------------------------------------------------------------
@@ -343,12 +347,14 @@ def compute_panel_freq_stats(
     sub = df.dropna(subset=[panel_col])
 
     # Per-(panel, variant) carrier counts
-    carrier_counts = (
-        sub.groupby([panel_col] + key_cols)[sample_col]
-        .nunique()
-        .reset_index(name="n_carriers")
+    carrier_series = cast(
+        pd.Series,
+        sub.groupby([panel_col] + key_cols)[sample_col].nunique(),
     )
-    carrier_counts["panel_total"] = carrier_counts[panel_col].map(panel_total_samples)
+    carrier_counts = carrier_series.reset_index(name="n_carriers")
+    carrier_counts["panel_total"] = carrier_counts[panel_col].map(
+        lambda p: panel_total_samples.get(p)
+    )
     carrier_counts["freq"] = carrier_counts["n_carriers"] / carrier_counts["panel_total"]
     carrier_counts["is_indel"] = (
         carrier_counts[ref_col].str.len() != carrier_counts[alt_col].str.len()
@@ -358,10 +364,10 @@ def compute_panel_freq_stats(
     thresholds = [0.05, 0.10, 0.25, 0.50, 0.75]
     records = []
     for panel, grp in carrier_counts.groupby(panel_col):
-        n_total = panel_total_samples.get(panel, 0)
+        panel_name = cast(str, panel)
         row: dict = {
-            "panel": panel,
-            "n_samples": n_total,
+            "panel": panel_name,
+            "n_samples": panel_total_samples.get(panel_name, 0),
             "n_samples_with_normal": 0,
             "n_unique_variants": len(grp),
         }
@@ -373,22 +379,19 @@ def compute_panel_freq_stats(
     summary = pd.DataFrame(records)
 
     if normal_alt_col is not None and normal_alt_col in df.columns:
-        has_normal = (
+        # Count unique samples per panel that have any non-null normal depth.
+        normal_series = cast(
+            pd.Series,
             sub[sub[normal_alt_col].notna()]
             .groupby(panel_col)[sample_col]
-            .nunique()
-            .rename("n_samples_with_normal")
-            .reset_index()
+            .nunique(),
         )
-        summary = summary.merge(
-            has_normal.rename(columns={panel_col: "panel"}),
-            on="panel",
-            how="left",
-            suffixes=("_old", ""),
+        normal_counts = normal_series.reset_index(name="_normal_count")
+        normal_counts = normal_counts.rename(columns={panel_col: "panel"})
+        summary = summary.drop(columns=["n_samples_with_normal"]).merge(
+            normal_counts, on="panel", how="left"
         )
-        # Drop the zero-initialised column if the merge produced a duplicate
-        if "n_samples_with_normal_old" in summary.columns:
-            summary = summary.drop(columns=["n_samples_with_normal_old"])
+        summary = summary.rename(columns={"_normal_count": "n_samples_with_normal"})
         summary["n_samples_with_normal"] = (
             summary["n_samples_with_normal"].fillna(0).astype(int)
         )
@@ -604,11 +607,11 @@ def panel_blacklist_filter(
 
     # Global entries (panel == "*") — match by site only
     global_bl = blacklist_df.loc[blacklist_df["panel"] == "*", site_cols].drop_duplicates()
-    global_key = df[[contig_col, pos_col, ref_col, alt_col]].rename(
+    global_key = df.loc[:, [contig_col, pos_col, ref_col, alt_col]].rename(
         columns={contig_col: "chrom", pos_col: "pos", ref_col: "ref", alt_col: "alt"}
     )
     global_merged = global_key.merge(global_bl.assign(_gflag=True), on=site_cols, how="left")
-    global_flagged = global_merged["_gflag"].notna()
+    global_flagged = cast(pd.Series, global_merged["_gflag"].notna())
 
     # Panel-specific entries
     panel_bl = (
@@ -616,13 +619,13 @@ def panel_blacklist_filter(
         .drop_duplicates(subset=["panel"] + site_cols)
         .assign(_pflag=True)
     )
-    panel_key = df[[panel_col, contig_col, pos_col, ref_col, alt_col]].rename(
+    panel_key = df.loc[:, [panel_col, contig_col, pos_col, ref_col, alt_col]].rename(
         columns={panel_col: "panel", contig_col: "chrom",
                  pos_col: "pos", ref_col: "ref", alt_col: "alt"}
     )
     panel_merged = panel_key.merge(
         panel_bl[["panel"] + site_cols + ["_pflag"]], on=["panel"] + site_cols, how="left"
     )
-    panel_flagged = panel_merged["_pflag"].notna()
+    panel_flagged = cast(pd.Series, panel_merged["_pflag"].notna())
 
     return ~(global_flagged | panel_flagged)
