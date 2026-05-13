@@ -17,6 +17,7 @@ Intended usage in a Snakemake rule (or CLI sub-command) added per dataset:
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 import pandas as pd
@@ -405,6 +406,162 @@ def compute_panel_freq_stats(
     )
 
     return summary, detail
+
+
+# ---------------------------------------------------------------------------
+# Data-driven site-level blacklist
+# ---------------------------------------------------------------------------
+
+def select_site_blacklist(
+    variants: pd.DataFrame,
+    summary: pd.DataFrame,
+    *,
+    freq_threshold: float = 0.05,
+) -> pd.DataFrame:
+    """Build a data-driven site-level blacklist from per-panel variant frequencies.
+
+    Premise: a real somatic mutation occurs in only a small fraction of any one
+    cancer panel's samples.  If a variant shows up at carrier frequency
+    > ``freq_threshold`` in **any** panel, it is almost certainly a
+    platform/analysis artifact.  Panels with matched-normal sequencing will
+    have filtered it out at calling time; we propagate that filter to panels
+    *without* matched normals — which cannot QC their own calls.
+
+    Output rows are (panel, chrom, pos, ref, alt) pairs covering every
+    artifact variant × every panel with ``n_samples_with_normal == 0`` in
+    *summary*.  Panels with normal sequencing are excluded from the target
+    set — they keep their own calls.
+
+    Parameters
+    ----------
+    variants:
+        Per-panel variant-detail DataFrame from ``compute_panel_freq_stats``.
+        Must contain ``panel``, ``contig``, ``pos``, ``ref``, ``alt``, ``freq``.
+    summary:
+        Per-panel summary DataFrame from ``compute_panel_freq_stats``.
+        Must contain ``panel``, ``n_samples_with_normal``.
+    freq_threshold:
+        Carrier-frequency threshold above which a variant is flagged as artifact.
+        Default 0.05.
+
+    Returns
+    -------
+    DataFrame with columns ``panel, chrom, pos, ref, alt, reason`` — matching
+    the curated site-blacklist TSV schema.  Empty if no variants exceed the
+    threshold or no panels lack normal sequencing.
+    """
+    site_cols = ["contig", "pos", "ref", "alt"]
+    artifact_sites = (
+        variants.loc[variants["freq"] > freq_threshold, site_cols]
+        .drop_duplicates()
+        .reset_index(drop=True)
+        .rename(columns={"contig": "chrom"})
+    )
+    no_normal_panels = summary.loc[summary["n_samples_with_normal"] == 0, "panel"]
+
+    if artifact_sites.empty or no_normal_panels.empty:
+        return pd.DataFrame(columns=["panel", "chrom", "pos", "ref", "alt", "reason"])
+
+    panels_df = pd.DataFrame({"panel": no_normal_panels.tolist()})
+    out = artifact_sites.merge(panels_df, how="cross")
+    out["reason"] = f"freq_gt_{freq_threshold:g}_in_any_panel"
+    return out[["panel", "chrom", "pos", "ref", "alt", "reason"]].reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------
+# Whole-panel dropout: data-driven selection and application
+# ---------------------------------------------------------------------------
+
+def select_blacklisted_panels(
+    summary: pd.DataFrame,
+    *,
+    min_samples: int = 50,
+    max_artifact_ratio: float = 0.01,
+) -> pd.DataFrame:
+    """Decide which panels to drop based on per-panel frequency stats.
+
+    Two rules, OR-combined:
+
+    1. **Small panel without normal sequencing**:
+       ``n_samples < min_samples`` AND ``n_samples_with_normal == 0``.
+       Small panels with matched-normal calling are kept because the per-call
+       confidence is higher; small panels without it cannot be QC'd from the
+       cohort itself.
+
+    2. **High artifact ratio**:
+       ``n_var_gt5pct / n_unique_variants > max_artifact_ratio``.
+       Captures panels with an unusually large share of variants that recur
+       in >5% of their samples — characteristic of platform-driven calls
+       rather than real somatic events.
+
+    Parameters
+    ----------
+    summary:
+        Per-panel summary DataFrame produced by ``compute_panel_freq_stats``.
+        Must contain the columns ``panel``, ``n_samples``,
+        ``n_samples_with_normal``, ``n_unique_variants``, ``n_var_gt5pct``.
+    min_samples:
+        Threshold for rule 1.
+    max_artifact_ratio:
+        Threshold for rule 2.
+
+    Returns
+    -------
+    DataFrame with one row per blacklisted panel and columns:
+    ``panel``, ``n_samples``, ``n_samples_with_normal``, ``n_unique_variants``,
+    ``n_var_gt5pct``, ``artifact_ratio``, ``reason``.
+    The ``reason`` column joins the triggering rule names with ``+`` when
+    a panel fails both rules.
+    """
+    df = summary.copy()
+    df["artifact_ratio"] = df["n_var_gt5pct"] / df["n_unique_variants"].replace(0, pd.NA)
+
+    is_small = (df["n_samples"] < min_samples) & (df["n_samples_with_normal"] == 0)
+    is_artifact_heavy = df["artifact_ratio"].fillna(0) > max_artifact_ratio
+
+    reasons = []
+    for small, heavy in zip(is_small, is_artifact_heavy):
+        parts = []
+        if small:
+            parts.append("small_no_normal")
+        if heavy:
+            parts.append("high_artifact_ratio")
+        reasons.append("+".join(parts))
+    df["reason"] = reasons
+
+    out_cols = ["panel", "n_samples", "n_samples_with_normal",
+                "n_unique_variants", "n_var_gt5pct", "artifact_ratio", "reason"]
+    return df.loc[is_small | is_artifact_heavy, out_cols].reset_index(drop=True)
+
+
+def panel_dropout_mask(
+    panel_series: pd.Series,
+    blacklist_panels: Iterable[str],
+) -> pd.Series:
+    """Return a boolean keep-mask: False for rows whose panel is blacklisted.
+
+    Used to drop entire panels — both their samples (from samples.tsv) and their
+    mutations (from the MAF) — when per-panel QC indicates the data cannot be
+    trusted.  This is distinct from the site-level blacklist applied by
+    ``panel_blacklist_filter``: a panel listed here contributes nothing to the
+    atlas, while a panel that only has site-level entries still contributes its
+    other variants and its samples remain in the denominator.
+
+    Parameters
+    ----------
+    panel_series:
+        Series of panel/assay identifiers, one per row of the target DataFrame.
+    blacklist_panels:
+        Iterable of panel identifiers to drop entirely.
+
+    Returns
+    -------
+    pd.Series of bool, same index as *panel_series*.  True = keep.
+    """
+    bl = set(blacklist_panels)
+    if not bl:
+        return pd.Series(True, index=panel_series.index)
+    return ~panel_series.isin(bl)
 
 
 # ---------------------------------------------------------------------------

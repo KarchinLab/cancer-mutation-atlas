@@ -16,10 +16,31 @@ oc_bin: "OC/oc/bin/oc"
 # AACR-GENIE artifact filtering (pre-liftover MAF filtering)
 # ---------------------------------------------------------------------------
 genie_artifact_filter:
-  # Path to curated panel blacklist TSV, relative to the workflow/ directory.
+  # Path to curated site-level blacklist TSV, relative to the workflow/ directory.
   # Columns: panel, chrom, pos, ref, alt, reason
   # Use panel="*" to blacklist a site across all panels.
   panel_blacklist: "resources/genie_panel_blacklist.tsv"
+
+  # Thresholds for the data-driven panel dropout list, computed from
+  # panel_freq_stats_summary.tsv and written to panel_dropout_list.tsv.
+  # Samples and mutations on selected panels are removed entirely so they
+  # do not contribute to the atlas (neither numerator nor denominator).
+  panel_dropout:
+    # Small-panel rule: panels with fewer than this many samples are dropped
+    # *unless* they have matched-normal sequencing
+    # (n_samples_with_normal > 0).
+    min_samples: 50
+
+    # Artifact-ratio rule: panels whose n_var_gt5pct / n_unique_variants
+    # exceeds this fraction are dropped.  Captures panels with so many
+    # >5%-carrier-frequency variants that the calls look platform-driven.
+    max_artifact_ratio: 0.01
+
+  # Data-driven site-level blacklist: any variant observed at a carrier
+  # frequency above this threshold in any one panel is flagged as a
+  # likely platform artifact, and the call is removed from every panel
+  # that lacks matched-normal sequencing.  See select_site_blacklist().
+  site_blacklist_freq_threshold: 0.05
 
 # ---------------------------------------------------------------------------
 # Germline filtering
