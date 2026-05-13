@@ -166,7 +166,13 @@ rule genie_site_blacklist:
     run:
         from cancer_mutation_atlas.artifact_filter import select_site_blacklist
 
-        variants = pd.read_csv(input.variants, sep="\t")
+        # Read pos/contig/ref/alt as strings so the blacklist round-trips
+        # through TSV without dtype drift (the MAF is also read dtype=str
+        # downstream in genie_filter_maf).
+        variants = pd.read_csv(
+            input.variants, sep="\t",
+            dtype={"contig": str, "pos": str, "ref": str, "alt": str, "panel": str},
+        )
         summary = pd.read_csv(input.summary, sep="\t")
         bl = select_site_blacklist(
             variants, summary,
@@ -178,14 +184,17 @@ rule genie_site_blacklist:
 rule genie_panel_blacklist_analysis:
     """Execute the panel-blacklist analysis notebook against the latest stats.
 
-    Reads the per-panel summary TSV and renders both an executed .ipynb (kept for
-    re-inspection) and an HTML report.  cwd is the AACR_genie output directory so
-    the notebook can reference its sibling TSVs by relative filename."""
+    Renders both an executed .ipynb (kept for re-inspection) and an HTML report.
+    cwd is set to the AACR_genie output directory so the notebook can reference
+    panel_freq_stats_summary.tsv, panel_dropout_list.tsv, and site_blacklist.tsv
+    by relative filename."""
     group: "genie"
     input:
         template=workflow.source_path("notebooks/genie_panel_blacklist_analysis.ipynb"),
         summary=f"{OUT}/AACR_genie/panel_freq_stats_summary.tsv",
         variants=f"{OUT}/AACR_genie/panel_freq_stats_variants.tsv",
+        dropout_list=f"{OUT}/AACR_genie/panel_dropout_list.tsv",
+        site_blacklist=f"{OUT}/AACR_genie/site_blacklist.tsv",
     output:
         notebook=f"{OUT}/AACR_genie/panel_blacklist_analysis.ipynb",
         html=f"{OUT}/AACR_genie/panel_blacklist_analysis.html",
@@ -199,13 +208,21 @@ rule genie_panel_blacklist_analysis:
 rule genie_filter_maf:
     """Apply panel-level and site-level blacklists to the GENIE MAF (pre-liftover).
 
-    Two filter steps:
-    1. Whole-panel dropout, driven by panel_dropout_list.tsv.
-    2. Site-level blacklist, applied from the union of:
+    Order of operations:
+    1. Whole-panel dropout (panel_dropout_list.tsv).  Drops every row whose
+       sample is on a panel that failed panel-level QC.
+    2. Site-level blacklist, applied to rows that survived step 1.  The site
+       blacklist is the union of:
         a. the curated TSV in workflow/resources/genie_panel_blacklist.tsv
            (manual entries — a row with panel='*' blacklists a site across all
            panels, otherwise only for the named panel), and
         b. the data-driven site_blacklist.tsv computed by genie_site_blacklist.
+
+    The order matters for stats attribution: rows_removed_blacklisted_panel
+    counts all step-1 drops, and rows_removed_site_blacklist counts only the
+    rows that passed step 1 but failed step 2.  A row that would have failed
+    both filters is therefore charged entirely to the panel-level drop, not
+    double-counted.
 
     Outputs the filtered MAF and a JSON stats file."""
     group: "genie"
@@ -220,6 +237,7 @@ rule genie_filter_maf:
         stats=f"{OUT}/AACR_genie/artifact_filter_stats.json",
     run:
         import json
+        import sys
         from cancer_mutation_atlas.artifact_filter import (
             panel_blacklist_filter, panel_dropout_mask,
         )
@@ -235,12 +253,27 @@ rule genie_filter_maf:
         blacklist_panels = dropout_list["panel"].tolist()
         keep_panel = panel_dropout_mask(maf["_panel"], blacklist_panels)
 
-        # Step 2: union the curated + computed site blacklists.
+        # Step 2: union the curated + computed site blacklists.  Both are read
+        # dtype=str so concat preserves string types on the merge keys.
         curated = pd.read_csv(input.curated_blacklist, sep="\t", dtype=str)
         computed = pd.read_csv(input.computed_blacklist, sep="\t", dtype=str)
+
+        # Surface typos in the curated TSV: any panel name that doesn't appear
+        # in the cohort silently no-ops in the filter, which is dangerous for
+        # hand-edited entries.  '*' is the cross-panel wildcard so skip it.
+        seen_panels = set(clinical["SEQ_ASSAY_ID"].dropna().unique())
+        curated_panels = set(curated["panel"].dropna().unique()) - {"*"}
+        unknown_curated = curated_panels - seen_panels
+        if unknown_curated:
+            print(
+                f"WARNING [genie_filter_maf]: curated blacklist references "
+                f"{len(unknown_curated)} panel name(s) not present in "
+                f"data_clinical_sample.txt SEQ_ASSAY_ID: "
+                f"{sorted(unknown_curated)}",
+                file=sys.stderr,
+            )
+
         blacklist_df = pd.concat([curated, computed], ignore_index=True)
-        if "pos" in blacklist_df.columns:
-            blacklist_df["pos"] = blacklist_df["pos"].astype(str)
 
         keep_site = panel_blacklist_filter(
             maf,

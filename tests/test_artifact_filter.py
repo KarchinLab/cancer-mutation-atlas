@@ -399,3 +399,104 @@ class TestSelectSiteBlacklist:
         # For PANEL_A specifically: exactly one row per unique artifact site.
         panel_a = out.loc[out["panel"] == "PANEL_A"]
         assert len(panel_a) == 2  # chr1:100 and chr2:200
+
+
+# ---------------------------------------------------------------------------
+# Integration: curated + computed blacklists union, fed through
+# panel_blacklist_filter the same way genie_filter_maf does it
+# ---------------------------------------------------------------------------
+
+class TestBlacklistConcatIntegration:
+    """Exercise the full union path: select_site_blacklist output concatenated
+    with a hand-curated TSV (including a panel='*' wildcard) and applied via
+    panel_blacklist_filter to mutation-like rows."""
+
+    def _maf(self) -> pd.DataFrame:
+        # 6 mutation-like rows across 3 panels and 4 sites.
+        return pd.DataFrame([
+            # chr1:100 A>T — at >5% in PANEL_X (will be in computed blacklist),
+            # so it should drop from PANEL_X and PANEL_Z (no-normal) but stay
+            # in PANEL_Y (has normal).
+            {"chrom": "chr1", "pos": "100", "ref": "A", "alt": "T",
+             "panel": "PANEL_X"},  # 0: drop (computed)
+            {"chrom": "chr1", "pos": "100", "ref": "A", "alt": "T",
+             "panel": "PANEL_Y"},  # 1: keep (PANEL_Y has normal)
+            {"chrom": "chr1", "pos": "100", "ref": "A", "alt": "T",
+             "panel": "PANEL_Z"},  # 2: drop (computed)
+            # chr2:200 G>C — hand-curated wildcard blacklist ('*'), drops everywhere.
+            {"chrom": "chr2", "pos": "200", "ref": "G", "alt": "C",
+             "panel": "PANEL_X"},  # 3: drop (curated *)
+            {"chrom": "chr2", "pos": "200", "ref": "G", "alt": "C",
+             "panel": "PANEL_Y"},  # 4: drop (curated *)
+            # chr3:300 — hand-curated PANEL_Y-only entry, drops only in PANEL_Y.
+            {"chrom": "chr3", "pos": "300", "ref": "T", "alt": "A",
+             "panel": "PANEL_X"},  # 5: keep (curated entry is PANEL_Y-specific)
+            {"chrom": "chr3", "pos": "300", "ref": "T", "alt": "A",
+             "panel": "PANEL_Y"},  # 6: drop (curated PANEL_Y)
+            # chr4:400 — never blacklisted, kept everywhere.
+            {"chrom": "chr4", "pos": "400", "ref": "C", "alt": "G",
+             "panel": "PANEL_Z"},  # 7: keep
+        ])
+
+    def _curated(self) -> pd.DataFrame:
+        # Hand-curated entries: a cross-panel wildcard and a panel-specific one.
+        return pd.DataFrame([
+            {"panel": "*",       "chrom": "chr2", "pos": "200", "ref": "G",
+             "alt": "C", "reason": "global_artifact"},
+            {"panel": "PANEL_Y", "chrom": "chr3", "pos": "300", "ref": "T",
+             "alt": "A", "reason": "panel_y_specific"},
+        ])
+
+    def _computed(self) -> pd.DataFrame:
+        # What select_site_blacklist would emit: one row per no-normal panel
+        # for the chr1:100 variant.  PANEL_Y is omitted (has normal data).
+        return pd.DataFrame([
+            {"panel": "PANEL_X", "chrom": "chr1", "pos": "100", "ref": "A",
+             "alt": "T", "reason": "freq_gt_0.05_in_any_panel"},
+            {"panel": "PANEL_Z", "chrom": "chr1", "pos": "100", "ref": "A",
+             "alt": "T", "reason": "freq_gt_0.05_in_any_panel"},
+        ])
+
+    def test_concat_then_filter_drops_expected_rows(self):
+        union = pd.concat([self._curated(), self._computed()], ignore_index=True)
+        keep = panel_blacklist_filter(self._maf(), **BL_COLS, blacklist_df=union)
+        # Expected keep-mask, indexed positionally by the _maf docstring above.
+        assert list(keep) == [
+            False,  # 0: dropped by computed (PANEL_X)
+            True,   # 1: PANEL_Y has normal, not in computed; chr1 not curated
+            False,  # 2: dropped by computed (PANEL_Z)
+            False,  # 3: dropped by curated '*'
+            False,  # 4: dropped by curated '*'
+            True,   # 5: chr3 curated is PANEL_Y-only, PANEL_X kept
+            False,  # 6: dropped by curated PANEL_Y
+            True,   # 7: never blacklisted
+        ]
+
+    def test_concat_with_empty_curated(self):
+        # Mirrors the production state where the curated TSV starts empty.
+        empty_curated = pd.DataFrame(columns=["panel", "chrom", "pos",
+                                              "ref", "alt", "reason"])
+        union = pd.concat([empty_curated, self._computed()], ignore_index=True)
+        keep = panel_blacklist_filter(self._maf(), **BL_COLS, blacklist_df=union)
+        # Only the computed entries fire: rows 0 and 2 drop, all others stay
+        # (note: rows 3, 4, 6 would have been dropped by curated but it's empty).
+        assert list(keep) == [
+            False, True, False, True, True, True, True, True
+        ]
+
+    def test_concat_with_empty_computed(self):
+        # The opposite: the computed TSV is empty (no variants above threshold).
+        empty_computed = pd.DataFrame(columns=["panel", "chrom", "pos",
+                                               "ref", "alt", "reason"])
+        union = pd.concat([self._curated(), empty_computed], ignore_index=True)
+        keep = panel_blacklist_filter(self._maf(), **BL_COLS, blacklist_df=union)
+        assert list(keep) == [
+            True, True, True, False, False, True, False, True
+        ]
+
+    def test_concat_with_both_empty(self):
+        empty = pd.DataFrame(columns=["panel", "chrom", "pos",
+                                      "ref", "alt", "reason"])
+        union = pd.concat([empty, empty], ignore_index=True)
+        keep = panel_blacklist_filter(self._maf(), **BL_COLS, blacklist_df=union)
+        assert keep.all()
