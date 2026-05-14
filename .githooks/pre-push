@@ -4,6 +4,9 @@ set -euo pipefail
 echo "[ pre-push ] ruff..."
 uv run ruff check src/ tests/
 
+echo "[ pre-push ] pyright..."
+uv run pyright src/ tests/
+
 echo "[ pre-push ] pytest..."
 # Unset BASE_DIR so Snakemake integration tests are skipped — they require a
 # bootstrapped tools directory and are too slow for a pre-push hook.
