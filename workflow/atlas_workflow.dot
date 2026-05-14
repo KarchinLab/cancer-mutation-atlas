@@ -3,18 +3,18 @@ digraph snakemake_dag {
     node [shape=box, style=rounded, fontname="Helvetica", fontsize=10, penwidth=2];
     edge [penwidth=2, color=grey, fontname="Helvetica"];
 
-    0 [label = "all", color = "0.15 0.6 0.85", style="rounded"];
+    0 [label = "all", color = "0.00 0.6 0.85", style="rounded"];
 
     subgraph cluster_cma {
-        label = "Collate";
+        label = "CMA";
         style = "rounded";
         color = "grey50";
         bgcolor = "#f0fff8";
         margin = 20;
         fontname = "Helvetica Bold";
         fontsize = 14;
-        2 [label = "cma_collate",  color = "0.35 0.6 0.85", style="rounded"];
-        3 [label = "cma_manifest", color = "0.00 0.6 0.85", style="rounded"];
+        2 [label = "cma_collate",  color = "0.02 0.6 0.85", style="rounded"];
+        3 [label = "cma_manifest", color = "0.04 0.6 0.85", style="rounded"];
     }
 
     subgraph cluster_genie {
@@ -25,14 +25,20 @@ digraph snakemake_dag {
         margin = 20;
         fontname = "Helvetica Bold";
         fontsize = 14;
-        4  [label = "genie_validate_refs",      color = "0.10 0.6 0.85", style="rounded"];
-        5  [label = "genie_mutations_tsv",      color = "0.07 0.6 0.85", style="rounded"];
-        6  [label = "genie_liftover_mutations", color = "0.05 0.6 0.85", style="rounded"];
-        7  [label = "genie_mutations_hg19",     color = "0.30 0.6 0.85", style="rounded"];
-        8  [label = "genie_liftover_coverage",  color = "0.54 0.6 0.85", style="rounded"];
-        9  [label = "genie_coverage_hg19",      color = "0.37 0.6 0.85", style="rounded"];
-        10 [label = "genie_samples",            color = "0.44 0.6 0.85", style="rounded"];
-        23 [label = "genie_liftover_stats",     color = "0.59 0.6 0.85", style="rounded"];
+        4  [label = "genie_validate_refs",            color = "0.31 0.6 0.85", style="rounded"];
+        5  [label = "genie_mutations_tsv",            color = "0.18 0.6 0.85", style="rounded"];
+        6  [label = "genie_liftover_mutations",       color = "0.12 0.6 0.85", style="rounded"];
+        7  [label = "genie_mutations_hg19",           color = "0.16 0.6 0.85", style="rounded"];
+        8  [label = "genie_filter_maf",               color = "0.08 0.6 0.85", style="rounded"];
+        9  [label = "genie_panel_dropout_list",       color = "0.22 0.6 0.85", style="rounded"];
+        10 [label = "genie_panel_freq_stats",         color = "0.24 0.6 0.85", style="rounded"];
+        11 [label = "genie_site_blacklist",           color = "0.29 0.6 0.85", style="rounded"];
+        12 [label = "genie_liftover_coverage",        color = "0.10 0.6 0.85", style="rounded"];
+        13 [label = "genie_coverage_hg19",            color = "0.06 0.6 0.85", style="rounded"];
+        14 [label = "genie_samples",                  color = "0.27 0.6 0.85", style="rounded"];
+        27 [label = "genie_liftover_stats",           color = "0.14 0.6 0.85", style="rounded"];
+        28 [label = "genie_prep_stats",               color = "0.25 0.6 0.85", style="rounded"];
+        30 [label = "genie_panel_blacklist_analysis", color = "0.20 0.6 0.85", style="rounded"];
     }
 
     subgraph cluster_rebc {
@@ -43,12 +49,13 @@ digraph snakemake_dag {
         margin = 20;
         fontname = "Helvetica Bold";
         fontsize = 14;
-        11 [label = "rebc_validate_refs", color = "0.02 0.6 0.85", style="rounded"];
-        12 [label = "rebc_mutations",     color = "0.12 0.6 0.85", style="rounded"];
-        13 [label = "rebc_mutect2_list",  color = "0.40 0.6 0.85", style="rounded"];
-        14 [label = "rebc_metadata",      color = "0.47 0.6 0.85", style="rounded"];
-        15 [label = "rebc_coverage",      color = "0.62 0.6 0.85", style="rounded"];
-        16 [label = "rebc_samples",       color = "0.27 0.6 0.85", style="rounded"];
+        15 [label = "rebc_validate_refs", color = "0.59 0.6 0.85", style="rounded"];
+        16 [label = "rebc_mutations",     color = "0.51 0.6 0.85", style="rounded"];
+        17 [label = "rebc_mutect2_list",  color = "0.53 0.6 0.85", style="rounded"];
+        18 [label = "rebc_metadata",      color = "0.49 0.6 0.85", style="rounded"];
+        19 [label = "rebc_coverage",      color = "0.47 0.6 0.85", style="rounded"];
+        20 [label = "rebc_samples",       color = "0.57 0.6 0.85", style="rounded"];
+        29 [label = "rebc_prep_stats",    color = "0.55 0.6 0.85", style="rounded"];
     }
 
     subgraph cluster_germline {
@@ -59,11 +66,11 @@ digraph snakemake_dag {
         margin = 20;
         fontname = "Helvetica Bold";
         fontsize = 14;
-        18 [label = "germline_filter",          color = "0.17 0.6 0.85", style="rounded"];
-        19 [label = "germline_opencravat",      color = "0.25 0.6 0.85", style="rounded"];
-        20 [label = "germline_oc_input",        color = "0.42 0.6 0.85", style="rounded"];
-        21 [label = "germline_cancer_hotspots", color = "0.64 0.6 0.85", style="rounded"];
-        22 [label = "germline_gatk_pon",        color = "0.32 0.6 0.85", style="rounded"];
+        22 [label = "germline_filter",          color = "0.37 0.6 0.85", style="rounded"];
+        23 [label = "germline_opencravat",      color = "0.43 0.6 0.85", style="rounded"];
+        24 [label = "germline_oc_input",        color = "0.41 0.6 0.85", style="rounded"];
+        25 [label = "germline_cancer_hotspots", color = "0.33 0.6 0.85", style="rounded"];
+        26 [label = "germline_gatk_pon",        color = "0.39 0.6 0.85", style="rounded"];
     }
 
     subgraph cluster_report {
@@ -74,44 +81,65 @@ digraph snakemake_dag {
         margin = 20;
         fontname = "Helvetica Bold";
         fontsize = 14;
-        1  [label = "report_main",                 color = "0.57 0.6 0.85", style="rounded"];
-        17 [label = "report_atlas_stats",          color = "0.22 0.6 0.85", style="rounded"];
-        24 [label = "report_exploration_notebook", color = "0.20 0.6 0.85", style="rounded"];
+        1  [label = "report_main",                 color = "0.65 0.6 0.85", style="rounded"];
+        21 [label = "report_atlas_stats",          color = "0.61 0.6 0.85", style="rounded"];
+        31 [label = "report_exploration_notebook", color = "0.63 0.6 0.85", style="rounded"];
     }
 
+    30 -> 0
     1 -> 0
-    17 -> 0
-    24 -> 0
+    31 -> 0
+    27 -> 1
     2 -> 1
-    17 -> 1
-    23 -> 1
+    29 -> 1
+    28 -> 1
     4 -> 1
-    11 -> 1
-    18 -> 1
+    15 -> 1
+    21 -> 1
+    22 -> 1
     3 -> 2
+    20 -> 3
     4 -> 3
-    8 -> 3
-    10 -> 3
-    11 -> 3
     15 -> 3
-    16 -> 3
+    12 -> 3
+    14 -> 3
+    19 -> 3
     5 -> 4
     6 -> 5
     7 -> 6
+    8 -> 7
     9 -> 8
-    12 -> 11
+    11 -> 8
+    10 -> 9
+    10 -> 11
     13 -> 12
-    14 -> 13
-    14 -> 16
+    9 -> 14
+    16 -> 15
+    17 -> 16
     18 -> 17
-    2 -> 17
-    2 -> 18
-    19 -> 18
-    21 -> 18
-    22 -> 18
-    20 -> 19
-    2 -> 20
-    9 -> 23
-    8 -> 23
-    18 -> 24
+    17 -> 20
+    18 -> 20
+    22 -> 21
+    2 -> 21
+    26 -> 22
+    2 -> 22
+    23 -> 22
+    25 -> 22
+    24 -> 23
+    2 -> 24
+    13 -> 27
+    12 -> 27
+    4 -> 28
+    14 -> 28
+    6 -> 28
+    8 -> 28
+    17 -> 29
+    16 -> 29
+    20 -> 29
+    15 -> 29
+    18 -> 29
+    11 -> 30
+    9 -> 30
+    10 -> 30
+    22 -> 31
 }

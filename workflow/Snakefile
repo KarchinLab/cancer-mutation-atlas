@@ -54,18 +54,14 @@ _OC_MODULES    = GF.get("oc_modules", {})
 # Top-level target
 # ---------------------------------------------------------------------------
 rule all:
+    # Three terminal HTML reports.  Everything else (atlas TSV/parquet,
+    # per-study prep/liftover/ref-validation stats, the artifact-filter
+    # intermediate TSVs, etc.) is produced transitively by these rules,
+    # so listing them here only adds noise to the rule graph.
     input:
-        f"{OUT}/qc_report.html",
-        f"{OUT}/atlas_stats.json",
-        f"{OUT}/AACR_genie/liftover_stats.json",
-        f"{OUT}/AACR_genie/prep_stats.json",
-        f"{OUT}/AACR_genie/panel_freq_stats_summary.tsv",
-        f"{OUT}/AACR_genie/panel_freq_stats_variants.tsv",
-        f"{OUT}/AACR_genie/panel_dropout_list.tsv",
-        f"{OUT}/AACR_genie/site_blacklist.tsv",
-        f"{OUT}/AACR_genie/panel_blacklist_analysis.html",
-        f"{OUT}/REBC/prep_stats.json",
-        f"{OUT}/exploration.html",
+        f"{OUT}/qc_report.html",                       # report_main
+        f"{OUT}/AACR_genie/panel_blacklist_analysis.html",  # artifact filter analysis
+        f"{OUT}/exploration.html",                     # exploration notebook
 
 
 # ---------------------------------------------------------------------------
