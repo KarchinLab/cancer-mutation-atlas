@@ -18,6 +18,7 @@ The exact module names and AF column names are configurable via the caller
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import gzip
 import logging
@@ -162,7 +163,7 @@ def parse_oc_output(
 
     result: dict[VariantKey, dict[str, float | None]] = {}
 
-    with sqlite3.connect(oc_sqlite_path) as conn:
+    with contextlib.closing(sqlite3.connect(oc_sqlite_path)) as conn:
         conn.row_factory = sqlite3.Row
 
         # All annotator data lives in a single flat ``variant`` table.

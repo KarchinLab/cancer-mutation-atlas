@@ -93,8 +93,14 @@ _D: dict[str, str] = {
         "100 kb — too small for a reliable mutations-per-Mb estimate."
     ),
     # --- Attrition table columns ---------------------------------------------
-    "col_registered": "All samples listed in the study's samples file.",
-    "col_missing_oncotree": "Samples whose OncoTree code is blank or unrecognized.",
+    "col_registered": (
+        "Samples retained for counting (valid OncoTree code). Excludes samples "
+        "dropped for a blank/unrecognized code — see the next column."
+    ),
+    "col_missing_oncotree": (
+        "Samples excluded from counting because their OncoTree code is blank or "
+        "not in the MSK taxonomy (shown in addition to Registered, not a subset)."
+    ),
     "col_no_mutations": "Registered samples that appear in no mutation file.",
     "col_all_uncovered": (
         "Samples that have mutations, but none fall within their panel's coverage region."
@@ -425,7 +431,7 @@ def _data_quality_section(
         "<table><thead><tr>"
         + _th("Study")
         + _th("Registered", "col_registered")
-        + _th("Missing oncotree", "col_missing_oncotree")
+        + _th("Excluded — bad oncotree", "col_missing_oncotree")
         + _th("No mutations", "col_no_mutations")
         + _th("Mutations all outside panel", "col_all_uncovered")
         + _th("With covered mutation", "col_covered_mutation")

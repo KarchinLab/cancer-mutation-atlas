@@ -17,8 +17,8 @@ from cancer_mutation_atlas.model import SampleRow
 
 @pytest.fixture()
 def basic_collate(basic_test_dir: Path):
-    itc, mutations = load_studies(basic_test_dir / "manifest.json")
-    rows, _, _, sample_rows, _ = collate(itc, mutations)
+    itc, mutations, excluded, excluded_ids = load_studies(basic_test_dir / "manifest.json")
+    rows, _, _, sample_rows, _ = collate(itc, mutations, excluded, excluded_ids)
     return rows, sample_rows
 
 

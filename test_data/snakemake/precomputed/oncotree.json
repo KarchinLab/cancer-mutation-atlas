@@ -1,0 +1,7 @@
+[
+  {"code": "BRCA", "name": "Invasive Breast Carcinoma"},
+  {"code": "COAD", "name": "Colorectal Adenocarcinoma"},
+  {"code": "GBM",  "name": "Glioblastoma Multiforme"},
+  {"code": "LUAD", "name": "Lung Adenocarcinoma"},
+  {"code": "SKCM", "name": "Cutaneous Melanoma"}
+]
