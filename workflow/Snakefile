@@ -804,7 +804,8 @@ rule cma_collate:
     """Run CMA collation across all studies to produce the final atlas TSV, dropout stats, and parquet tables."""
     group: "collate"
     input:
-        f"{OUT}/manifest.json",
+        manifest=f"{OUT}/manifest.json",
+        oncotree=f"{OUT}/oncotree.json",
     output:
         atlas=f"{OUT}/atlas.germline_unfiltered.tsv",
         uncovered=f"{OUT}/uncovered.tsv",
@@ -814,7 +815,8 @@ rule cma_collate:
         parquet_study=f"{OUT}/atlas.germline_unfiltered.study.parquet",
         parquet_per_sample=f"{OUT}/atlas.germline_unfiltered.per_sample.parquet",
     shell:
-        "cma collate --manifest {input} --output {output.atlas} --uncovered {output.uncovered}"
+        "cma collate --manifest {input.manifest} --output {output.atlas} --uncovered {output.uncovered}"
+        " --oncotree-codes {input.oncotree}"
         " --dropout-stats {output.dropout_stats}"
         " --sample-coverage {output.sample_coverage}"
         " --parquet-oncotree {output.parquet_oncotree}"

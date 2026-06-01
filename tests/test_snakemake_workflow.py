@@ -25,9 +25,9 @@ Engineered attrition counters — the tests assert exact values:
 
     GENIE collation dropout:
       unknown_mutation_records                         == 1  (SYN_GHOST_0001)
-      per_study.AACR_genie.samples_missing_oncotree    == 1  (SYN_GENIE_0005)
+      samples_missing_oncotree.AACR_genie              == 1  (SYN_GENIE_0005 blank → excluded)
       uncovered_unique_variants                        >= 1  (chr2 outside-panel)
-      per_study.AACR_genie.samples_below_min_tmb_coverage == 2  (Panel B ~65 kb)
+      samples_below_min_tmb_coverage.AACR_genie        == 1  (SYN_GENIE_0004; 0005 excluded)
       per_study.AACR_genie.mutations_with_bad_read_data    >= 1  (alt > total depth)
 
     REBC VCF drop counts:
@@ -156,6 +156,19 @@ def workflow_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
         liftover_chain: "tools/hg19ToHg38.over.chain.gz"
         reference_fasta: "tools/hg38.fa"
         oc_bin: "/dev/null"
+        genie_artifact_filter:
+          # The synthetic GENIE panels are tiny (SYNPANEL_A=3, SYNPANEL_B=2) and
+          # tumor-only, so every variant trivially exceeds the production
+          # frequency thresholds. Left at the defaults, panel dropout would
+          # blacklist both panels ("small_no_normal" + "high_artifact_ratio")
+          # and the site blacklist would drop every mutation. Neutralize all
+          # three rules here so the 5 fixture samples and their mutations flow
+          # through; the filter logic itself is covered by the artifact_filter
+          # unit tests.
+          site_blacklist_freq_threshold: 1.0
+          panel_dropout:
+            min_samples: 1
+            max_artifact_ratio: 1.0
         germline_filter:
           af_threshold: 0.0004
           min_tumor_ad: 5
@@ -252,7 +265,11 @@ def test_genie_prep_stats(workflow_dir: Path) -> None:
     # 5 clinical samples in, 5 samples out (prep doesn't filter by oncotree)
     assert stats["input_samples"] == 5
     assert stats["output_samples"] == 5
-    assert "liftover_unmapped" in stats.get("dropped_mutation_records", {})
+    # dropped_mutation_records is the prep-stage attrition breakdown (panel/site
+    # blacklist + liftover_unmapped).  The synthetic fixture's coordinates all
+    # lift cleanly and the artifact filters are neutralized in the test config,
+    # so nothing is dropped here — just assert the field is present and a dict.
+    assert isinstance(stats.get("dropped_mutation_records"), dict)
 
 
 @pytest.mark.snakemake_integration
@@ -396,15 +413,16 @@ def test_full_atlas_collation(rebc_workflow_dir: Path) -> None:
     assert dropout["unknown_mutation_records"] == 1, (
         "SYN_GHOST_0001 mutation should be the only unknown record"
     )
-    # SYN_GENIE_0005 has blank oncotree → samples_missing_oncotree is a top-level
-    # dict keyed by study name
+    # SYN_GENIE_0005 has a blank oncotree → excluded from collation entirely and
+    # counted in samples_missing_oncotree (top-level dict keyed by study name)
     assert dropout["samples_missing_oncotree"].get("AACR_genie", 0) == 1, (
-        "SYN_GENIE_0005 (blank oncotree) should be the only sample missing oncotree"
+        "SYN_GENIE_0005 (blank oncotree) should be the only excluded sample"
     )
-    # Panel B covers ~65 kb < 100 kb threshold → samples_below_min_tmb_coverage is
-    # also a top-level dict keyed by study name
-    assert dropout["samples_below_min_tmb_coverage"].get("AACR_genie", 0) == 2, (
-        "Both Panel B samples should be below the 100 kb TMB coverage threshold"
+    # Panel B covers ~65 kb < 100 kb threshold.  Both Panel B samples are below
+    # the threshold, but SYN_GENIE_0005 (blank oncotree) is now excluded before
+    # indexing, leaving only SYN_GENIE_0004 in the below-TMB count.
+    assert dropout["samples_below_min_tmb_coverage"].get("AACR_genie", 0) == 1, (
+        "Only SYN_GENIE_0004 remains on Panel B after the blank-oncotree exclusion"
     )
     # Bad read data: SYN_GENIE_0002's alt_depth=50 > total_depth=30
     # mutations_with_bad_read_data lives inside per_study

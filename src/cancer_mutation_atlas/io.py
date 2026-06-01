@@ -107,6 +107,22 @@ def read_samples(path: Path, panel_col: str | None = None) -> list[Sample]:
     return samples
 
 
+def read_oncotree_codes(path: Path) -> set[str]:
+    """Read the MSK OncoTree taxonomy JSON and return the set of valid codes.
+
+    The MSK tumorTypes API (oncotree.mskcc.org/api/tumorTypes) returns a flat
+    JSON array of tumor-type objects, each with a ``"code"`` field (e.g.
+    ``"LUAD"``).  Blank/missing codes are skipped.
+    """
+    with open(path) as f:
+        taxonomy = json.load(f)
+    return {
+        code.strip()
+        for entry in taxonomy
+        if (code := entry.get("code")) and code.strip()
+    }
+
+
 def read_manifest(path: Path) -> dict:
     """Read a test data manifest.json and resolve relative paths.
 

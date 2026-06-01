@@ -241,6 +241,8 @@ class CollateDropoutStats:
     per_study: dict[str, StudyStats]   # variant_types / tmb_per_mb fields unused here
     unknown_samples_in_mutations: int
     unknown_mutation_records: int
+    # Per-study count of samples excluded before indexing because their OncoTree
+    # code was blank or not present in the MSK taxonomy (cannot be counted).
     samples_missing_oncotree: dict[str, int]
     samples_below_min_tmb_coverage: dict[str, int]
     total_unique_variants: int

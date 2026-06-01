@@ -13,6 +13,7 @@ from cancer_mutation_atlas.collate import (
     _wilson_lower,
     collate,
     compute_atlas_stats,
+    partition_by_oncotree,
 )
 from cancer_mutation_atlas.model import Interval, CoverageIndex, Mutation, Sample
 
@@ -315,12 +316,14 @@ def test_top_variants_wilson_sort_deprioritizes_small_n() -> None:
 
 def test_attrition_combined_all_reasons() -> None:
     """Every attrition counter fires in a single collate call."""
+    # Samples with invalid OncoTree codes are excluded before indexing
+    # (see partition_by_oncotree); the blank S3 never enters the index and is
+    # reported via the excluded_oncotree argument instead.
     itc = CoverageIndex()
     itc.add_study(
         samples=[
             Sample("S1", "LUAD", "StudyA"),  # covered mutation → makes it into atlas
             Sample("S2", "LUAD", "StudyA"),  # no mutations at all
-            Sample("S3", "", "StudyA"),      # blank oncotree
             Sample("S4", "LUAD", "StudyA"),  # mutations outside panel
         ],
         intervals=[Interval("chr1", 0, 1000)],
@@ -335,17 +338,53 @@ def test_attrition_combined_all_reasons() -> None:
         Mutation("chr1", 150, "C", "T", "S5"),    # chr1 covered by StudyA but S5 ∈ StudyB → mismatch
         Mutation("chr3", 200, "T", "A", "GHOST"), # unknown sample
     ]
-    _, uncovered, dropout_stats, _, _ = collate(itc, mutations)
+    _, uncovered, dropout_stats, _, _ = collate(
+        itc, mutations, excluded_oncotree={"StudyA": 1}
+    )
 
     assert dropout_stats.unknown_mutation_records == 1
     assert dropout_stats.unknown_samples_in_mutations == 1
     assert dropout_stats.samples_missing_oncotree.get("StudyA") == 1
 
     study_a = dropout_stats.per_study["StudyA"]
-    assert study_a.total_samples == 4
+    assert study_a.total_samples == 3    # S3 excluded for blank oncotree
     assert study_a.samples_with_any_mutation == 2    # S1 and S4 appear in mutations
     assert study_a.samples_with_covered_mutation == 1  # only S1
 
     assert any(u.start == 9000 for u in uncovered)  # S4's outside mutation
     assert dropout_stats.uncovered_carrier_mismatch == 1  # S5 at chr1:150
     assert dropout_stats.covered_unique_variants == 1
+
+
+# ---------------------------------------------------------------------------
+# OncoTree validity filtering
+# ---------------------------------------------------------------------------
+
+def test_partition_by_oncotree_excludes_blank_and_unrecognized() -> None:
+    """Blank and not-in-taxonomy codes are excluded; valid codes are kept."""
+    valid_codes = {"LUAD", "SKCM"}
+    samples = [
+        Sample("S1", "LUAD", "StudyA"),   # valid
+        Sample("S2", "", "StudyA"),       # blank → excluded
+        Sample("S3", "  ", "StudyA"),     # whitespace → excluded
+        Sample("S4", "ZZZZ", "StudyA"),   # unrecognized → excluded
+        Sample("S5", "SKCM", "StudyB"),   # valid
+        Sample("S6", "BOGUS", "StudyB"),  # unrecognized → excluded
+    ]
+    kept, excluded = partition_by_oncotree(samples, valid_codes)
+
+    assert [s.sample_id for s in kept] == ["S1", "S5"]
+    assert excluded == {"StudyA": 3, "StudyB": 1}
+
+
+def test_partition_by_oncotree_no_taxonomy_excludes_only_blank() -> None:
+    """Without a taxonomy, only blank/whitespace codes are excluded."""
+    samples = [
+        Sample("S1", "LUAD", "StudyA"),
+        Sample("S2", "ANYTHING", "StudyA"),  # kept — no taxonomy to reject it
+        Sample("S3", "", "StudyA"),          # blank → excluded
+    ]
+    kept, excluded = partition_by_oncotree(samples, None)
+
+    assert [s.sample_id for s in kept] == ["S1", "S2"]
+    assert excluded == {"StudyA": 1}

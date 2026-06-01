@@ -142,15 +142,55 @@ def _tmb_distribution(values: list[float]) -> TmbDistribution | None:
 logger = logging.getLogger(__name__)
 
 
-def load_studies(manifest_path: Path) -> tuple[CoverageIndex, list[Mutation]]:
-    """Load all studies from a manifest file.
+def partition_by_oncotree(
+    samples: list[Sample],
+    valid_codes: set[str] | None,
+) -> tuple[list[Sample], dict[str, int]]:
+    """Split samples into those with a valid OncoTree code and those without.
+
+    A sample is excluded when its ``oncotree`` code is blank/whitespace, or —
+    when ``valid_codes`` is supplied — when the code is not in that taxonomy.
+    Excluded samples cannot be used for prevalence counting and are dropped
+    before they enter the coverage index.
 
     Returns:
-        A tuple of (CoverageIndex, all_mutations).
+        (kept, excluded_by_study) where excluded_by_study maps study name to
+        the number of excluded samples.
+    """
+    kept: list[Sample] = []
+    excluded_by_study: dict[str, int] = defaultdict(int)
+    for s in samples:
+        code = s.oncotree.strip() if s.oncotree else ""
+        if not code or (valid_codes is not None and code not in valid_codes):
+            excluded_by_study[s.study] += 1
+        else:
+            kept.append(s)
+    return kept, dict(excluded_by_study)
+
+
+def load_studies(
+    manifest_path: Path,
+    valid_codes: set[str] | None = None,
+) -> tuple[CoverageIndex, list[Mutation], dict[str, int], set[str]]:
+    """Load all studies from a manifest file.
+
+    Samples whose OncoTree code does not validate against ``valid_codes``
+    (blank, or not in the taxonomy) are excluded before entering the coverage
+    index so they do not inflate prevalence denominators.
+
+    Returns:
+        A tuple of (CoverageIndex, all_mutations, excluded_oncotree,
+        excluded_sample_ids) where excluded_oncotree maps study name to the
+        count of excluded samples and excluded_sample_ids is the set of their
+        sample IDs.  The IDs let ``collate`` distinguish a mutation belonging to
+        an OncoTree-excluded sample (known, but dropped) from one belonging to a
+        truly unknown sample (absent from every samples table).
     """
     manifest = read_manifest(manifest_path)
     itc = CoverageIndex()
     all_mutations: list[Mutation] = []
+    excluded_oncotree: dict[str, int] = defaultdict(int)
+    excluded_sample_ids: set[str] = set()
 
     for i, study in enumerate(manifest["studies"], 1):
         logger.info("Loading study %d/%d: %s", i, len(manifest["studies"]), study["mutations"])
@@ -160,18 +200,28 @@ def load_studies(manifest_path: Path) -> tuple[CoverageIndex, list[Mutation]]:
         all_mutations.extend(mutations)
 
         if coverage_panel_col is not None and sample_panel_col is not None:
-            _add_panelled_study(itc, study, coverage_panel_col, sample_panel_col)
+            excluded, excluded_ids = _add_panelled_study(
+                itc, study, coverage_panel_col, sample_panel_col, valid_codes
+            )
         else:
-            samples = read_samples(study["samples"])
+            raw_samples = read_samples(study["samples"])
+            kept_samples, excluded = partition_by_oncotree(raw_samples, valid_codes)
+            kept_ids = {s.sample_id for s in kept_samples}
+            excluded_ids = {s.sample_id for s in raw_samples if s.sample_id not in kept_ids}
             coverage = read_coverage(study["coverage"])
-            itc.add_study(samples, coverage)
+            itc.add_study(kept_samples, coverage)
+
+        for study_name, n in excluded.items():
+            excluded_oncotree[study_name] += n
+        excluded_sample_ids |= excluded_ids
 
     logger.info(
-        "Loaded %d samples and %d mutation records",
+        "Loaded %d samples and %d mutation records (%d excluded — invalid oncotree)",
         len(itc.sample_metadata),
         len(all_mutations),
+        sum(excluded_oncotree.values()),
     )
-    return itc, all_mutations
+    return itc, all_mutations, dict(excluded_oncotree), excluded_sample_ids
 
 
 def _add_panelled_study(
@@ -179,13 +229,21 @@ def _add_panelled_study(
     study: dict[str, Any],
     coverage_panel_col: int,
     sample_panel_col: str,
-) -> None:
-    """Group a study's samples and intervals by panel and add each group."""
-    all_samples = read_samples(study["samples"], panel_col=sample_panel_col)
+    valid_codes: set[str] | None = None,
+) -> tuple[dict[str, int], set[str]]:
+    """Group a study's samples and intervals by panel and add each group.
+
+    Returns ``(excluded_by_study, excluded_sample_ids)`` for the samples dropped
+    for invalid OncoTree codes — the per-study counts and the dropped IDs.
+    """
+    raw_samples = read_samples(study["samples"], panel_col=sample_panel_col)
+    kept_samples, excluded = partition_by_oncotree(raw_samples, valid_codes)
+    kept_ids = {s.sample_id for s in kept_samples}
+    excluded_ids = {s.sample_id for s in raw_samples if s.sample_id not in kept_ids}
     all_intervals = read_coverage(study["coverage"], panel_col=coverage_panel_col)
 
     sample_groups: dict[str, list[Sample]] = defaultdict(list)
-    for s in all_samples:
+    for s in kept_samples:
         assert s.panel is not None
         sample_groups[s.panel].append(Sample(s.sample_id, s.oncotree, s.study))
 
@@ -217,18 +275,32 @@ def _add_panelled_study(
     for panel in sample_groups:
         itc.add_study(sample_groups[panel], interval_groups[panel], label=panel)
 
+    return excluded, excluded_ids
+
 
 def collate(
     itc: CoverageIndex,
     mutations: list[Mutation],
+    excluded_oncotree: dict[str, int] | None = None,
+    excluded_sample_ids: set[str] | None = None,
 ) -> tuple[list[OutputRow], list[UncoveredVariant], CollateDropoutStats, list[SampleRow], list[SampleCoverageRecord]]:
     """Aggregate mutations into output rows.
+
+    Args:
+        excluded_oncotree: Per-study count of samples dropped before indexing
+            because their OncoTree code was blank or not in the taxonomy.
+            Reported in ``dropout_stats.samples_missing_oncotree``.
+        excluded_sample_ids: Sample IDs dropped for invalid OncoTree codes.
+            Their mutations are ignored rather than counted as
+            ``unknown_mutation_records`` — the sample is known, just excluded.
 
     Returns:
         (rows, uncovered, dropout_stats, sample_rows, sample_coverage)
         where rows are sorted by genomic coordinate and sample_coverage
         provides per-sample coverage metadata for post-filter stats computation.
     """
+    excluded_ids = excluded_sample_ids or set()
+
     # --- Pre-pass: per-study counts from raw mutations -----------------------
     study_mutation_records: dict[str, int] = defaultdict(int)
     study_all_variants: dict[str, set[Variant]] = defaultdict(set)
@@ -242,6 +314,10 @@ def collate(
             study_mutation_records[info.study] += 1
             study_all_variants[info.study].add(m.variant_key())
             study_samples_with_mutation[info.study].add(m.sample)
+        elif m.sample in excluded_ids:
+            # Known sample dropped for an invalid OncoTree code — already
+            # accounted for in samples_missing_oncotree; not an unknown sample.
+            continue
         else:
             unknown_sample_ids.add(m.sample)
             unknown_mutation_records += 1
@@ -342,13 +418,13 @@ def collate(
         ))
 
     # --- Build CollateDropoutStats and SampleCoverageRecord list -------------
+    # Samples with invalid OncoTree codes were already excluded before indexing
+    # (see load_studies / partition_by_oncotree); the per-study counts arrive via
+    # excluded_oncotree.  Every sample remaining in the index has a valid code.
     oncotree_sample_counts: dict[str, int] = defaultdict(int)
-    missing_oncotree: dict[str, int] = defaultdict(int)
     for info in itc.sample_metadata.values():
-        if info.oncotree and info.oncotree.strip():
-            oncotree_sample_counts[info.oncotree] += 1
-        else:
-            missing_oncotree[info.study] += 1
+        oncotree_sample_counts[info.oncotree] += 1
+    missing_oncotree: dict[str, int] = dict(excluded_oncotree or {})
 
     study_sample_totals: dict[str, int] = defaultdict(int)
     for info in itc.sample_metadata.values():

@@ -14,6 +14,7 @@ from cancer_mutation_atlas.io import (
     read_dropout_stats,
     read_germline_filter_stats,
     read_liftover_stats,
+    read_oncotree_codes,
     read_prep_stats,
     read_ref_validation_stats,
     read_sample_coverage,
@@ -33,10 +34,19 @@ from cancer_mutation_atlas.vcf import vcfs_to_mutations
 
 
 def _cmd_collate(args: argparse.Namespace) -> None:
-    logging.info("Loading studies from %s", args.manifest)
-    itc, mutations = load_studies(args.manifest)
+    valid_codes = None
+    if args.oncotree_codes:
+        valid_codes = read_oncotree_codes(args.oncotree_codes)
+        logging.info("Loaded %d valid OncoTree codes from %s", len(valid_codes), args.oncotree_codes)
 
-    rows, uncovered, dropout_stats, sample_rows, sample_coverage = collate(itc, mutations)
+    logging.info("Loading studies from %s", args.manifest)
+    itc, mutations, excluded_oncotree, excluded_sample_ids = load_studies(
+        args.manifest, valid_codes
+    )
+
+    rows, uncovered, dropout_stats, sample_rows, sample_coverage = collate(
+        itc, mutations, excluded_oncotree, excluded_sample_ids
+    )
     logging.info("Collated %d unique variants (%d uncovered)", len(rows), len(uncovered))
 
     write_output(args.output, rows)
@@ -233,6 +243,14 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         default=None,
         help="Optional path for a TSV of variants whose carriers fall outside all coverage regions.",
+    )
+    p_collate.add_argument(
+        "--oncotree-codes",
+        type=Path,
+        default=None,
+        dest="oncotree_codes",
+        help="Optional path to the MSK OncoTree taxonomy JSON. Samples whose "
+        "OncoTree code is blank or not in the taxonomy are excluded from collation.",
     )
     p_collate.add_argument(
         "--dropout-stats",
