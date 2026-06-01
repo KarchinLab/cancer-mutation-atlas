@@ -4,6 +4,7 @@ Snakefile — convert downloaded study data into CMA collate format.
 Studies:
   1. AACR-GENIE  (MAF + panel coverage + clinical samples, hg19 → hg38 liftover)
   2. REBC         (GDC MuTect2 VCFs + metadata API, hg38 native, WGS)
+  3. TCGA         (GDC ensemble masked MAFs, hg38 native, WXS)
 
 Usage (from the repo root):
   snakemake --snakefile workflow/Snakefile -n                # dry run
@@ -29,6 +30,7 @@ OC_BIN           = f"{BASE}/{config['oc_bin']}"
 
 GENIE_DIR      = f"{BASE}/data/AACR_genie"
 REBC_DATA_DIR  = f"{BASE}/data/REBC"
+TCGA_DATA_DIR  = f"{BASE}/data/TCGA"
 MANIFEST_DIR   = f"{BASE}/Manifests"
 
 OUT = "prepared"
@@ -41,6 +43,7 @@ _GAF_PANEL_DROPOUT = _GAF.get("panel_dropout", {}) or {}
 GENIE_PANEL_DROPOUT_MIN_SAMPLES = int(_GAF_PANEL_DROPOUT.get("min_samples", 50))
 GENIE_PANEL_DROPOUT_MAX_ARTIFACT_RATIO = float(_GAF_PANEL_DROPOUT.get("max_artifact_ratio", 0.01))
 GENIE_SITE_BLACKLIST_FREQ_THRESHOLD = float(_GAF.get("site_blacklist_freq_threshold", 0.05))
+
 
 GF = config.get("germline_filter", {})
 _GDC_PON_URL  = GF.get("gdc_pon_url")
@@ -756,6 +759,246 @@ rule rebc_coverage:
 
 
 # ===========================================================================
+# Study 3: TCGA (hg38 native, WXS ensemble masked MAFs)
+# ===========================================================================
+
+# --- Metadata: query GDC API, annotate oncotree codes ---------------------
+
+rule tcga_metadata:
+    """Query GDC API for TCGA MAF file metadata and map disease types to OncoTree.
+
+    If any cases are missing an oncotree code, add entries to
+    oncotree_mapping.TCGA.csv (columns: primary_diagnosis, primary_site,
+    oncotree_code) and re-run."""
+    group: "tcga"
+    input:
+        manifest=f"{MANIFEST_DIR}/gdc_manifest.TCGA.txt",
+        mapping=ancient(f"{workflow.basedir}/oncotree_mapping.TCGA.csv"),
+    output:
+        metadata=f"{METADATA_DIR}/metadata.TCGA.txt",
+        dropped=f"{METADATA_DIR}/dropped.TCGA.csv",
+    shell:
+        "python {SCRIPTS}/gdc-uuid-oncotree.py {input.manifest} {output.metadata}"
+        " {input.mapping} {output.dropped}"
+
+
+# --- Mutations: parse per-aliquot ensemble masked MAFs --------------------
+
+rule tcga_mutations:
+    """Parse TCGA aliquot-level ensemble masked MAFs into CMA mutations.tsv.
+
+    Reads each gzipped MAF, replaces the aliquot-level Tumor_Sample_Barcode
+    with the case-level submitter_id from metadata, and deduplicates rows
+    where multiple aliquots from the same case reported the same variant."""
+    group: "tcga"
+    input:
+        metadata=f"{METADATA_DIR}/metadata.TCGA.txt",
+    output:
+        tsv=temp(f"{OUT}/TCGA/mutations_unvalidated.tsv"),
+        drop_counts=f"{OUT}/TCGA/mutations_drop_counts.json",
+    run:
+        import json
+        import sys
+
+        df_meta = pd.read_csv(input.metadata)
+
+        MAF_COLS = [
+            "Chromosome", "Start_Position", "Reference_Allele",
+            "Tumor_Seq_Allele2", "t_alt_count", "t_depth",
+        ]
+
+        chunks = []
+        n_missing = 0
+        n_error = 0
+        n_empty = 0
+
+        for row in df_meta.itertuples():
+            path = Path(f"{TCGA_DATA_DIR}/{row.file_id}/{row.file_name}")
+            if not path.exists():
+                print(f"WARNING [tcga_mutations]: missing {path}", file=sys.stderr)
+                n_missing += 1
+                continue
+            try:
+                chunk = pd.read_csv(
+                    path, sep="\t", comment="#", compression="gzip",
+                    usecols=MAF_COLS, dtype=str, low_memory=False,
+                )
+            except Exception as e:
+                print(f"WARNING [tcga_mutations]: error reading {path}: {e}", file=sys.stderr)
+                n_error += 1
+                continue
+            if chunk.empty:
+                n_empty += 1
+                continue
+            chunk["sample"] = row.submitter_id
+            chunks.append(chunk)
+
+        if not chunks:
+            raise ValueError(
+                "No TCGA MAF files could be read — check that files are downloaded"
+                f" into {TCGA_DATA_DIR}/<file_id>/<file_name>"
+            )
+
+        df = pd.concat(chunks, ignore_index=True)
+
+        # GDC MAF chromosomes lack the chr prefix; add it for CMA consistency.
+        df["Chromosome"] = df["Chromosome"].apply(
+            lambda c: c if str(c).startswith("chr") else f"chr{c}"
+        )
+
+        df = df.rename(columns={
+            "Chromosome": "contig",
+            "Start_Position": "start",
+            "Reference_Allele": "ref",
+            "Tumor_Seq_Allele2": "alt",
+            "t_alt_count": "alt_depth",
+            "t_depth": "total_depth",
+        })[["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"]]
+
+        n_before_dedup = len(df)
+        df = df.drop_duplicates(subset=["contig", "start", "ref", "alt", "sample"])
+        n_dedup = n_before_dedup - len(df)
+
+        df.to_csv(output.tsv, sep="\t", index=False)
+
+        drop_counts = {
+            "files_missing": n_missing,
+            "files_error": n_error,
+            "files_empty": n_empty,
+            "variants_before_dedup": n_before_dedup,
+            "variants_deduped": n_dedup,
+            "variants_output": len(df),
+        }
+        Path(output.drop_counts).write_text(json.dumps(drop_counts, indent=2) + "\n")
+
+
+rule tcga_validate_refs:
+    """Validate ref alleles for TCGA ensemble MAF calls against hg38 FASTA."""
+    group: "tcga"
+    input:
+        tsv=f"{OUT}/TCGA/mutations_unvalidated.tsv",
+        fasta=REFERENCE_FASTA,
+    output:
+        tsv=f"{OUT}/TCGA/mutations.tsv",
+        stats=f"{OUT}/TCGA/ref_validation_stats.json",
+    shell:
+        "cma validate-refs --input {input.tsv} --fasta {input.fasta}"
+        " --output {output.tsv} --stats {output.stats} --study TCGA"
+
+
+# --- Samples: one row per unique case -------------------------------------
+
+rule tcga_samples:
+    """Build CMA samples.tsv: one row per unique case from TCGA metadata."""
+    group: "tcga"
+    input:
+        metadata=f"{METADATA_DIR}/metadata.TCGA.txt",
+    output:
+        f"{OUT}/TCGA/samples.tsv",
+    run:
+        df = pd.read_csv(input.metadata)
+        samples = df.drop_duplicates(subset="submitter_id")
+        pd.DataFrame({
+            "sample": samples["submitter_id"],
+            "oncotree": samples["oncotree_code"],
+            "study": "TCGA",
+        }).to_csv(output[0], sep="\t", index=False)
+
+
+# --- Coverage: WXS exome capture regions ----------------------------------
+
+rule tcga_coverage:
+    """Compute WXS coverage BED from merged UCSC RefSeq CDS exons (~38.5 Mb).
+
+    Downloads refGene.txt.gz from UCSC, clips each exon to the CDS range of its
+    transcript, and merges overlapping intervals across all transcripts.  The
+    resulting ~38.5 Mb is consistent with the Agilent SureSelect All Exon V2
+    capture kit used by the majority of TCGA WXS samples.  GDC cannot
+    redistribute the original vendor BED files, so this serves as the TMB
+    denominator."""
+    group: "tcga"
+    output:
+        f"{OUT}/TCGA/coverage.bed",
+    run:
+        import gzip, urllib.request
+
+        STANDARD = {f"chr{i}" for i in range(1, 23)} | {"chrX", "chrY"}
+
+        def chrom_key(c):
+            n = c[3:]
+            return (0, int(n), "") if n.isdigit() else (1, 0, n)
+
+        intervals = []
+        with urllib.request.urlopen(
+            "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/refGene.txt.gz"
+        ) as r:
+            for line in gzip.decompress(r.read()).decode().splitlines():
+                fields = line.split("\t")
+                chrom = fields[2]
+                if chrom not in STANDARD:
+                    continue
+                cds_start, cds_end = int(fields[6]), int(fields[7])
+                exon_starts = [int(x) for x in fields[9].split(",") if x]
+                exon_ends   = [int(x) for x in fields[10].split(",") if x]
+                for s, e in zip(exon_starts, exon_ends):
+                    s = max(s, cds_start)
+                    e = min(e, cds_end)
+                    if e > s:
+                        intervals.append((chrom, s, e))
+
+        intervals.sort(key=lambda x: (chrom_key(x[0]), x[1]))
+
+        merged = []
+        for chrom, s, e in intervals:
+            if merged and merged[-1][0] == chrom and s <= merged[-1][2]:
+                merged[-1][2] = max(e, merged[-1][2])
+            else:
+                merged.append([chrom, s, e])
+
+        with open(output[0], "w") as f:
+            for chrom, s, e in merged:
+                f.write(f"{chrom}\t{s}\t{e}\n")
+
+
+# --- Prep stats -----------------------------------------------------------
+
+rule tcga_prep_stats:
+    """Compute TCGA prep-stage attrition: MAF-level drop counts and sample counts."""
+    input:
+        metadata=f"{METADATA_DIR}/metadata.TCGA.txt",
+        drop_counts=f"{OUT}/TCGA/mutations_drop_counts.json",
+        mutations_out=f"{OUT}/TCGA/mutations.tsv",
+        samples_out=f"{OUT}/TCGA/samples.tsv",
+    output:
+        f"{OUT}/TCGA/prep_stats.json",
+    run:
+        import json
+        from cancer_mutation_atlas.io import write_prep_stats
+        from cancer_mutation_atlas.model import StudyPrepStats
+
+        meta_df = pd.read_csv(input.metadata)
+        mutations_df = pd.read_csv(input.mutations_out, sep="\t")
+        samples_df = pd.read_csv(input.samples_out, sep="\t")
+
+        with open(input.drop_counts) as f:
+            drops = json.load(f)
+
+        dropped_mutation_records = {}
+        if drops.get("variants_deduped", 0):
+            dropped_mutation_records["multi_aliquot_duplicate"] = drops["variants_deduped"]
+
+        write_prep_stats(output[0], StudyPrepStats(
+            study="TCGA",
+            input_mutation_records=drops["variants_before_dedup"],
+            output_mutation_records=len(mutations_df),
+            dropped_mutation_records=dropped_mutation_records,
+            input_samples=meta_df["submitter_id"].nunique(),
+            output_samples=len(samples_df),
+            dropped_samples={},
+        ))
+
+
+# ===========================================================================
 # Manifest: tie all studies together
 # ===========================================================================
 
@@ -771,6 +1014,10 @@ rule cma_manifest:
         f"{OUT}/REBC/mutations.tsv",
         f"{OUT}/REBC/coverage.bed",
         f"{OUT}/REBC/samples.tsv",
+        # TCGA
+        f"{OUT}/TCGA/mutations.tsv",
+        f"{OUT}/TCGA/coverage.bed",
+        f"{OUT}/TCGA/samples.tsv",
     output:
         f"{OUT}/manifest.json",
     run:
@@ -792,6 +1039,12 @@ rule cma_manifest:
                     "mutations": "REBC/mutations.tsv",
                     "coverage": "REBC/coverage.bed",
                     "samples": "REBC/samples.tsv",
+                },
+                {
+                    "name": "TCGA",
+                    "mutations": "TCGA/mutations.tsv",
+                    "coverage": "TCGA/coverage.bed",
+                    "samples": "TCGA/samples.tsv",
                 },
             ],
         }
@@ -869,9 +1122,11 @@ rule report_main:
         liftover_genie=f"{OUT}/AACR_genie/liftover_stats.json",
         ref_val_genie=f"{OUT}/AACR_genie/ref_validation_stats.json",
         ref_val_rebc=f"{OUT}/REBC/ref_validation_stats.json",
+        ref_val_tcga=f"{OUT}/TCGA/ref_validation_stats.json",
         germline_stats=f"{OUT}/germline_filter_stats.json",
         prep_genie=f"{OUT}/AACR_genie/prep_stats.json",
         prep_rebc=f"{OUT}/REBC/prep_stats.json",
+        prep_tcga=f"{OUT}/TCGA/prep_stats.json",
     output:
         f"{OUT}/qc_report.html",
     shell:
@@ -881,9 +1136,11 @@ rule report_main:
         " --liftover-stats {input.liftover_genie}"
         " --ref-validation-stats {input.ref_val_genie}"
         " --ref-validation-stats {input.ref_val_rebc}"
+        " --ref-validation-stats {input.ref_val_tcga}"
         " --germline-filter-stats {input.germline_stats}"
         " --prep-stats {input.prep_genie}"
         " --prep-stats {input.prep_rebc}"
+        " --prep-stats {input.prep_tcga}"
         " --output {output}"
 
 

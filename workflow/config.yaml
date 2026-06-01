@@ -42,6 +42,7 @@ genie_artifact_filter:
   # that lacks matched-normal sequencing.  See select_site_blacklist().
   site_blacklist_freq_threshold: 0.05
 
+
 # ---------------------------------------------------------------------------
 # Germline filtering
 # ---------------------------------------------------------------------------
