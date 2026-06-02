@@ -790,10 +790,15 @@ rule tcga_mutations:
 
     Reads each gzipped MAF, replaces the aliquot-level Tumor_Sample_Barcode
     with the case-level submitter_id from metadata, and deduplicates rows
-    where multiple aliquots from the same case reported the same variant."""
+    where multiple aliquots from the same case reported the same variant.
+
+    Only MAFs for samples kept by tcga_samples are read — samples whose
+    capture kit has no hg38 BED (the v2-era NimbleGen tail, and cases with no
+    kit info) are dropped upstream, so their files are never opened here."""
     group: "tcga"
     input:
         metadata=f"{METADATA_DIR}/metadata.TCGA.txt",
+        samples=f"{OUT}/TCGA/samples.tsv",
     output:
         tsv=temp(f"{OUT}/TCGA/mutations_unvalidated.tsv"),
         drop_counts=f"{OUT}/TCGA/mutations_drop_counts.json",
@@ -802,6 +807,10 @@ rule tcga_mutations:
         import sys
 
         df_meta = pd.read_csv(input.metadata)
+
+        # Keep only files for samples that survived the capture-kit filter.
+        kept_samples = set(pd.read_csv(input.samples, sep="\t")["sample"])
+        df_meta = df_meta[df_meta["submitter_id"].isin(kept_samples)]
 
         MAF_COLS = [
             "Chromosome", "Start_Position", "Reference_Allele",
@@ -898,8 +907,9 @@ rule tcga_capture_kits:
 
     After running, place one hg38 BED per kit at:
         data/TCGA_capture_kits/<kit_safe_name>.bed
-    The script prints the expected filenames.  Cases with no kit info in GDC
-    are assigned kit_safe_name='unknown'; provide unknown.bed as a fallback."""
+    The script prints the expected filenames.  Any kit without a BED (including
+    cases with no kit info, assigned kit_safe_name='unknown') has its samples
+    dropped by tcga_samples rather than approximated."""
     group: "tcga"
     input:
         metadata=f"{METADATA_DIR}/metadata.TCGA.txt",
@@ -912,24 +922,56 @@ rule tcga_capture_kits:
 # --- Samples: one row per unique case, with kit as panel ------------------
 
 rule tcga_samples:
-    """Build CMA samples.tsv: one row per unique case, panel = capture kit."""
+    """Build CMA samples.tsv: one row per case, panel = capture kit.
+
+    A sample is kept only if we have a real hg38 BED for its capture kit —
+    i.e. its kit_safe_name appears as a panel (col 4) in coverage.bed.
+    Samples on kits with no BED (the v2-era NimbleGen tail: SeqCap EZ Human
+    Exome v2, hg18 nimblegen v2, Gapfiller_7m; plus cases with no kit info)
+    are dropped entirely rather than approximated, so they contribute to
+    neither prevalence numerator nor denominator.  Drop counts (per kit) are
+    written to samples_dropout_stats.json."""
     group: "tcga"
     input:
         metadata=f"{METADATA_DIR}/metadata.TCGA.txt",
         kits=f"{METADATA_DIR}/capture_kits.TCGA.csv",
+        coverage=f"{OUT}/TCGA/coverage.bed",
     output:
-        f"{OUT}/TCGA/samples.tsv",
+        samples=f"{OUT}/TCGA/samples.tsv",
+        stats=f"{OUT}/TCGA/samples_dropout_stats.json",
     run:
+        import json
+
         meta = pd.read_csv(input.metadata).drop_duplicates(subset="submitter_id")
         kits = pd.read_csv(input.kits)[["submitter_id", "kit_safe_name"]].drop_duplicates()
         df = meta.merge(kits, on="submitter_id", how="left")
         df["kit_safe_name"] = df["kit_safe_name"].fillna("unknown")
+
+        # Panels we actually have a BED for = 4th column of coverage.bed.
+        cov = pd.read_csv(input.coverage, sep="\t", header=None, dtype=str)
+        covered_panels = set(cov[3].unique())
+
+        keep = df["kit_safe_name"].isin(covered_panels)
+        kept = df[keep]
+        dropped = df[~keep]
+
         pd.DataFrame({
-            "sample":  df["submitter_id"],
-            "oncotree": df["oncotree_code"],
+            "sample":  kept["submitter_id"],
+            "oncotree": kept["oncotree_code"],
             "study":   "TCGA",
-            "panel":   df["kit_safe_name"],
-        }).to_csv(output[0], sep="\t", index=False)
+            "panel":   kept["kit_safe_name"],
+        }).to_csv(output.samples, sep="\t", index=False)
+
+        dropped_by_kit = {
+            str(k): int(v) for k, v in dropped["kit_safe_name"].value_counts().items()
+        }
+        stats = {
+            "input_samples": int(len(df)),
+            "output_samples": int(len(kept)),
+            "dropped_uncovered_kit": int(len(dropped)),
+            "dropped_by_kit": dropped_by_kit,
+        }
+        Path(output.stats).write_text(json.dumps(stats, indent=2) + "\n")
 
 
 # --- Coverage: per-kit BED4 assembled from user-supplied hg38 BED files ---
@@ -945,8 +987,9 @@ rule tcga_coverage:
     Place one hg38 BED file per kit in data/TCGA_capture_kits/:
         <kit_safe_name>.bed  (3-column BED, 0-based half-open, chr-prefixed)
 
-    Cases whose kit has no BED file will be uncovered (mutations counted but
-    not in any covered interval); a warning is printed for each missing kit."""
+    Kits with no BED file are omitted from coverage; tcga_samples then drops
+    the samples on those kits entirely (see its docstring).  A warning is
+    printed for each omitted kit."""
     group: "tcga"
     input:
         kits=f"{METADATA_DIR}/capture_kits.TCGA.csv",
@@ -977,7 +1020,9 @@ rule tcga_coverage:
         if missing:
             print(
                 f"WARNING [tcga_coverage]: no BED file for kit(s): {missing}\n"
-                f"  Place hg38 BED files at {TCGA_KIT_DIR}/<kit_safe_name>.bed",
+                f"  Samples on these kits will be DROPPED by tcga_samples.\n"
+                f"  To include them, place hg38 BED files at "
+                f"{TCGA_KIT_DIR}/<kit_safe_name>.bed",
                 file=sys.stderr,
             )
         if not chunks:
@@ -996,8 +1041,8 @@ rule tcga_coverage:
 rule tcga_prep_stats:
     """Compute TCGA prep-stage attrition: MAF-level drop counts and sample counts."""
     input:
-        metadata=f"{METADATA_DIR}/metadata.TCGA.txt",
         drop_counts=f"{OUT}/TCGA/mutations_drop_counts.json",
+        samples_dropout=f"{OUT}/TCGA/samples_dropout_stats.json",
         mutations_out=f"{OUT}/TCGA/mutations.tsv",
         samples_out=f"{OUT}/TCGA/samples.tsv",
     output:
@@ -1007,25 +1052,32 @@ rule tcga_prep_stats:
         from cancer_mutation_atlas.io import write_prep_stats
         from cancer_mutation_atlas.model import StudyPrepStats
 
-        meta_df = pd.read_csv(input.metadata)
         mutations_df = pd.read_csv(input.mutations_out, sep="\t")
         samples_df = pd.read_csv(input.samples_out, sep="\t")
 
         with open(input.drop_counts) as f:
             drops = json.load(f)
+        with open(input.samples_dropout) as f:
+            samples_dropout = json.load(f)
 
         dropped_mutation_records = {}
         if drops.get("variants_deduped", 0):
             dropped_mutation_records["multi_aliquot_duplicate"] = drops["variants_deduped"]
+
+        # Samples dropped because their capture kit has no hg38 BED.
+        dropped_samples = {
+            f"no_bed_for_kit:{kit}": count
+            for kit, count in samples_dropout.get("dropped_by_kit", {}).items()
+        }
 
         write_prep_stats(output[0], StudyPrepStats(
             study="TCGA",
             input_mutation_records=drops["variants_before_dedup"],
             output_mutation_records=len(mutations_df),
             dropped_mutation_records=dropped_mutation_records,
-            input_samples=meta_df["submitter_id"].nunique(),
+            input_samples=samples_dropout["input_samples"],
             output_samples=len(samples_df),
-            dropped_samples={},
+            dropped_samples=dropped_samples,
         ))
 
 

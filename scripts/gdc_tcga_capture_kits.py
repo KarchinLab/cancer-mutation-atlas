@@ -4,13 +4,18 @@ Query GDC API for WXS capture kit assignments for TCGA cases.
 
 Capture kit metadata is attached to the source BAM files (Aligned Reads),
 not the derived MAF files.  This script looks up WXS Aligned Reads for each
-case in the TCGA metadata and extracts target_capture_kit_name from their
-read groups.
+case and extracts target_capture_kit_name from their read groups.
 
 Usage:
-    uv run scripts/gdc_tcga_capture_kits.py <metadata.TCGA.txt> <output.csv>
+    # From a GDC manifest (gdc_manifest.TCGA.txt) — standalone, no pipeline needed:
+    uv run scripts/gdc_tcga_capture_kits.py Manifests/gdc_manifest.TCGA.txt output.csv
 
-Input:  metadata CSV produced by gdc-uuid-oncotree.py (must have submitter_id)
+    # From metadata produced by gdc-uuid-oncotree.py (used by the Snakefile):
+    uv run scripts/gdc_tcga_capture_kits.py prepared/metadata/metadata.TCGA.txt output.csv
+
+Input:  Either a GDC manifest (tab-separated, must have an 'id' column) or a
+        metadata CSV from gdc-uuid-oncotree.py (must have 'submitter_id').
+        The manifest path is auto-detected by the presence of the 'id' column.
 Output: CSV with columns: submitter_id, kit_name, kit_url, kit_safe_name
 
 kit_safe_name is a filesystem-safe version of kit_name; the Snakefile expects
@@ -26,13 +31,16 @@ import requests
 
 GDC_FILES_URL = "https://api.gdc.cancer.gov/files"
 CASE_BATCH = 500     # cases per API request
+FILE_BATCH = 500     # file IDs per manifest-lookup request
 BAM_PAGE_SIZE = 5000  # generous upper bound on BAMs returned per case batch
 
-FIELDS = ",".join([
+BAM_FIELDS = ",".join([
     "cases.submitter_id",
     "analysis.metadata.read_groups.target_capture_kit_name",
     "analysis.metadata.read_groups.target_capture_kit_target_region",
 ])
+
+MAF_FIELDS = "file_id,cases.submitter_id"
 
 
 def _safe_name(kit_name: str) -> str:
@@ -41,6 +49,34 @@ def _safe_name(kit_name: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "_", s)
     s = s.strip("_")
     return s
+
+
+def fetch_submitter_ids(file_ids: list[str]) -> list[str]:
+    """Resolve MAF file UUIDs → case submitter_ids via the GDC files API."""
+    submitter_ids = []
+    for i in range(0, len(file_ids), FILE_BATCH):
+        batch = file_ids[i : i + FILE_BATCH]
+        resp = requests.post(
+            GDC_FILES_URL,
+            json={
+                "filters": {"op": "in", "content": {"field": "file_id", "value": batch}},
+                "fields": MAF_FIELDS,
+                "format": "json",
+                "size": FILE_BATCH,
+            },
+            timeout=60,
+        )
+        resp.raise_for_status()
+        for hit in resp.json()["data"]["hits"]:
+            for case in hit.get("cases", []):
+                sid = case.get("submitter_id")
+                if sid:
+                    submitter_ids.append(sid)
+        print(
+            f"  resolved {min(i + FILE_BATCH, len(file_ids))}/{len(file_ids)} file IDs",
+            file=sys.stderr,
+        )
+    return list(dict.fromkeys(submitter_ids))  # deduplicate, preserve order
 
 
 def fetch_kit_by_case(case_ids: list[str]) -> dict[str, tuple[str, str]]:
@@ -60,7 +96,7 @@ def fetch_kit_by_case(case_ids: list[str]) -> dict[str, tuple[str, str]]:
                         {"op": "=", "content": {"field": "experimental_strategy", "value": "WXS"}},
                     ],
                 },
-                "fields": FIELDS,
+                "fields": BAM_FIELDS,
                 "format": "json",
                 "size": BAM_PAGE_SIZE,
             },
@@ -95,11 +131,35 @@ def fetch_kit_by_case(case_ids: list[str]) -> dict[str, tuple[str, str]]:
 
 
 def main() -> None:
-    meta_path = sys.argv[1]
+    input_path = sys.argv[1]
     output_path = sys.argv[2]
 
-    meta = pd.read_csv(meta_path)
-    case_ids = meta["submitter_id"].dropna().unique().tolist()
+    df_in = pd.read_csv(input_path, sep=None, engine="python")
+
+    if "submitter_id" in df_in.columns:
+        # metadata CSV from gdc-uuid-oncotree.py
+        case_ids = df_in["submitter_id"].dropna().unique().tolist()
+        print(
+            f"Input: metadata CSV — {len(case_ids)} unique cases",
+            file=sys.stderr,
+        )
+    elif "id" in df_in.columns:
+        # GDC manifest (tab-separated, 'id' column = file UUID)
+        file_ids = df_in["id"].dropna().tolist()
+        print(
+            f"Input: GDC manifest — resolving {len(file_ids)} file IDs to case submitter_ids...",
+            file=sys.stderr,
+        )
+        case_ids = fetch_submitter_ids(file_ids)
+        print(f"  → {len(case_ids)} unique cases", file=sys.stderr)
+    else:
+        print(
+            "ERROR: input file must have either a 'submitter_id' column (metadata CSV) "
+            "or an 'id' column (GDC manifest).",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     print(f"Querying {len(case_ids)} TCGA cases for capture kit info...", file=sys.stderr)
 
     kit_by_case = fetch_kit_by_case(case_ids)
