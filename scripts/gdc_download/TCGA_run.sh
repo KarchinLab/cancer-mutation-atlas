@@ -3,10 +3,10 @@
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=16G
 #SBATCH --time=48:00:00
-#SBATCH --output=/projects/karchin-lab-hpc/cancer_mutation_atlas/logs/slurm-%j.out
-#SBATCH --error=/projects/karchin-lab-hpc/cancer_mutation_atlas/logs/slurm-%j.err
+#SBATCH --output=/projects/karchin-lab-hpc/cancer_mutation_atlas/logs/slurm-TCGA-%j.out
+#SBATCH --error=/projects/karchin-lab-hpc/cancer_mutation_atlas/logs/slurm-TCGA-%j.err
 #SBATCH --mail-type=end
-#SBATCH --mail-user=jwehr3@jh.edu
+#SBATCH --mail-user=cvaske1@jh.edu
 
 # Download TCGA open-access ensemble masked MAF files.
 #
