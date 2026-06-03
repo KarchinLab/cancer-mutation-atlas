@@ -10,17 +10,19 @@
 
 # Download TCGA open-access ensemble masked MAF files.
 #
+# Uses a parallel curl downloader instead of `gdc-client`, which hits a
+# multiprocessing/pickle bug with `-n > 1` on this environment.  These files
+# are open-access, so no token is needed.  The downloader is resumable
+# (skips files already present with a matching md5).
+#
 # Prerequisites:
 #   1. Generate the manifest:
 #        uv run scripts/gdc_tcga_maf_manifest.py Manifests/gdc_manifest.TCGA.txt
-#   2. Ensure gdc-client is installed and on PATH (no token needed for open-access).
 
-cd /projects/karchin-lab-hpc/cancer_mutation_atlas/data/TCGA/
+ROOT=/projects/karchin-lab-hpc/cancer_mutation_atlas
+SCRIPTS="$ROOT/src/cancer-mutation-atlas/scripts"  # adjust if your checkout differs
 
-module load anaconda3
-source activate
-conda activate gdc_dl
-
-gdc-client download \
-    -m /projects/karchin-lab-hpc/cancer_mutation_atlas/Manifests/gdc_manifest.TCGA.txt \
-    -n 8
+bash "$SCRIPTS/gdc_download/gdc_parallel_download.sh" \
+    "$ROOT/Manifests/gdc_manifest.TCGA.txt" \
+    "$ROOT/data/TCGA" \
+    8

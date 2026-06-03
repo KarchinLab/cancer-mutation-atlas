@@ -33,6 +33,12 @@ uv run scripts/gdc_tcga_maf_manifest.py Manifests/gdc_manifest.TCGA.txt
 sbatch scripts/gdc_download/TCGA_run.sh
 ```
 
+`TCGA_run.sh` downloads via `scripts/gdc_download/gdc_parallel_download.sh` (parallel
+`curl` over the manifest) rather than `gdc-client`, which hits a multiprocessing/pickle
+bug with `-n > 1`. The downloader is resumable (skips files already present with a
+matching md5) and writes the `data/TCGA/<file_id>/<file_name>` layout the workflow
+expects. To run it directly: `gdc_parallel_download.sh <manifest> <dest_dir> [nproc]`.
+
 TCGA coverage uses per-kit capture BEDs. Discover the kit assignment per case
 (works standalone from the manifest, no pipeline run needed), then populate
 `data/TCGA_capture_kits/` with hg38 BEDs:
@@ -53,6 +59,20 @@ Exome v2, hg18 nimblegen v2, Gapfiller_7m). No public hg38 BED exists for those,
 the policy being to filter out calls we can't confidently place rather than admit
 uncovered regions. To keep them, supply a BED at
 `data/TCGA_capture_kits/<kit_safe_name>.bed`.
+
+**Data access for TCGA is entirely open — no GDC token or controlled-access
+approval is needed.** All three inputs are public:
+
+- The masked MAFs are open-access GDC files (the manifest script filters
+  `access=open`), so `TCGA_run.sh` uses no token.
+- The capture-kit BEDs are **not** GDC data at any tier — GDC cannot redistribute
+  vendor kit definitions. `prepare_tcga_capture_kits.py` fetches public
+  equivalents from GitHub ([Agilent V2](https://github.com/AstraZeneca-NGS/reference_data),
+  [VCRome](https://github.com/ExpressionAnalysis/CNV_Radar)) over HTTPS.
+
+The only network requirement is that the host running `prepare_tcga_capture_kits.py`
+can reach `raw.githubusercontent.com`. (Controlled access is needed only for REBC,
+not TCGA.)
 
 Install reference tools and the Cancer Hotspots XLS in one step:
 
