@@ -550,7 +550,8 @@ rule rebc_metadata:
         metadata=f"{METADATA_DIR}/metadata.REBC.txt",
         dropped=f"{METADATA_DIR}/dropped.REBC.csv",
     shell:
-        "python {SCRIPTS}/gdc-uuid-oncotree.py {input.manifest} {output.metadata} {input.mapping} {output.dropped}"
+        "python {SCRIPTS}/gdc-uuid-oncotree.py {input.manifest} {output.metadata}"
+        " --mapping {input.mapping} --dropped {output.dropped}"
 
 
 # --- Filter for MuTect2 raw SNV VCFs --------------------------------------
@@ -774,21 +775,28 @@ rule rebc_coverage:
 # --- Metadata: query GDC API, annotate oncotree codes ---------------------
 
 rule tcga_metadata:
-    """Query GDC API for TCGA MAF file metadata and map disease types to OncoTree.
+    """Query GDC API for TCGA MAF file metadata and assign OncoTree codes.
 
-    If any cases are missing an oncotree code, add entries to
-    oncotree_mapping.TCGA.csv (columns: primary_diagnosis, primary_site,
-    oncotree_code) and re-run."""
+    GDC does not populate diagnoses.oncotree_id for TCGA, so codes come from two
+    vendored mappings, applied in priority order:
+      1. resources/tcga_oncotree_cbioportal.csv — authoritative MSK-curated
+         per-case codes (submitter_id -> oncotree_code), from cBioPortal's TCGA
+         PanCancer Atlas (refresh with scripts/fetch_tcga_oncotree_cbioportal.py).
+      2. oncotree_mapping.TCGA.csv — project-level fallback for any case not in
+         cBioPortal (project_id[, primary_diagnosis] -> oncotree_code).
+    If a case is still unresolved the script errors and lists it."""
     group: "tcga"
     input:
         manifest=f"{MANIFEST_DIR}/gdc_manifest.TCGA.txt",
+        cbioportal=ancient(f"{workflow.basedir}/resources/tcga_oncotree_cbioportal.csv"),
         mapping=ancient(f"{workflow.basedir}/oncotree_mapping.TCGA.csv"),
     output:
         metadata=f"{METADATA_DIR}/metadata.TCGA.txt",
         dropped=f"{METADATA_DIR}/dropped.TCGA.csv",
     shell:
         "python {SCRIPTS}/gdc-uuid-oncotree.py {input.manifest} {output.metadata}"
-        " {input.mapping} {output.dropped}"
+        " --mapping {input.cbioportal} --mapping {input.mapping}"
+        " --dropped {output.dropped}"
 
 
 # --- Mutations: parse per-aliquot ensemble masked MAFs --------------------

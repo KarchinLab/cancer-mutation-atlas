@@ -248,7 +248,7 @@ if present. They form the denominator for prevalence calculations.
 |---|---|---|---|---|---|
 | AACR_genie | `SAMPLE_ID` | `data/AACR_genie/data_clinical_sample.txt` | `ONCOTREE_CODE` column (provided directly) | — | `genie_samples` |
 | REBC | `submitter_id` (GDC case-level ID) | GDC API (queried by `scripts/gdc-uuid-oncotree.py`) | `diagnoses.oncotree_id` from GDC files API; secondary lookup via GDC cases API | `workflow/oncotree_mapping.REBC.csv` — add rows here for diagnoses GDC hasn't annotated | `rebc_metadata` → `rebc_samples` |
-| TCGA | `submitter_id` (GDC case-level ID, e.g. `TCGA-AB-1234`) | GDC API (queried by `scripts/gdc-uuid-oncotree.py`) | `diagnoses.oncotree_id` from GDC files API; secondary lookup via GDC cases API | `workflow/oncotree_mapping.TCGA.csv` — add rows here for diagnoses GDC hasn't annotated | `tcga_metadata` → `tcga_samples` |
+| TCGA | `submitter_id` (GDC case-level ID, e.g. `TCGA-AB-1234`) | GDC API (queried by `scripts/gdc-uuid-oncotree.py`) | **Vendored cBioPortal per-case codes** `workflow/resources/tcga_oncotree_cbioportal.csv` (MSK-curated, keyed on `submitter_id`) — GDC does **not** populate `diagnoses.oncotree_id` for TCGA. Covers ~98% of cases at per-sample granularity (e.g. TCGA-LGG splits into `DIFG`/`LGGNOS`/`ODG`). | `workflow/oncotree_mapping.TCGA.csv` — project-level codes for the ~2% of (newer) GDC cases not in cBioPortal's 2018 freeze | `tcga_metadata` → `tcga_samples` |
 
 Notes:
 - REBC: MuTect2 VCFs carry an aliquot-level `##tumor_sample=` barcode. The workflow substitutes the case-level `submitter_id` so that mutations and samples join on the same identifier.
@@ -259,6 +259,33 @@ The OncoTree taxonomy used by collation (`cma collate --oncotree-codes`) is a
 `oncotree` rule rather than fetched from `oncotree.mskcc.org` at run time — so the
 workflow runs on secure/air-gapped hosts with no outbound network access. To refresh
 it: `curl -fSs "https://oncotree.mskcc.org/api/tumorTypes" -o workflow/resources/oncotree.json`.
+
+**TCGA OncoTree codes.** Because GDC leaves `diagnoses.oncotree_id` empty for
+TCGA, `gdc-uuid-oncotree.py` assigns codes from two vendored mappings, applied in
+priority order:
+
+1. **`workflow/resources/tcga_oncotree_cbioportal.csv`** (authoritative) — MSK's
+   per-case `ONCOTREE_CODE` from cBioPortal's TCGA PanCancer Atlas, keyed on
+   `submitter_id`. This is per-sample and curated, so mixed-histology cohorts are
+   resolved correctly (TCGA-LGG → `DIFG`/`LGGNOS`/`ODG`, TCGA-PCPG → `PHC`/`PGNG`,
+   etc.) with no hand-mapping. Covers ~98% of GDC TCGA cases. Refresh with
+   `scripts/fetch_tcga_oncotree_cbioportal.py` (run on a networked host; vendored
+   so the workflow stays air-gap-friendly). cBioPortal's 2018 data uses an older
+   OncoTree release, so two retired codes are remapped to current equivalents in
+   the fetch script (`GBM → GB`, `OAST → LGGNOS`); all output codes are validated
+   against `oncotree.json`.
+2. **`workflow/oncotree_mapping.TCGA.csv`** (fallback) — project-level codes
+   (`project_id[, primary_diagnosis] → oncotree_code`) for the ~2% of (newer) GDC
+   cases not in cBioPortal's 2018 freeze. A blank `primary_diagnosis` is the
+   project default; a specific one overrides it (case-insensitive) — used to split
+   TCGA-PCPG (paraganglioma → `PGNG`, pheochromocytoma → `PHC`; ambiguous/unlisted
+   diagnoses fall to the `PHC` default). This fallback necessarily coarsens
+   mixed-histology cohorts onto one code (e.g. `TCGA-ESCA → ESCA`,
+   `TCGA-TGCT → TESTIS`).
+
+A case unresolved by both makes `gdc-uuid-oncotree.py` error and list it. To add a
+new authoritative code, prefer adding a `submitter_id` row to the cBioPortal CSV;
+for a whole project, edit the fallback CSV.
 
 ### Germline Filtering
 
