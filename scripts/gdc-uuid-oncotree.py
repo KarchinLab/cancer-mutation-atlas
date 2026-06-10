@@ -51,6 +51,7 @@ def fetch_metadata(file_ids):
         "cases.diagnoses.primary_diagnosis",
         "cases.diagnoses.tissue_or_organ_of_origin",
         "cases.diagnoses.oncotree_id",
+        "cases.samples.submitter_id", "cases.samples.sample_type",
         "analysis.workflow_type", "data_type", "experimental_strategy", "access",
     ])
     rows = []
@@ -62,6 +63,7 @@ def fetch_metadata(file_ids):
         for h in hits:
             for c in h.get("cases", []):
                 diag = c.get("diagnoses", [{}])[0]
+                tumor_barcode, tumor_type = _tumor_sample(c)
                 rows.append({
                     "file_id": h["file_id"],
                     "file_name": h["file_name"],
@@ -77,8 +79,21 @@ def fetch_metadata(file_ids):
                     "primary_diagnosis": diag.get("primary_diagnosis"),
                     "tissue_or_organ_of_origin": diag.get("tissue_or_organ_of_origin"),
                     "oncotree_code": diag.get("oncotree_id"),
+                    "tumor_sample_barcode": tumor_barcode,
+                    "tumor_sample_type": tumor_type,
                 })
     return pd.DataFrame(rows)
+
+
+def _tumor_sample(case):
+    """Return (sample_barcode, sample_type) of the case's non-normal (tumor)
+    sample for this file, or (None, None).  A masked-MAF file lists its tumor
+    aliquot's sample plus the matched normal; we want the tumor one."""
+    for s in case.get("samples", []):
+        st = s.get("sample_type") or ""
+        if "Normal" not in st:
+            return s.get("submitter_id"), st
+    return None, None
 
 
 def apply_mapping(df, mask, mapping_path):

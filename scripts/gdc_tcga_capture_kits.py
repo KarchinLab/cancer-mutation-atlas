@@ -103,7 +103,10 @@ def resolve_design(raw_kit_name: str):
 
 
 def fetch_submitter_ids(file_ids: list[str]) -> list[str]:
-    """Resolve MAF file UUIDs → case submitter_ids via the GDC files API."""
+    """Resolve MAF file UUIDs → unique case submitter_ids via the GDC files API.
+
+    Deduplicated by case: the sample unit downstream is the case (submitter_id),
+    so several aliquot MAFs from one case collapse to a single row."""
     submitter_ids = []
     for i in range(0, len(file_ids), FILE_BATCH):
         batch = file_ids[i : i + FILE_BATCH]

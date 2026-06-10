@@ -802,15 +802,19 @@ rule tcga_metadata:
 # --- Mutations: parse per-aliquot ensemble masked MAFs --------------------
 
 rule tcga_mutations:
-    """Parse TCGA aliquot-level ensemble masked MAFs into CMA mutations.tsv.
+    """Parse TCGA ensemble masked MAFs into CMA mutations.tsv — ONE MAF per case.
 
-    Reads each gzipped MAF, replaces the aliquot-level Tumor_Sample_Barcode
-    with the case-level submitter_id from metadata, and deduplicates rows
-    where multiple aliquots from the same case reported the same variant.
+    A case (submitter_id) is the sample unit, but GDC may have several aliquot
+    MAFs per case (replicate aliquots, or distinct tumor samples — primary vs
+    metastatic/recurrent).  Reading all of them would union disparate tumors'
+    calls into one sample and inflate its mutation count, so exactly one MAF is
+    selected per case: the highest-priority tumor sample (primary > new-primary >
+    recurrent > metastatic), with a deterministic barcode/file_id tiebreak.  The
+    selected MAF's aliquot-level Tumor_Sample_Barcode is replaced with the
+    case-level submitter_id.
 
-    Only MAFs for samples kept by tcga_samples are read — samples whose
-    capture kit has no hg38 BED (the v2-era NimbleGen tail, and cases with no
-    kit info) are dropped upstream, so their files are never opened here."""
+    Only MAFs for samples kept by tcga_samples are considered — samples whose
+    capture design has no BED are dropped upstream, so their files aren't opened."""
     group: "tcga"
     input:
         metadata=f"{METADATA_DIR}/metadata.TCGA.txt",
@@ -827,6 +831,29 @@ rule tcga_mutations:
         # Keep only files for samples that survived the capture-kit filter.
         kept_samples = set(pd.read_csv(input.samples, sep="\t")["sample"])
         df_meta = df_meta[df_meta["submitter_id"].isin(kept_samples)]
+
+        # Select ONE MAF per case: prefer primary tumour, deterministic tiebreak.
+        SAMPLE_TYPE_PRIORITY = {
+            "Primary Tumor": 0,
+            "Primary Blood Derived Cancer - Peripheral Blood": 0,
+            "Primary Blood Derived Cancer - Bone Marrow": 0,
+            "Additional - New Primary": 1,
+            "Recurrent Tumor": 2,
+            "Metastatic": 3,
+            "Additional Metastatic": 3,
+        }
+        n_files = len(df_meta)
+        df_meta = (
+            df_meta
+            .assign(_prio=df_meta["tumor_sample_type"].map(
+                lambda t: SAMPLE_TYPE_PRIORITY.get(t, 9)))
+            .sort_values(["submitter_id", "_prio", "tumor_sample_barcode", "file_id"])
+            .drop_duplicates(subset="submitter_id", keep="first")
+        )
+        n_collapsed = n_files - len(df_meta)
+        if n_collapsed:
+            print(f"INFO [tcga_mutations]: skipped {n_collapsed} extra aliquot MAF(s) "
+                  f"(kept one MAF per case)", file=sys.stderr)
 
         MAF_COLS = [
             "Chromosome", "Start_Position", "Reference_Allele",
@@ -881,6 +908,8 @@ rule tcga_mutations:
             "t_depth": "total_depth",
         })[["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"]]
 
+        # Safety net: a single MAF shouldn't list a variant twice, but dedup
+        # (contig, start, ref, alt, sample) in case it does.
         n_before_dedup = len(df)
         df = df.drop_duplicates(subset=["contig", "start", "ref", "alt", "sample"])
         n_dedup = n_before_dedup - len(df)
@@ -888,6 +917,7 @@ rule tcga_mutations:
         df.to_csv(output.tsv, sep="\t", index=False)
 
         drop_counts = {
+            "files_collapsed_multi_maf": n_collapsed,
             "files_missing": n_missing,
             "files_error": n_error,
             "files_empty": n_empty,
@@ -1080,7 +1110,9 @@ rule tcga_prep_stats:
 
         dropped_mutation_records = {}
         if drops.get("variants_deduped", 0):
-            dropped_mutation_records["multi_aliquot_duplicate"] = drops["variants_deduped"]
+            # one MAF per case is selected upstream, so this is just the
+            # safety-net dedup of a variant listed twice within one MAF.
+            dropped_mutation_records["duplicate_variant_in_maf"] = drops["variants_deduped"]
 
         # Samples dropped because their capture kit has no hg38 BED.
         dropped_samples = {

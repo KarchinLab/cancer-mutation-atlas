@@ -194,7 +194,7 @@ are recorded in `liftover_stats.json` and surfaced in the QC report.
 |---|---|---|---|---|---|
 | AACR_genie | Various (per institution) | MAF | `data/AACR_genie/data_mutations_extended.txt` | Whole-panel dropout + site-level blacklist — see [AACR-GENIE Artifact Filtering](#aacr-genie-artifact-filtering) below | `genie_panel_freq_stats` → `genie_panel_dropout_list` → `genie_site_blacklist` → `genie_filter_maf` → `genie_mutations_hg19` → `genie_liftover_mutations` → `genie_mutations_tsv` |
 | REBC | GATK4 MuTect2 | Raw somatic VCF (one per case) | `data/REBC/<file_id>/<file_name>` | `data_type = Raw Simple Somatic Mutation`; min alt depth = 5 reads | `rebc_mutect2_list` → `rebc_mutations` |
-| TCGA | Ensemble of 5 callers (MuTect2, MuSE, VarScan2, SomaticSniper, Pindel) | Aliquot-level ensemble masked MAF, gzipped (one per tumor–normal pair) | `data/TCGA/<file_id>/<file_name>` | GDC open-access germline masking applied at source (recovers >97% of validated somatic calls); multi-aliquot duplicates (same case, same variant) deduplicated | `tcga_metadata` → `tcga_mutations` |
+| TCGA | Ensemble of 5 callers (MuTect2, MuSE, VarScan2, SomaticSniper, Pindel) | Aliquot-level ensemble masked MAF, gzipped (one per tumor–normal pair) | `data/TCGA/<file_id>/<file_name>` | GDC open-access germline masking applied at source (recovers >97% of validated somatic calls); **one MAF kept per case** (preferring the primary tumour) so multi-aliquot/multi-sample cases aren't double-counted | `tcga_metadata` → `tcga_mutations` |
 
 #### AACR-GENIE Artifact Filtering
 
@@ -274,7 +274,7 @@ if present. They form the denominator for prevalence calculations.
 
 Notes:
 - REBC: MuTect2 VCFs carry an aliquot-level `##tumor_sample=` barcode. The workflow substitutes the case-level `submitter_id` so that mutations and samples join on the same identifier.
-- TCGA: ensemble masked MAFs carry an aliquot-level `Tumor_Sample_Barcode`. The workflow substitutes the case-level `submitter_id` for the same reason. Cases with multiple aliquots have their mutations merged and deduplicated.
+- TCGA: the case (`submitter_id`) is the sample unit, but GDC may hold several aliquot MAFs per case — replicate aliquots, or genuinely distinct tumour samples (385 cases; 77 mix primary with metastatic/recurrent). `tcga_mutations` selects **one MAF per case**, preferring the primary tumour (`Primary Tumor` > `Additional - New Primary` > `Recurrent Tumor` > `Metastatic`, with a deterministic barcode/`file_id` tiebreak), and substitutes the case-level `submitter_id` for the aliquot-level `Tumor_Sample_Barcode`. This avoids unioning disparate tumours' calls into one sample (which would inflate its mutation count). The tumour sample type per file comes from `tumor_sample_type`/`tumor_sample_barcode`, added to the metadata by `gdc-uuid-oncotree.py`.
 
 The OncoTree taxonomy used by collation (`cma collate --oncotree-codes`) is a
 **vendored snapshot** at `workflow/resources/oncotree.json`, copied by the
