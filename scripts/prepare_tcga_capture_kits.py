@@ -1,34 +1,39 @@
 #!/usr/bin/env python3
 """
-Populate data/TCGA_capture_kits/ with hg38 BED files for the WXS capture kits
-used by TCGA, ready for the tcga_coverage Snakemake rule.
+Populate data/TCGA_capture_kits/ with hg38 BED files for the WXS capture
+*designs* used by TCGA, ready for the tcga_coverage Snakemake rule.
 
-Two public sources cover the vast majority of TCGA WXS samples:
+gdc_tcga_capture_kits.py has already collapsed TCGA's ~20 vendor kits onto a
+small set of canonical coverage designs (the `kit_safe_name` column).  This
+script supplies one hg38 BED per design that actually appears in that CSV:
 
-  * Agilent "Custom V2 Exome Bait" (~96% of samples) — already hg38:
-        AstraZeneca-NGS/reference_data  Exome-Agilent_V2.bed
-    This is the standard SureSelect All Exon V2 design; it is a close proxy
-    for the Broad custom bait (SureSelect V2 + boosters) at ~38.8 Mb.
+  * agilent_v2   — Agilent SureSelect All Exon V2 (~38.8 Mb), already hg38:
+        AstraZeneca-NGS/reference_data  Exome-Agilent_V2.bed   (auto-downloaded)
+    Covers the Broad "Custom V2 Exome Bait" (~96% of TCGA) and SureSelect kits.
 
-  * NimbleGen VCRome (~3% of samples) — hg19, requires liftover:
+  * vcrome       — NimbleGen VCRome 2.1, hg19 -> liftover:
         ExpressionAnalysis/CNV_Radar  VCRome_2_1_hg19_primary_targets.bed.gz
+        (auto-downloaded)
 
-The script reads capture_kits.TCGA.csv (from gdc_tcga_capture_kits.py), maps
-each distinct kit name to one of the sources by substring, and writes a BED3
-file for every kit_safe_name that maps.  kit_safe_names with no mapping are
-reported as unhandled; the tcga_samples rule DROPS samples on those kits
-(chiefly the v2-era NimbleGen tail), since no public hg38 BED exists for them.
-Supply a BED manually at data/TCGA_capture_kits/<kit_safe_name>.bed to keep
-those samples instead.
+  * seqcap_ez_v3 — NimbleGen SeqCap EZ Exome V3 + UTR, hg19 -> liftover:
+        Synapse syn63181687  sorted-SeqCap_EZ_ExomeV3_Plus_UTR_hg19_capture_annotated.bed
+        Synapse needs auth, so this one is NOT auto-downloaded — pass the local
+        file you fetched via --seqcap-bed.  Covers the NimbleGen SeqCap EZ /
+        hg18-nimblegen / Gapfiller kits.
+
+Output: one BED per design present, named data/TCGA_capture_kits/<design>.bed
+(the panel ids the Snakefile coverage/sample rules join on).  Designs with no
+BED available are reported; tcga_samples drops the samples on them.
 
 Usage:
     uv run scripts/prepare_tcga_capture_kits.py \\
         <capture_kits.TCGA.csv> <output_dir> \\
-        [--liftover PATH] [--chain PATH]
+        [--liftover PATH] [--chain PATH] [--seqcap-bed PATH]
 
---liftover / --chain are only needed if any hg19 (VCRome) kits are present.
-Defaults match workflow/config.yaml: <base_dir>/tools/liftOver and
-<base_dir>/tools/hg19ToHg38.over.chain.gz.
+--liftover / --chain are needed if any hg19 design (vcrome, seqcap_ez_v3) is
+present; defaults match workflow/config.yaml (<base_dir>/tools/liftOver and
+<base_dir>/tools/hg19ToHg38.over.chain.gz).  --seqcap-bed is needed only if the
+seqcap_ez_v3 design is present.
 """
 
 from __future__ import annotations
@@ -51,20 +56,8 @@ VCROME_HG19_URL = (
     "master/Vignette/VCRome_2_1_hg19_primary_targets.bed.gz"
 )
 
-# Substring rules (lowercased kit_name) → source key.  First match wins.
-KIT_RULES = [
-    ("custom v2 exome bait", "agilent_v2"),
-    ("sureselect", "agilent_v2"),
-    ("vcrome", "vcrome"),
-]
-
-
-def classify(kit_name: str) -> str | None:
-    name = kit_name.lower()
-    for needle, source in KIT_RULES:
-        if needle in name:
-            return source
-    return None
+# Designs that need hg19 -> hg38 liftover (agilent_v2 is already hg38).
+NEEDS_LIFTOVER = {"vcrome", "seqcap_ez_v3"}
 
 
 def download(url: str, dest: Path) -> None:
@@ -74,7 +67,7 @@ def download(url: str, dest: Path) -> None:
 
 
 def write_bed3(src_lines, dest: Path) -> int:
-    """Write 3-column BED from an iterable of raw BED lines. Returns interval count."""
+    """Write 3-column BED from raw BED lines (drops any extra columns). Returns count."""
     n = 0
     with open(dest, "w") as f:
         for line in src_lines:
@@ -86,40 +79,65 @@ def write_bed3(src_lines, dest: Path) -> int:
     return n
 
 
-def prepare_agilent_v2(tmp: Path) -> list[str]:
-    bed = tmp / "agilent_v2.hg38.bed"
-    download(AGILENT_V2_URL, bed)
+def _open_text(path: Path):
+    return gzip.open(path, "rt") if path.suffix == ".gz" else open(path, "rt")
+
+
+def _liftover(hg19_bed3: Path, liftover: Path, chain: Path, tmp: Path, label: str):
+    """liftOver a BED3 from hg19 to hg38; return the hg38 lines."""
+    if not liftover.exists():
+        sys.exit(f"ERROR: liftOver binary not found at {liftover} (needed for {label})")
+    if not chain.exists():
+        sys.exit(f"ERROR: liftOver chain not found at {chain} (needed for {label})")
+    hg38 = tmp / f"{label}.hg38.bed"
+    unmapped = tmp / f"{label}.unmapped.bed"
+    print(f"  lifting {label} hg19 -> hg38", file=sys.stderr)
+    subprocess.run([str(liftover), str(hg19_bed3), str(chain), str(hg38), str(unmapped)],
+                   check=True)
+    n_unmapped = sum(1 for ln in unmapped.read_text().splitlines()
+                     if ln.strip() and not ln.startswith("#"))
+    if n_unmapped:
+        print(f"  {n_unmapped} {label} intervals dropped during liftover", file=sys.stderr)
+    return hg38.read_text().splitlines()
+
+
+# --- per-design builders: each returns hg38 BED lines (write_bed3 strips extras) ---
+
+def build_agilent_v2(tmp, **kw):
+    bed = tmp / "agilent_v2.dl.bed"
+    download(AGILENT_V2_URL, bed)              # already hg38
     return bed.read_text().splitlines()
 
 
-def prepare_vcrome(tmp: Path, liftover: Path, chain: Path) -> list[str]:
+def build_vcrome(tmp, liftover, chain, **kw):
     gz = tmp / "vcrome.hg19.bed.gz"
     download(VCROME_HG19_URL, gz)
-
-    # Strip annotation column → BED3 hg19 for liftOver input.
     hg19 = tmp / "vcrome.hg19.bed3"
     with gzip.open(gz, "rt") as r:
         write_bed3(r, hg19)
+    return _liftover(hg19, liftover, chain, tmp, "vcrome")
 
-    if not liftover.exists():
-        sys.exit(f"ERROR: liftOver binary not found at {liftover} (needed for VCRome)")
-    if not chain.exists():
-        sys.exit(f"ERROR: liftOver chain not found at {chain} (needed for VCRome)")
 
-    hg38 = tmp / "vcrome.hg38.bed"
-    unmapped = tmp / "vcrome.unmapped.bed"
-    print(f"  lifting VCRome hg19 → hg38", file=sys.stderr)
-    subprocess.run(
-        [str(liftover), str(hg19), str(chain), str(hg38), str(unmapped)],
-        check=True,
-    )
-    n_unmapped = sum(
-        1 for line in unmapped.read_text().splitlines()
-        if line.strip() and not line.startswith("#")
-    )
-    if n_unmapped:
-        print(f"  {n_unmapped} VCRome intervals dropped during liftover", file=sys.stderr)
-    return hg38.read_text().splitlines()
+def build_seqcap_ez_v3(tmp, liftover, chain, seqcap_bed, **kw):
+    if not seqcap_bed:
+        sys.exit("ERROR: seqcap_ez_v3 design present but --seqcap-bed not given.\n"
+                 "  Download Synapse syn63181687 "
+                 "(sorted-SeqCap_EZ_ExomeV3_Plus_UTR_hg19_capture_annotated.bed)\n"
+                 "  and pass it with --seqcap-bed.")
+    src = Path(seqcap_bed)
+    if not src.exists():
+        sys.exit(f"ERROR: --seqcap-bed file not found: {src}")
+    hg19 = tmp / "seqcap_ez_v3.hg19.bed3"
+    with _open_text(src) as r:
+        write_bed3(r, hg19)                    # strips the annotation column
+    return _liftover(hg19, liftover, chain, tmp, "seqcap_ez_v3")
+
+
+BUILDERS = {
+    "agilent_v2": build_agilent_v2,
+    "vcrome": build_vcrome,
+    "seqcap_ez_v3": build_seqcap_ez_v3,
+}
 
 
 def main() -> None:
@@ -128,6 +146,8 @@ def main() -> None:
     ap.add_argument("output_dir")
     ap.add_argument("--liftover", default=None, help="path to UCSC liftOver binary")
     ap.add_argument("--chain", default=None, help="path to hg19ToHg38 chain file")
+    ap.add_argument("--seqcap-bed", default=None,
+                    help="local hg19 BED for the seqcap_ez_v3 design (Synapse syn63181687)")
     args = ap.parse_args()
 
     import pandas as pd
@@ -136,64 +156,37 @@ def main() -> None:
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Map each distinct (kit_name, kit_safe_name) to a source.
-    pairs = (
-        df[["kit_name", "kit_safe_name"]]
-        .dropna()
-        .drop_duplicates()
-        .itertuples(index=False)
-    )
-    by_source: dict[str, list[str]] = {"agilent_v2": [], "vcrome": []}
-    unhandled: list[str] = []
-    for kit_name, safe in pairs:
-        source = classify(kit_name)
-        if source:
-            by_source[source].append(safe)
-        else:
-            unhandled.append(f"{safe}  (kit: {kit_name})")
+    # kit_safe_name is already the design id (agilent_v2 / vcrome / seqcap_ez_v3).
+    designs = set(df["kit_safe_name"].dropna().unique())
+    known = sorted(designs & set(BUILDERS))
+    unknown = sorted(designs - set(BUILDERS))
 
     liftover = Path(args.liftover) if args.liftover else None
     chain = Path(args.chain) if args.chain else None
+    if (set(known) & NEEDS_LIFTOVER) and (liftover is None or chain is None):
+        sys.exit("ERROR: hg19 design(s) present but --liftover/--chain not given.\n"
+                 "  Re-run with --liftover <base_dir>/tools/liftOver "
+                 "--chain <base_dir>/tools/hg19ToHg38.over.chain.gz")
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
+        for design in known:
+            lines = BUILDERS[design](tmp, liftover=liftover, chain=chain,
+                                     seqcap_bed=args.seqcap_bed)
+            dest = out_dir / f"{design}.bed"
+            n = write_bed3(lines, dest)
+            n_cases = int((df["kit_safe_name"] == design).sum())
+            print(f"  wrote {dest}  ({n} intervals, {n_cases} cases)", file=sys.stderr)
 
-        if by_source["agilent_v2"]:
-            lines = prepare_agilent_v2(tmp)
-            for safe in by_source["agilent_v2"]:
-                dest = out_dir / f"{safe}.bed"
-                n = write_bed3(lines, dest)
-                print(f"  wrote {dest}  ({n} intervals)", file=sys.stderr)
-
-        if by_source["vcrome"]:
-            if liftover is None or chain is None:
-                sys.exit(
-                    "ERROR: VCRome kits present but --liftover/--chain not given.\n"
-                    "  Re-run with --liftover <base_dir>/tools/liftOver "
-                    "--chain <base_dir>/tools/hg19ToHg38.over.chain.gz"
-                )
-            lines = prepare_vcrome(tmp, liftover, chain)
-            for safe in by_source["vcrome"]:
-                dest = out_dir / f"{safe}.bed"
-                n = write_bed3(lines, dest)
-                print(f"  wrote {dest}  ({n} intervals)", file=sys.stderr)
-
-    n_cases_handled = df[df["kit_safe_name"].isin(
-        by_source["agilent_v2"] + by_source["vcrome"]
-    )].shape[0]
-    print(
-        f"\nHandled {n_cases_handled}/{len(df)} cases "
-        f"({100*n_cases_handled/len(df):.1f}%).",
-        file=sys.stderr,
-    )
-    if unhandled:
-        print(
-            f"\nUnhandled kits ({len(unhandled)} — samples on these will be DROPPED "
-            f"by tcga_samples unless you supply a BED manually):",
-            file=sys.stderr,
-        )
-        for u in unhandled:
-            print(f"  {u}", file=sys.stderr)
+    n_mapped = int(df["kit_safe_name"].isin(known).sum())
+    n_dropped = len(df) - n_mapped
+    print(f"\nDesigns written: {known or 'none'}", file=sys.stderr)
+    print(f"{n_mapped}/{len(df)} cases covered; {n_dropped} dropped "
+          f"(no kit info, unknown/multi-kit, or design with no BED).", file=sys.stderr)
+    if unknown:
+        print(f"\nWARNING: CSV has design id(s) with no builder: {unknown}\n"
+              "  (expected only agilent_v2 / vcrome / seqcap_ez_v3 — check the CSV)",
+              file=sys.stderr)
 
 
 if __name__ == "__main__":

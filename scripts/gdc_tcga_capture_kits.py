@@ -16,11 +16,16 @@ Usage:
 Input:  Either a GDC manifest (tab-separated, must have an 'id' column) or a
         metadata CSV from gdc-uuid-oncotree.py (must have 'submitter_id').
         The manifest path is auto-detected by the presence of the 'id' column.
-Output: CSV with columns: submitter_id, kit_name, kit_url, kit_safe_name
+Output: CSV with columns: submitter_id, kit_name, kit_safe_name
+          kit_name      = raw GDC target_capture_kit_name (may be '|'-delimited)
+          kit_safe_name = the coverage DESIGN the kit maps to (the panel id used
+                          downstream): agilent_v2, vcrome, seqcap_ez_v3, or blank
+                          for unknown/mixed kits (those cases are dropped).
 
-kit_safe_name is a filesystem-safe version of kit_name; the Snakefile expects
-one hg38 BED file per kit at:
-    data/TCGA_capture_kits/<kit_safe_name>.bed
+Each design has ONE hg38 BED, supplied by prepare_tcga_capture_kits.py at:
+    data/TCGA_capture_kits/<design>.bed
+Many vendor kits collapse onto each design (see KIT_RULES below); the per-kit
+names themselves never become panels.
 """
 
 import re
@@ -43,12 +48,53 @@ BAM_FIELDS = ",".join([
 MAF_FIELDS = "file_id,cases.submitter_id"
 
 
-def _safe_name(kit_name: str) -> str:
-    """Convert a capture kit name to a filesystem-safe identifier."""
-    s = kit_name.lower()
-    s = re.sub(r"[^a-z0-9]+", "_", s)
-    s = s.strip("_")
-    return s
+# Capture-kit -> coverage-design mapping.  TCGA WXS used ~20 vendor kits but we
+# only have hg38 target BEDs for a few canonical designs; each kit maps to the
+# design whose regions best represent it.  prepare_tcga_capture_kits.py supplies
+# the actual BED for each design.  Substring match, first rule wins -- order
+# matters ("SeqCap EZ HGSC VCRome" must hit 'vcrome' before 'seqcap').
+KIT_RULES = [
+    ("custom v2 exome bait", "agilent_v2"),    # Broad custom Agilent bait
+    ("sureselect",           "agilent_v2"),    # Agilent SureSelect 38/50 Mb, XT V5
+    ("vcrome",               "vcrome"),         # NimbleGen VCRome family
+    ("seqcap",               "seqcap_ez_v3"),   # NimbleGen SeqCap EZ Exome v2/v3
+    ("nimblegen",            "seqcap_ez_v3"),   # other NimbleGen exome designs
+    ("gapfiller",            "seqcap_ez_v3"),   # NimbleGen Gapfiller
+]
+
+
+def _classify(kit_name: str):
+    """Map one atomic kit name to a design, or None if unknown."""
+    k = kit_name.lower()
+    for needle, design in KIT_RULES:
+        if needle in k:
+            return design
+    return None
+
+
+def _is_supplement(part: str) -> bool:
+    """True for probe-panel add-ons (HPV capture, custom pooled probes) layered on
+    top of a base exome kit -- not standalone designs, so they don't determine
+    coverage and are ignored when resolving a case's design."""
+    p = part.lower().strip()
+    return "pooled probes" in p or "hpv" in p or re.match(r"wo\d+", p) is not None
+
+
+def resolve_design(raw_kit_name: str):
+    """Resolve GDC's raw target_capture_kit_name to a single coverage design.
+
+    GDC concatenates the kit name with '|' when a harmonized BAM merged reads
+    from multiple lanes/kits (e.g. 'Custom V2...|Custom V2...' for a multi-lane
+    run, or 'SureSelect...|hg18 nimblegen...' for a genuine multi-kit case).
+    Split on '|', drop probe supplements, classify the remaining base kit(s), and
+    return the design iff they all agree -- else None (unknown kit, or a sample
+    spanning two different designs; both are dropped downstream)."""
+    parts = [p.strip() for p in raw_kit_name.split("|") if p.strip()]
+    parts = [p for p in parts if not _is_supplement(p)]
+    if not parts:
+        return None
+    designs = {_classify(p) for p in parts}
+    return next(iter(designs)) if len(designs) == 1 else None
 
 
 def fetch_submitter_ids(file_ids: list[str]) -> list[str]:
@@ -166,42 +212,33 @@ def main() -> None:
 
     rows = []
     for sid in case_ids:
-        if sid in kit_by_case:
-            name, url = kit_by_case[sid]
-            safe = _safe_name(name)
-        else:
-            name = url = safe = None
-        rows.append(
-            {"submitter_id": sid, "kit_name": name, "kit_url": url, "kit_safe_name": safe}
-        )
+        name = kit_by_case[sid][0] if sid in kit_by_case else None
+        design = resolve_design(name) if name else None
+        rows.append({"submitter_id": sid, "kit_name": name, "kit_safe_name": design})
 
     df = pd.DataFrame(rows)
     df.to_csv(output_path, index=False)
 
-    print(f"\nCapture kit summary ({len(df)} cases):", file=sys.stderr)
-    counts = df["kit_name"].value_counts(dropna=False)
-    for kit, count in counts.items():
-        safe = _safe_name(str(kit)) if pd.notna(kit) else "N/A"
-        sample_url = df.loc[df["kit_name"] == kit, "kit_url"].iloc[0] if pd.notna(kit) else ""
-        print(f"  {count:5d}  {kit}", file=sys.stderr)
-        print(f"         safe name : {safe}", file=sys.stderr)
-        print(f"         ref URL   : {sample_url}", file=sys.stderr)
+    # Summary: how each raw kit string resolved to a design.
+    print(f"\nRaw kit -> design ({len(df)} cases):", file=sys.stderr)
+    summary = (
+        df.assign(kit_name=df["kit_name"].fillna("(no kit info in GDC)"),
+                  kit_safe_name=df["kit_safe_name"].fillna("(dropped: unknown/mixed)"))
+        .groupby(["kit_name", "kit_safe_name"]).size()
+        .sort_values(ascending=False)
+    )
+    for (kit, design), count in summary.items():
+        print(f"  {count:6d}  {kit:60s} -> {design}", file=sys.stderr)
 
-    null_count = df["kit_name"].isna().sum()
-    if null_count:
-        print(
-            f"\nWARNING: {null_count} cases have no capture kit info in GDC — "
-            "they will be assigned to panel 'unknown'.",
-            file=sys.stderr,
-        )
-
-    print(f"\nBED files expected in data/TCGA_capture_kits/ (hg38):", file=sys.stderr)
-    for safe in df["kit_safe_name"].dropna().unique():
-        print(f"  {safe}.bed", file=sys.stderr)
-    if null_count:
-        print("  unknown.bed  (fallback for cases with no kit info)", file=sys.stderr)
-
-    print(f"\nWrote {len(df)} rows to {output_path}", file=sys.stderr)
+    designs = sorted(df["kit_safe_name"].dropna().unique())
+    n_dropped = df["kit_safe_name"].isna().sum()
+    print(f"\nDesigns needed in data/TCGA_capture_kits/ (hg38):", file=sys.stderr)
+    for d in designs:
+        n = (df["kit_safe_name"] == d).sum()
+        print(f"  {d}.bed   ({n} cases)", file=sys.stderr)
+    print(f"\n{len(df) - n_dropped} cases mapped, {n_dropped} dropped "
+          f"(unknown kit, multi-design, or no kit info).", file=sys.stderr)
+    print(f"Wrote {len(df)} rows to {output_path}", file=sys.stderr)
 
 
 if __name__ == "__main__":
