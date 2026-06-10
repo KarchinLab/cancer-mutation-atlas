@@ -139,6 +139,60 @@ BUILDERS = {
     "seqcap_ez_v3": build_seqcap_ez_v3,
 }
 
+# Panel for cases with no resolvable design (must match FALLBACK_DESIGN in
+# gdc_tcga_capture_kits.py).  Its BED is the intersection of the real designs.
+FALLBACK_DESIGN = "intersection"
+
+
+def _merged_by_chrom(bed_lines):
+    """Parse BED lines -> {chrom: sorted, merged [(start, end)]} (extra cols ignored)."""
+    from collections import defaultdict
+    by_chrom = defaultdict(list)
+    for ln in bed_lines:
+        if not ln.strip() or ln.startswith(("#", "track", "browser")):
+            continue
+        f = ln.split("\t")
+        by_chrom[f[0]].append((int(f[1]), int(f[2])))
+    merged = {}
+    for c, ivs in by_chrom.items():
+        ivs.sort()
+        out = []
+        for s, e in ivs:
+            if out and s <= out[-1][1]:
+                out[-1] = (out[-1][0], max(e, out[-1][1]))
+            else:
+                out.append((s, e))
+        merged[c] = out
+    return merged
+
+
+def intersect_designs(design_line_lists):
+    """N-way intersection of BED designs: regions covered by ALL of them.
+
+    Each design is merged within itself first, then a sweep keeps the spans where
+    the covering-design count equals N (half-open intervals)."""
+    parsed = [_merged_by_chrom(lines) for lines in design_line_lists]
+    n = len(parsed)
+    out = []
+    shared = set(parsed[0])
+    for p in parsed[1:]:
+        shared &= set(p)
+    for c in sorted(shared):
+        events = []
+        for p in parsed:
+            for s, e in p[c]:
+                events.append((s, 1))
+                events.append((e, -1))
+        events.sort()  # at equal pos, -1 before +1 (touching intervals don't overlap)
+        depth = 0
+        prev = None
+        for pos, delta in events:
+            if prev is not None and depth == n and pos > prev:
+                out.append(f"{c}\t{prev}\t{pos}")
+            depth += delta
+            prev = pos
+    return out
+
 
 def main() -> None:
     ap = argparse.ArgumentParser()
@@ -156,10 +210,12 @@ def main() -> None:
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # kit_safe_name is already the design id (agilent_v2 / vcrome / seqcap_ez_v3).
+    # kit_safe_name is already the design id (agilent_v2 / vcrome / seqcap_ez_v3,
+    # or 'intersection' for the fallback).
     designs = set(df["kit_safe_name"].dropna().unique())
     known = sorted(designs & set(BUILDERS))
-    unknown = sorted(designs - set(BUILDERS))
+    want_fallback = FALLBACK_DESIGN in designs
+    unknown = sorted(designs - set(BUILDERS) - {FALLBACK_DESIGN})
 
     liftover = Path(args.liftover) if args.liftover else None
     chain = Path(args.chain) if args.chain else None
@@ -170,23 +226,35 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
+        built = {}
         for design in known:
             lines = BUILDERS[design](tmp, liftover=liftover, chain=chain,
                                      seqcap_bed=args.seqcap_bed)
+            built[design] = lines
             dest = out_dir / f"{design}.bed"
             n = write_bed3(lines, dest)
             n_cases = int((df["kit_safe_name"] == design).sum())
             print(f"  wrote {dest}  ({n} intervals, {n_cases} cases)", file=sys.stderr)
 
-    n_mapped = int(df["kit_safe_name"].isin(known).sum())
-    n_dropped = len(df) - n_mapped
-    print(f"\nDesigns written: {known or 'none'}", file=sys.stderr)
-    print(f"{n_mapped}/{len(df)} cases covered; {n_dropped} dropped "
-          f"(no kit info, unknown/multi-kit, or design with no BED).", file=sys.stderr)
+        if want_fallback:
+            if not built:
+                sys.exit(f"ERROR: '{FALLBACK_DESIGN}' fallback requested but no real "
+                         "designs were built to intersect.")
+            print(f"  computing {FALLBACK_DESIGN} = intersection of "
+                  f"{sorted(built)}", file=sys.stderr)
+            inter = intersect_designs(list(built.values()))
+            dest = out_dir / f"{FALLBACK_DESIGN}.bed"
+            n = write_bed3(inter, dest)
+            n_cases = int((df["kit_safe_name"] == FALLBACK_DESIGN).sum())
+            print(f"  wrote {dest}  ({n} intervals, {n_cases} cases)", file=sys.stderr)
+
+    n_written = len(known) + (1 if want_fallback else 0)
+    print(f"\nDesigns written: {n_written}  ({known}"
+          f"{' + ' + FALLBACK_DESIGN if want_fallback else ''})", file=sys.stderr)
     if unknown:
         print(f"\nWARNING: CSV has design id(s) with no builder: {unknown}\n"
-              "  (expected only agilent_v2 / vcrome / seqcap_ez_v3 — check the CSV)",
-              file=sys.stderr)
+              "  (expected only agilent_v2 / vcrome / seqcap_ez_v3 / "
+              f"{FALLBACK_DESIGN} — check the CSV)", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -62,6 +62,11 @@ KIT_RULES = [
     ("gapfiller",            "seqcap_ez_v3"),   # NimbleGen Gapfiller
 ]
 
+# Panel assigned to cases with no resolvable single design (unknown kit,
+# multi-design, or no kit info).  prepare_tcga_capture_kits.py builds its BED as
+# the intersection of all real designs present.
+FALLBACK_DESIGN = "intersection"
+
 
 def _classify(kit_name: str):
     """Map one atomic kit name to a design, or None if unknown."""
@@ -217,27 +222,34 @@ def main() -> None:
         rows.append({"submitter_id": sid, "kit_name": name, "kit_safe_name": design})
 
     df = pd.DataFrame(rows)
+
+    # Cases we can't pin to a single design (unknown kit, multi-design, or no kit
+    # info in GDC) fall back to the FALLBACK_DESIGN panel — the intersection of all
+    # real designs (built by prepare_tcga_capture_kits.py).  The intersection is
+    # the conservative denominator: regions covered by every kit, so a variant
+    # there is assayable regardless of which kit the case actually used.
+    n_fallback = int(df["kit_safe_name"].isna().sum())
+    df["kit_safe_name"] = df["kit_safe_name"].fillna(FALLBACK_DESIGN)
+
     df.to_csv(output_path, index=False)
 
     # Summary: how each raw kit string resolved to a design.
     print(f"\nRaw kit -> design ({len(df)} cases):", file=sys.stderr)
     summary = (
-        df.assign(kit_name=df["kit_name"].fillna("(no kit info in GDC)"),
-                  kit_safe_name=df["kit_safe_name"].fillna("(dropped: unknown/mixed)"))
+        df.assign(kit_name=df["kit_name"].fillna("(no kit info in GDC)"))
         .groupby(["kit_name", "kit_safe_name"]).size()
         .sort_values(ascending=False)
     )
     for (kit, design), count in summary.items():
         print(f"  {count:6d}  {kit:60s} -> {design}", file=sys.stderr)
 
-    designs = sorted(df["kit_safe_name"].dropna().unique())
-    n_dropped = df["kit_safe_name"].isna().sum()
     print(f"\nDesigns needed in data/TCGA_capture_kits/ (hg38):", file=sys.stderr)
-    for d in designs:
-        n = (df["kit_safe_name"] == d).sum()
-        print(f"  {d}.bed   ({n} cases)", file=sys.stderr)
-    print(f"\n{len(df) - n_dropped} cases mapped, {n_dropped} dropped "
-          f"(unknown kit, multi-design, or no kit info).", file=sys.stderr)
+    for d in sorted(df["kit_safe_name"].unique()):
+        n = int((df["kit_safe_name"] == d).sum())
+        note = "  (intersection of the other designs)" if d == FALLBACK_DESIGN else ""
+        print(f"  {d}.bed   ({n} cases){note}", file=sys.stderr)
+    print(f"\nAll {len(df)} cases mapped ({n_fallback} via the "
+          f"'{FALLBACK_DESIGN}' fallback).", file=sys.stderr)
     print(f"Wrote {len(df)} rows to {output_path}", file=sys.stderr)
 
 
