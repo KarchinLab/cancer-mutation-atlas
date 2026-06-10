@@ -918,14 +918,13 @@ rule tcga_capture_kits:
     """Query GDC WXS Aligned Reads to get capture kit name per TCGA case.
 
     Capture kit metadata lives on the source BAM files, not the derived MAFs.
-    Output CSV (submitter_id, kit_name, kit_url, kit_safe_name) is used by
+    Output CSV (submitter_id, kit_name, kit_safe_name) maps every case to a
+    coverage *design* (kit_safe_name): agilent_v2, vcrome, seqcap_ez_v3, or the
+    'intersection' fallback for cases with no resolvable single design.  Used by
     tcga_samples (panel column) and tcga_coverage (BED assembly).
 
-    After running, place one hg38 BED per kit at:
-        data/TCGA_capture_kits/<kit_safe_name>.bed
-    The script prints the expected filenames.  Any kit without a BED (including
-    cases with no kit info, assigned kit_safe_name='unknown') has its samples
-    dropped by tcga_samples rather than approximated."""
+    prepare_tcga_capture_kits.py supplies one hg38 BED per design at
+    data/TCGA_capture_kits/<design>.bed (including intersection.bed)."""
     group: "tcga"
     input:
         metadata=f"{METADATA_DIR}/metadata.TCGA.txt",
@@ -938,15 +937,14 @@ rule tcga_capture_kits:
 # --- Samples: one row per unique case, with kit as panel ------------------
 
 rule tcga_samples:
-    """Build CMA samples.tsv: one row per case, panel = capture kit.
+    """Build CMA samples.tsv: one row per case, panel = capture design.
 
-    A sample is kept only if we have a real hg38 BED for its capture kit —
-    i.e. its kit_safe_name appears as a panel (col 4) in coverage.bed.
-    Samples on kits with no BED (the v2-era NimbleGen tail: SeqCap EZ Human
-    Exome v2, hg18 nimblegen v2, Gapfiller_7m; plus cases with no kit info)
-    are dropped entirely rather than approximated, so they contribute to
-    neither prevalence numerator nor denominator.  Drop counts (per kit) are
-    written to samples_dropout_stats.json."""
+    A sample is kept iff its design (kit_safe_name) appears as a panel (col 4)
+    in coverage.bed — i.e. that design has a BED.  Cases with no resolvable kit,
+    and any sample missing from capture_kits.TCGA.csv, use the 'intersection'
+    fallback design, so in practice nothing is dropped.  A sample is dropped only
+    if its design's BED is genuinely absent (e.g. seqcap_ez_v3 when --seqcap-bed
+    was skipped); those counts go to samples_dropout_stats.json."""
     group: "tcga"
     input:
         metadata=f"{METADATA_DIR}/metadata.TCGA.txt",
@@ -961,7 +959,11 @@ rule tcga_samples:
         meta = pd.read_csv(input.metadata).drop_duplicates(subset="submitter_id")
         kits = pd.read_csv(input.kits)[["submitter_id", "kit_safe_name"]].drop_duplicates()
         df = meta.merge(kits, on="submitter_id", how="left")
-        df["kit_safe_name"] = df["kit_safe_name"].fillna("unknown")
+        # A sample with no row in capture_kits.TCGA.csv (CSV stale vs. metadata)
+        # gets the same conservative fallback as a case with no resolvable kit:
+        # the 'intersection' design (must match FALLBACK_DESIGN in
+        # gdc_tcga_capture_kits.py), kept iff that panel has a BED in coverage.bed.
+        df["kit_safe_name"] = df["kit_safe_name"].fillna("intersection")
 
         # Panels we actually have a BED for = 4th column of coverage.bed.
         cov = pd.read_csv(input.coverage, sep="\t", header=None, dtype=str)
