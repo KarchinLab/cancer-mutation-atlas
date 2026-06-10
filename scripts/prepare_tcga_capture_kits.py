@@ -31,6 +31,8 @@ Defaults match workflow/config.yaml: <base_dir>/tools/liftOver and
 <base_dir>/tools/hg19ToHg38.over.chain.gz.
 """
 
+from __future__ import annotations
+
 import argparse
 import gzip
 import shutil
