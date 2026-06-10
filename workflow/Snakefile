@@ -73,11 +73,19 @@ rule all:
 # ---------------------------------------------------------------------------
 
 rule oncotree:
-    """Download the OncoTree tumor type taxonomy from MSK."""
+    """Provide the OncoTree tumor type taxonomy.
+
+    Copied from a vendored snapshot in workflow/resources/ rather than fetched
+    from oncotree.mskcc.org at run time, so the workflow runs on secure/air-gapped
+    hosts with no outbound network access.  To refresh the snapshot:
+        curl -fSs "https://oncotree.mskcc.org/api/tumorTypes" \\
+            -o workflow/resources/oncotree.json"""
+    input:
+        ancient(f"{workflow.basedir}/resources/oncotree.json"),
     output:
         f"{OUT}/oncotree.json",
     shell:
-        'curl -fSs "https://oncotree.mskcc.org/api/tumorTypes" -o {output}'
+        "cp {input} {output}"
 
 
 # ===========================================================================

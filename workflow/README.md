@@ -254,6 +254,12 @@ Notes:
 - REBC: MuTect2 VCFs carry an aliquot-level `##tumor_sample=` barcode. The workflow substitutes the case-level `submitter_id` so that mutations and samples join on the same identifier.
 - TCGA: ensemble masked MAFs carry an aliquot-level `Tumor_Sample_Barcode`. The workflow substitutes the case-level `submitter_id` for the same reason. Cases with multiple aliquots have their mutations merged and deduplicated.
 
+The OncoTree taxonomy used by collation (`cma collate --oncotree-codes`) is a
+**vendored snapshot** at `workflow/resources/oncotree.json`, copied by the
+`oncotree` rule rather than fetched from `oncotree.mskcc.org` at run time — so the
+workflow runs on secure/air-gapped hosts with no outbound network access. To refresh
+it: `curl -fSs "https://oncotree.mskcc.org/api/tumorTypes" -o workflow/resources/oncotree.json`.
+
 ### Germline Filtering
 
 Applied after collation, to the cohort-wide `atlas.germline_unfiltered.tsv`.
