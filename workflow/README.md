@@ -51,14 +51,16 @@ uv run scripts/gdc_tcga_capture_kits.py Manifests/gdc_manifest.TCGA.txt capture_
 # 2. Manually download the SeqCap EZ Exome V3 BED from Synapse (requires a (free)
 #    Synapse login — it is auth-gated and cannot be fetched non-interactively):
 #      https://www.synapse.org/Synapse:syn63181687
-#    file: sorted-SeqCap_EZ_ExomeV3_Plus_UTR_hg19_capture_annotated.bed
-#    (Skippable only if no case maps to the seqcap_ez_v3 design.)
+#    Either the hg19 BED or the hg38-lifted file works (the latter has T2T-CHM13
+#    CP068* contigs in col 1 but the hg38 region in col 4, which is parsed
+#    directly).  (Skippable only if no case maps to the seqcap_ez_v3 design.)
 
 # 3. Build one hg38 BED per design into data/TCGA_capture_kits/.
-#    --seqcap-bed is the local Synapse syn63181687 file (auth-gated, not auto-downloaded).
+#    --liftover/--chain are for vcrome (always hg19) and an hg19 --seqcap-bed;
+#    the hg38-lifted seqcap file needs no liftover.
 uv run scripts/prepare_tcga_capture_kits.py capture_kits.TCGA.csv data/TCGA_capture_kits \
     --liftover tools/liftOver --chain tools/hg19ToHg38.over.chain.gz \
-    --seqcap-bed sorted-SeqCap_EZ_ExomeV3_Plus_UTR_hg19_capture_annotated.bed
+    --seqcap-bed sorted-SeqCap_EZ_ExomeV3_Plus_UTR_hg38_liftover_capture_annotated.bed
 ```
 
 **Kit → design mapping** (`KIT_RULES` in `gdc_tcga_capture_kits.py`):
@@ -67,7 +69,7 @@ uv run scripts/prepare_tcga_capture_kits.py capture_kits.TCGA.csv data/TCGA_capt
 |---|---|---|
 | `agilent_v2` | [Agilent SureSelect V2 hg38](https://github.com/AstraZeneca-NGS/reference_data/blob/master/hg38/bed/Exome-Agilent_V2.bed) (auto) | Custom V2 Exome Bait (~Broad, the bulk), SureSelect 38 Mb v2, SureSelectXT V5 |
 | `vcrome` | [VCRome 2.1 hg19](https://github.com/ExpressionAnalysis/CNV_Radar/blob/master/Vignette/VCRome_2_1_hg19_primary_targets.bed.gz) → liftover (auto) | SeqCap EZ HGSC VCRome, VCRome V2.1 / V2.1-PKv1 / VCRomeV2.1-PKv1 |
-| `seqcap_ez_v3` | SeqCap EZ Exome V3 + UTR hg19 ([Synapse syn63181687](https://www.synapse.org/Synapse:syn63181687)) → liftover (`--seqcap-bed`) | hg18 nimblegen exome v2, Nimblegen EZ Exome v3.0, Nimblegen SeqCap EZ Human Exome Library v2.0/v3.0, SeqCap EZ Exome V2.0, NimbleGen Seq Capture 2.1M Array, Gapfiller_7m |
+| `seqcap_ez_v3` | SeqCap EZ Exome V3 + UTR ([Synapse syn63181687](https://www.synapse.org/Synapse:syn63181687), `--seqcap-bed`); accepts the hg19 BED (→liftover) or the hg38-lifted file (hg38 region parsed from column 4) | hg18 nimblegen exome v2, Nimblegen EZ Exome v3.0, Nimblegen SeqCap EZ Human Exome Library v2.0/v3.0, SeqCap EZ Exome V2.0, NimbleGen Seq Capture 2.1M Array, Gapfiller_7m |
 | `intersection` | computed = `agilent_v2 ∩ vcrome ∩ seqcap_ez_v3` (no download) | **fallback** for cases with no resolvable single design (unknown kit, multi-design BAM, or no kit info in GDC) |
 
 GDC's raw `target_capture_kit_name` is `|`-delimited when a harmonized BAM merged

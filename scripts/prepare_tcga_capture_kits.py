@@ -15,11 +15,14 @@ script supplies one hg38 BED per design that actually appears in that CSV:
         ExpressionAnalysis/CNV_Radar  VCRome_2_1_hg19_primary_targets.bed.gz
         (auto-downloaded)
 
-  * seqcap_ez_v3 — NimbleGen SeqCap EZ Exome V3 + UTR, hg19 -> liftover:
-        Synapse syn63181687  sorted-SeqCap_EZ_ExomeV3_Plus_UTR_hg19_capture_annotated.bed
-        Synapse needs auth, so this one is NOT auto-downloaded — pass the local
-        file you fetched via --seqcap-bed.  Covers the NimbleGen SeqCap EZ /
-        hg18-nimblegen / Gapfiller kits.
+  * seqcap_ez_v3 — NimbleGen SeqCap EZ Exome V3 + UTR (Synapse syn63181687,
+        auth-gated so NOT auto-downloaded — pass the local file via --seqcap-bed).
+        Covers the NimbleGen SeqCap EZ / hg18-nimblegen / Gapfiller kits.  Two
+        forms are accepted, auto-detected:
+          - plain hg19 BED (chr coords in col 1-3)  -> liftover to hg38
+          - hg38-lifted file with non-standard col-1 contigs (T2T-CHM13 CP068*
+            accessions) but the hg38 region in COLUMN 4 (e.g. "chr1:14568-14646",
+            1-based) -> column 4 is parsed directly, no liftover
 
 Output: one BED per design present, named data/TCGA_capture_kits/<design>.bed
 (the panel ids the Snakefile coverage/sample rules join on).  Designs with no
@@ -30,8 +33,8 @@ Usage:
         <capture_kits.TCGA.csv> <output_dir> \\
         [--liftover PATH] [--chain PATH] [--seqcap-bed PATH]
 
---liftover / --chain are needed if any hg19 design (vcrome, seqcap_ez_v3) is
-present; defaults match workflow/config.yaml (<base_dir>/tools/liftOver and
+--liftover / --chain are needed for vcrome (always hg19) and for an hg19
+--seqcap-bed; defaults match workflow/config.yaml (<base_dir>/tools/liftOver and
 <base_dir>/tools/hg19ToHg38.over.chain.gz).  --seqcap-bed is needed only if the
 seqcap_ez_v3 design is present.
 """
@@ -40,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import re
 import shutil
 import subprocess
 import sys
@@ -56,8 +60,10 @@ VCROME_HG19_URL = (
     "master/Vignette/VCRome_2_1_hg19_primary_targets.bed.gz"
 )
 
-# Designs that need hg19 -> hg38 liftover (agilent_v2 is already hg38).
-NEEDS_LIFTOVER = {"vcrome", "seqcap_ez_v3"}
+# Designs that always need hg19 -> hg38 liftover (agilent_v2 is already hg38).
+# seqcap_ez_v3 is handled per-file inside its builder: the hg38-lifted file (chr
+# coords in column 4) needs no liftover, the plain hg19 BED does.
+NEEDS_LIFTOVER = {"vcrome"}
 
 
 def download(url: str, dest: Path) -> None:
@@ -118,15 +124,51 @@ def build_vcrome(tmp, liftover, chain, **kw):
     return _liftover(hg19, liftover, chain, tmp, "vcrome")
 
 
+# Column-4 region tag in the hg38-lifted SeqCap file, e.g. "chr1:14568-14646"
+# (UCSC region syntax: 1-based, fully closed).
+_REGION_RE = re.compile(r"^(chr[\w.]+):(\d+)-(\d+)$")
+
+
 def build_seqcap_ez_v3(tmp, liftover, chain, seqcap_bed, **kw):
     if not seqcap_bed:
         sys.exit("ERROR: seqcap_ez_v3 design present but --seqcap-bed not given.\n"
-                 "  Download Synapse syn63181687 "
-                 "(sorted-SeqCap_EZ_ExomeV3_Plus_UTR_hg19_capture_annotated.bed)\n"
-                 "  and pass it with --seqcap-bed.")
+                 "  Get SeqCap EZ Exome V3+UTR from Synapse syn63181687 and pass it\n"
+                 "  with --seqcap-bed (hg19 BED, or the hg38-lifted file whose column 4\n"
+                 "  holds the chr:start-end hg38 region).")
     src = Path(seqcap_bed)
     if not src.exists():
         sys.exit(f"ERROR: --seqcap-bed file not found: {src}")
+
+    # Peek at the first data line.  The hg38-lifted file has non-standard contig
+    # names in col 1 (T2T-CHM13 CP068* accessions) but the hg38 region in col 4;
+    # use that directly (no liftover).  Otherwise treat col 1-3 as an hg19 BED.
+    first = None
+    with _open_text(src) as r:
+        for line in r:
+            if line.strip() and not line.startswith(("#", "track", "browser")):
+                first = line.rstrip("\n").split("\t")
+                break
+
+    if first and len(first) >= 4 and _REGION_RE.match(first[3]):
+        print("  seqcap_ez_v3: reading hg38 coords from column 4 (no liftover)",
+              file=sys.stderr)
+        out = []
+        with _open_text(src) as r:
+            for line in r:
+                if not line.strip() or line.startswith(("#", "track", "browser")):
+                    continue
+                fields = line.rstrip("\n").split("\t")
+                m = _REGION_RE.match(fields[3]) if len(fields) >= 4 else None
+                if not m:
+                    continue
+                chrom, s1, e1 = m.group(1), int(m.group(2)), int(m.group(3))
+                out.append(f"{chrom}\t{s1 - 1}\t{e1}")  # 1-based closed -> 0-based half-open
+        return out
+
+    # hg19 BED (col 1-3) -> liftover.
+    if liftover is None or chain is None:
+        sys.exit("ERROR: --seqcap-bed looks like an hg19 BED (no chr:start-end in "
+                 "column 4) and needs liftover; pass --liftover/--chain.")
     hg19 = tmp / "seqcap_ez_v3.hg19.bed3"
     with _open_text(src) as r:
         write_bed3(r, hg19)                    # strips the annotation column
