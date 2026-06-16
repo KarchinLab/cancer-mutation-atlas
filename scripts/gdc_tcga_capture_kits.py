@@ -19,11 +19,11 @@ Input:  Either a GDC manifest (tab-separated, must have an 'id' column) or a
 Output: CSV with columns: submitter_id, kit_name, kit_safe_name
           kit_name      = raw GDC target_capture_kit_name (may be '|'-delimited)
           kit_safe_name = the coverage DESIGN the kit maps to (the panel id used
-                          downstream): agilent_v2, vcrome, seqcap_ez_v3, or blank
-                          for unknown/mixed kits (those cases are dropped).
+                          downstream): agilent_v2, vcrome, seqcap_ez_v3, or the
+                          'intersection' fallback for unknown/mixed kits.
 
-Each design has ONE hg38 BED, supplied by prepare_tcga_capture_kits.py at:
-    data/TCGA_capture_kits/<design>.bed
+Each design has ONE hg38 BED, built by the tcga_capture_kit_beds rule
+(prepare_tcga_capture_kits.py) at prepared/TCGA/capture_kits/<design>.bed.
 Many vendor kits collapse onto each design (see KIT_RULES below); the per-kit
 names themselves never become panels.
 """
@@ -246,7 +246,7 @@ def main() -> None:
     for (kit, design), count in summary.items():
         print(f"  {count:6d}  {kit:60s} -> {design}", file=sys.stderr)
 
-    print(f"\nDesigns needed in data/TCGA_capture_kits/ (hg38):", file=sys.stderr)
+    print(f"\nDesigns needed (built by tcga_capture_kit_beds, hg38):", file=sys.stderr)
     for d in sorted(df["kit_safe_name"].unique()):
         n = int((df["kit_safe_name"] == d).sum())
         note = "  (intersection of the other designs)" if d == FALLBACK_DESIGN else ""

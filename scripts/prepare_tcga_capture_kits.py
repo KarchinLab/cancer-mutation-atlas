@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
-Populate data/TCGA_capture_kits/ with hg38 BED files for the WXS capture
-*designs* used by TCGA, ready for the tcga_coverage Snakemake rule.
+Populate <output_dir> with hg38 BED files for the WXS capture *designs* used by
+TCGA, ready for the tcga_coverage Snakemake rule.  Invoked by the
+tcga_capture_kit_beds rule (output_dir = prepared/TCGA/capture_kits); can also be
+run by hand with any output directory.
 
 gdc_tcga_capture_kits.py has already collapsed TCGA's ~20 vendor kits onto a
 small set of canonical coverage designs (the `kit_safe_name` column).  This
@@ -24,7 +26,7 @@ script supplies one hg38 BED per design that actually appears in that CSV:
             accessions) but the hg38 region in COLUMN 4 (e.g. "chr1:14568-14646",
             1-based) -> column 4 is parsed directly, no liftover
 
-Output: one BED per design present, named data/TCGA_capture_kits/<design>.bed
+Output: one BED per design present, named <output_dir>/<design>.bed
 (the panel ids the Snakefile coverage/sample rules join on).  Designs with no
 BED available are reported; tcga_samples drops the samples on them.
 

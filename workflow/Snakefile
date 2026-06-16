@@ -31,12 +31,18 @@ OC_BIN           = f"{BASE}/{config['oc_bin']}"
 GENIE_DIR      = f"{BASE}/data/AACR_genie"
 REBC_DATA_DIR  = f"{BASE}/data/REBC"
 TCGA_DATA_DIR  = f"{BASE}/data/TCGA"
-TCGA_KIT_DIR   = f"{BASE}/data/TCGA_capture_kits"
 MANIFEST_DIR   = f"{BASE}/Manifests"
 
 OUT = "prepared"
 
 METADATA_DIR   = f"{OUT}/metadata"
+
+# TCGA capture-kit BEDs are built by the tcga_capture_kit_beds rule into the
+# prepared/ output tree (one <design>.bed per kit design, plus intersection.bed).
+TCGA_KIT_DIR   = f"{OUT}/TCGA/capture_kits"
+# hg38-lifted SeqCap EZ Exome V3+UTR BED (Synapse syn63181687, manual download).
+_TCGA_SEQCAP = config.get("tcga_seqcap_bed")
+TCGA_SEQCAP_BED = f"{BASE}/{_TCGA_SEQCAP}" if _TCGA_SEQCAP else None
 
 _GAF = config.get("genie_artifact_filter", {})
 GENIE_BLACKLIST = f"{workflow.basedir}/{_GAF.get('panel_blacklist', 'resources/genie_panel_blacklist.tsv')}"
@@ -953,8 +959,8 @@ rule tcga_capture_kits:
     'intersection' fallback for cases with no resolvable single design.  Used by
     tcga_samples (panel column) and tcga_coverage (BED assembly).
 
-    prepare_tcga_capture_kits.py supplies one hg38 BED per design at
-    data/TCGA_capture_kits/<design>.bed (including intersection.bed)."""
+    The tcga_capture_kit_beds rule then builds one hg38 BED per design at
+    prepared/TCGA/capture_kits/<design>.bed (including intersection.bed)."""
     group: "tcga"
     input:
         metadata=f"{METADATA_DIR}/metadata.TCGA.txt",
@@ -1024,23 +1030,56 @@ rule tcga_samples:
 
 # --- Coverage: per-kit BED4 assembled from user-supplied hg38 BED files ---
 
-rule tcga_coverage:
-    """Assemble per-kit WXS coverage BED4 from hg38 BED files in TCGA_KIT_DIR.
+def _tcga_seqcap_bed_input(wildcards):
+    """The Synapse SeqCap BED is an input only when configured (tcga_seqcap_bed).
+    Manual download (auth-gated); see workflow/README.md."""
+    return [ancient(TCGA_SEQCAP_BED)] if TCGA_SEQCAP_BED else []
 
-    Reads capture_kits.TCGA.csv to discover which kits are present, then
-    reads data/TCGA_capture_kits/<kit_safe_name>.bed for each.  Each interval
-    gets a 4th column (kit_safe_name) so collation can match each sample to
-    its kit's intervals (coverage_panel_col / sample_panel_col in manifest).
 
-    Place one hg38 BED file per kit in data/TCGA_capture_kits/:
-        <kit_safe_name>.bed  (3-column BED, 0-based half-open, chr-prefixed)
+rule tcga_capture_kit_beds:
+    """Build one hg38 BED per capture design into prepared/TCGA/capture_kits/.
 
-    Kits with no BED file are omitted from coverage; tcga_samples then drops
-    the samples on those kits entirely (see its docstring).  A warning is
-    printed for each omitted kit."""
+    Downloads the public designs (Agilent V2, VCRome from GitHub), lifts the
+    hg19 ones to hg38, parses the Synapse SeqCap EZ V3 file (configured via
+    tcga_seqcap_bed; manual download — see README), and computes intersection.bed
+    for the fallback design.  Replaces the previous manual prepare step.
+
+    Needs outbound HTTPS to GitHub at run time (same as rebc_coverage → UCSC).
+    The Synapse file is auth-gated and cannot be auto-downloaded; set
+    tcga_seqcap_bed in config.yaml to its local path under tools/."""
     group: "tcga"
     input:
         kits=f"{METADATA_DIR}/capture_kits.TCGA.csv",
+        liftover=ancient(LIFTOVER_BIN),
+        chain=ancient(LIFTOVER_CHAIN),
+        seqcap=_tcga_seqcap_bed_input,
+    output:
+        directory(TCGA_KIT_DIR),
+    params:
+        seqcap_arg=lambda wildcards, input: (
+            f"--seqcap-bed {input.seqcap}" if TCGA_SEQCAP_BED else ""
+        ),
+    shell:
+        "python {SCRIPTS}/prepare_tcga_capture_kits.py {input.kits} {output}"
+        " --liftover {input.liftover} --chain {input.chain} {params.seqcap_arg}"
+
+
+rule tcga_coverage:
+    """Assemble per-design WXS coverage BED4 from the design BEDs in TCGA_KIT_DIR.
+
+    Reads capture_kits.TCGA.csv to discover which designs are present, then reads
+    prepared/TCGA/capture_kits/<design>.bed (built by tcga_capture_kit_beds) for
+    each.  Each interval gets a 4th column (the design = panel id) so collation
+    can match each sample to its design's intervals (coverage_panel_col /
+    sample_panel_col in the manifest).
+
+    A design with no BED is omitted from coverage; tcga_samples then drops the
+    samples on it (see its docstring).  A warning is printed for each omitted
+    design."""
+    group: "tcga"
+    input:
+        kits=f"{METADATA_DIR}/capture_kits.TCGA.csv",
+        kit_beds=TCGA_KIT_DIR,
     output:
         f"{OUT}/TCGA/coverage.bed",
     run:
@@ -1067,16 +1106,16 @@ rule tcga_coverage:
 
         if missing:
             print(
-                f"WARNING [tcga_coverage]: no BED file for kit(s): {missing}\n"
-                f"  Samples on these kits will be DROPPED by tcga_samples.\n"
-                f"  To include them, place hg38 BED files at "
-                f"{TCGA_KIT_DIR}/<kit_safe_name>.bed",
+                f"WARNING [tcga_coverage]: no BED for design(s): {missing}\n"
+                f"  Samples on these will be DROPPED by tcga_samples.  A design is\n"
+                f"  missing if its source wasn't available to tcga_capture_kit_beds\n"
+                f"  (e.g. seqcap_ez_v3 when tcga_seqcap_bed is unset).",
                 file=sys.stderr,
             )
         if not chunks:
             raise FileNotFoundError(
-                f"No capture kit BED files found in {TCGA_KIT_DIR}. "
-                "Run tcga_capture_kits, then place hg38 BED files there."
+                f"No capture design BED files in {TCGA_KIT_DIR}. "
+                "tcga_capture_kit_beds should have built them."
             )
 
         pd.concat(chunks, ignore_index=True).to_csv(
