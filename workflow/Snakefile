@@ -489,6 +489,7 @@ rule genie_prep_stats:
         artifact_stats=f"{OUT}/AACR_genie/artifact_filter_stats.json",
         samples_dropout=f"{OUT}/AACR_genie/samples_dropout_stats.json",
         unmapped=f"{OUT}/AACR_genie/mutations_unmapped.bed",
+        ref_validation=f"{OUT}/AACR_genie/ref_validation_stats.json",
         mutations_out=f"{OUT}/AACR_genie/mutations.tsv",
         samples_in=f"{GENIE_DIR}/data_clinical_sample.txt",
         samples_out=f"{OUT}/AACR_genie/samples.tsv",
@@ -520,10 +521,13 @@ rule genie_prep_stats:
         samples_in_df = pd.read_csv(input.samples_in, sep="\t", comment="#")
         samples_out_df = pd.read_csv(input.samples_out, sep="\t")
 
+        ref_dropped = _json.loads(Path(input.ref_validation).read_text()).get("dropped", 0)
+
         dropped_mutations = {
             "blacklisted_panel": dropped_blacklisted_panel,
             "site_blacklist": dropped_site_blacklist,
             "liftover_unmapped": unmapped_count,
+            "ref_allele_mismatch": ref_dropped,
         }
         dropped_samples = {
             "blacklisted_panel": samples_dropout.get("dropped_blacklisted_panel", 0),
@@ -669,6 +673,7 @@ rule rebc_prep_stats:
         metadata_all=f"{METADATA_DIR}/metadata.REBC.txt",
         metadata_mutect2=f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
         vcf_drop_counts=f"{OUT}/REBC/mutations_vcf_drop_counts.json",
+        ref_validation=f"{OUT}/REBC/ref_validation_stats.json",
         mutations_out=f"{OUT}/REBC/mutations.tsv",
         samples_out=f"{OUT}/REBC/samples.tsv",
     output:
@@ -687,14 +692,17 @@ rule rebc_prep_stats:
         mutations_df = pd.read_csv(input.mutations_out, sep="\t")
         samples_df = pd.read_csv(input.samples_out, sep="\t")
 
-        # input_mutation_records = passed variants + all VCF-level drops.
+        ref_dropped = json.load(open(input.ref_validation)).get("dropped", 0)
+
+        # input_mutation_records = passed variants + all VCF-level drops + the
+        # ref-mismatch drops from validate-refs (output_records is post-validation).
         # The non-MuTect2 file rows in all_df are file metadata, not variant records;
         # those files are never opened, so they don't contribute to mutation-record
         # accounting.  The samples whose only files were non-MuTect2 are tracked
         # under dropped_samples instead.
         output_records = len(mutations_df)
         vcf_dropped_total = sum(vcf_drops.values())
-        input_records = output_records + vcf_dropped_total
+        input_records = output_records + vcf_dropped_total + ref_dropped
 
         # Samples: unique submitter_ids in all metadata vs. those with a MuTect2 VCF
         input_samples = all_df["submitter_id"].nunique()
@@ -703,6 +711,8 @@ rule rebc_prep_stats:
         ]["submitter_id"].nunique()
 
         dropped_mutation_records = {k: v for k, v in vcf_drops.items() if v > 0}
+        if ref_dropped:
+            dropped_mutation_records["ref_allele_mismatch"] = ref_dropped
         dropped_samples = {}
         if excluded_samples:
             dropped_samples["not_mutect2_data_type"] = excluded_samples
@@ -1133,6 +1143,7 @@ rule tcga_prep_stats:
     input:
         drop_counts=f"{OUT}/TCGA/mutations_drop_counts.json",
         samples_dropout=f"{OUT}/TCGA/samples_dropout_stats.json",
+        ref_validation=f"{OUT}/TCGA/ref_validation_stats.json",
         mutations_out=f"{OUT}/TCGA/mutations.tsv",
         samples_out=f"{OUT}/TCGA/samples.tsv",
     output:
@@ -1150,11 +1161,17 @@ rule tcga_prep_stats:
         with open(input.samples_dropout) as f:
             samples_dropout = json.load(f)
 
+        with open(input.ref_validation) as f:
+            ref_dropped = json.load(f).get("dropped", 0)
+
         dropped_mutation_records = {}
         if drops.get("variants_deduped", 0):
             # one MAF per case is selected upstream, so this is just the
             # safety-net dedup of a variant listed twice within one MAF.
             dropped_mutation_records["duplicate_variant_in_maf"] = drops["variants_deduped"]
+        if ref_dropped:
+            # variants whose ref allele didn't match hg38 (dropped by validate-refs).
+            dropped_mutation_records["ref_allele_mismatch"] = ref_dropped
 
         # Samples dropped because their capture kit has no hg38 BED.
         dropped_samples = {
