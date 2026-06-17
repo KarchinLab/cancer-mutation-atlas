@@ -214,9 +214,14 @@ def test_genie_mutations(workflow_dir: Path) -> None:
     assert {"contig", "start", "ref", "alt", "sample"}.issubset(df.columns)
     assert df["contig"].str.startswith("chr").all(), "contigs should be chr-prefixed after liftover"
     assert (df["start"] > 0).all(), "positions should be 1-based"
-    # The AC-repeat indel fixture should survive ref-validation and appear in output
+    # The MAF '-'-encoded indel fixtures (one insertion, one deletion) should be
+    # anchored, survive ref-validation, and appear in the output as VCF-style
+    # ref/alt — never with a literal '-' allele.
+    assert not (df["ref"] == "-").any() and not (df["alt"] == "-").any(), (
+        "no MAF '-' allele should survive into mutations.tsv"
+    )
     indels = df[df["ref"].str.len() != df["alt"].str.len()]
-    assert len(indels) >= 1, "at least one indel should survive the pipeline"
+    assert len(indels) >= 2, "both indel fixtures should survive the pipeline"
 
 
 @pytest.mark.snakemake_integration
@@ -259,8 +264,8 @@ def test_genie_prep_stats(workflow_dir: Path) -> None:
     with open(workflow_dir / "prepared" / "AACR_genie" / "prep_stats.json") as f:
         stats = json.load(f)
     assert stats["study"] == "AACR_genie"
-    # 9 MAF rows total (8 original + 1 left-normalizable indel), output <= input (liftover may drop some)
-    assert stats["input_mutation_records"] == 9
+    # 10 MAF rows total (8 SNVs + 1 '-' insertion + 1 '-' deletion), output <= input (liftover may drop some)
+    assert stats["input_mutation_records"] == 10
     assert stats["input_mutation_records"] >= stats["output_mutation_records"] >= 0
     # 5 clinical samples in, 5 samples out (prep doesn't filter by oncotree)
     assert stats["input_samples"] == 5
@@ -274,15 +279,17 @@ def test_genie_prep_stats(workflow_dir: Path) -> None:
 
 @pytest.mark.snakemake_integration
 def test_genie_ref_validation_stats(workflow_dir: Path) -> None:
-    """GENIE ref_validation_stats.json records at least one left-normalized indel."""
+    """GENIE ref_validation_stats.json records anchored + left-normalized indels."""
     result = _run_snakemake(workflow_dir, "prepared/AACR_genie/ref_validation_stats.json")
     assert result.returncode == 0
 
     with open(workflow_dir / "prepared" / "AACR_genie" / "ref_validation_stats.json") as f:
         stats = json.load(f)
     assert stats["study"] == "AACR_genie"
-    assert "left_normalized" in stats
-    assert stats["left_normalized"] >= 1, "the AC-repeat indel fixture should be left-normalized"
+    # The two MAF '-'-encoded indels are rewritten to anchored VCF ref/alt ...
+    assert stats.get("indels_anchored", 0) >= 2, "both MAF '-' indels should be anchored"
+    # ... and both then left-normalize back into the poly-A run's C anchor.
+    assert stats["left_normalized"] >= 2, "both anchored indels should be left-normalized"
 
 
 # ---------------------------------------------------------------------------

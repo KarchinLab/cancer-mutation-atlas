@@ -370,6 +370,7 @@ def _ref_validation_table(ref_val: list[RefValidationStats]) -> str:
             f"<td>{total:,}</td>"
             f"<td>{s.kept:,}</td>"
             f"<td>{s.rc_fixed:,}</td>"
+            f"<td>{s.indels_anchored:,}</td>"
             f"<td>{s.left_normalized:,}</td>"
             f"<td>{dropped_cell}</td></tr>\n"
         )
@@ -380,6 +381,7 @@ def _ref_validation_table(ref_val: list[RefValidationStats]) -> str:
         + _th("Total variants", "col_rv_total")
         + _th("Kept (ref matched)", "col_rv_kept")
         + _th("RC-fixed (rev-comp matched)", "col_rv_rc_fixed")
+        + _th("Indels anchored (MAF → VCF)", "col_rv_anchored")
         + _th("Left-normalized (indels shifted)", "col_rv_left_norm")
         + _th("Dropped (no match)", "col_rv_dropped")
         + f"</tr></thead><tbody>{rows}</tbody></table>"
