@@ -55,9 +55,10 @@ The **one manual prerequisite** is the auth-gated SeqCap EZ Exome V3 BED for the
 
 ```bash
 # Download from Synapse (free login required):  https://www.synapse.org/Synapse:syn63181687
-# Either the hg19 BED or the hg38-lifted file works — the latter has T2T-CHM13
-# CP068* contigs in column 1 but the hg38 region in column 4, which is parsed
-# directly (no liftover).  Place it under tools/:
+# This is the hg19 capture/BAIT design. Either layout works: a plain hg19 BED, or
+# the file whose column 1 has T2T-CHM13 CP068* contigs and column 4 holds the
+# original hg19 region (chr:start-end). The workflow lifts it hg19->hg38 and
+# pads/merges the baits into targets (tcga_seqcap_bait_pad). Place it under tools/:
 mv ~/Downloads/sorted-SeqCap_EZ_ExomeV3_Plus_UTR_hg38_liftover_capture_annotated.bed tools/
 ```
 
@@ -76,7 +77,7 @@ samples are dropped by `tcga_samples` (a few percent of cases — the NimbleGen 
 |---|---|---|
 | `agilent_v2` | [Agilent SureSelect V2 hg38](https://github.com/AstraZeneca-NGS/reference_data/blob/master/hg38/bed/Exome-Agilent_V2.bed) (auto) | Custom V2 Exome Bait (~Broad, the bulk), SureSelect 38 Mb v2, SureSelectXT V5 |
 | `vcrome` | [VCRome 2.1 hg19](https://github.com/ExpressionAnalysis/CNV_Radar/blob/master/Vignette/VCRome_2_1_hg19_primary_targets.bed.gz) → liftover (auto) | SeqCap EZ HGSC VCRome, VCRome V2.1 / V2.1-PKv1 / VCRomeV2.1-PKv1 |
-| `seqcap_ez_v3` | SeqCap EZ Exome V3 + UTR ([Synapse syn63181687](https://www.synapse.org/Synapse:syn63181687), `--seqcap-bed`); accepts the hg19 BED (→liftover) or the hg38-lifted file (hg38 region parsed from column 4) | hg18 nimblegen exome v2, Nimblegen EZ Exome v3.0, Nimblegen SeqCap EZ Human Exome Library v2.0/v3.0, SeqCap EZ Exome V2.0, NimbleGen Seq Capture 2.1M Array, Gapfiller_7m |
+| `seqcap_ez_v3` | SeqCap EZ Exome V3 + UTR ([Synapse syn63181687](https://www.synapse.org/Synapse:syn63181687), `tcga_seqcap_bed`); hg19 **bait** design → lifted hg19→hg38, then baits padded/merged into targets (`tcga_seqcap_bait_pad`, default 50 bp). hg19 coords come from col 1-3 or, in the T2T-mapped file, from column 4. | hg18 nimblegen exome v2, Nimblegen EZ Exome v3.0, Nimblegen SeqCap EZ Human Exome Library v2.0/v3.0, SeqCap EZ Exome V2.0, NimbleGen Seq Capture 2.1M Array, Gapfiller_7m |
 | `intersection` | computed = `agilent_v2 ∩ vcrome ∩ seqcap_ez_v3` (no download) | **fallback** for cases with no resolvable single design (unknown kit, multi-design BAM, or no kit info in GDC) |
 
 GDC's raw `target_capture_kit_name` is `|`-delimited when a harmonized BAM merged
@@ -273,7 +274,7 @@ if present. They form the denominator for prevalence calculations.
 |---|---|---|---|---|
 | AACR_genie | Per-panel targeted BED | `data/AACR_genie/genomic_information.txt`, filtered to `includeInPanel == True`; hg19 1-based closed intervals lifted to hg38 | Multiple panels tracked by `SEQ_ASSAY_ID`; each sample belongs to exactly one panel. The manifest sets `coverage_panel_col: 3` and `sample_panel_col: "panel"` so collation matches each sample to its panel's intervals. | `genie_coverage_hg19` → `genie_liftover_coverage` |
 | REBC | Whole-genome BED | hg38 autosomes + X/Y minus UCSC assembly gap regions; downloaded at pipeline run time from UCSC | No per-sample coverage dropout tracking | `rebc_coverage` |
-| TCGA | Per-design WXS BED4 | One hg38 BED per capture *design* at `prepared/TCGA/capture_kits/<design>.bed` (`agilent_v2`, `vcrome`, `seqcap_ez_v3`, `intersection`), built by `tcga_capture_kit_beds`. `gdc_tcga_capture_kits.py` reads each case's kit from GDC WXS BAM read-group metadata and collapses TCGA's ~20 vendor kits onto these designs (see the kit→design table in [Setup](#setup)). BED4 col 4 = design; matched to `panel` in `samples.tsv` (GENIE-style). | GDC's own BED URLs in read-group metadata are largely dead (and hg19-only), so designs use public equivalents — Agilent SureSelect V2 (hg38, GitHub), VCRome 2.1 (hg19→liftover, GitHub) and SeqCap EZ Exome V3+UTR (Synapse, manual via `tcga_seqcap_bed`). Raw kit names are `\|`-delimited for multi-lane/multi-kit BAMs; the script splits them, ignores probe add-ons (HPV, `WO####` pooled probes), and resolves to one design. **Cases that span two designs, use an unknown kit, or have no kit info fall back to an `intersection` design** (= the regions common to all real designs — the conservative denominator), so they are kept rather than dropped. | `tcga_capture_kits` → `tcga_capture_kit_beds` → `tcga_coverage` → `tcga_samples` |
+| TCGA | Per-design WXS BED4 | One hg38 BED per capture *design* at `prepared/TCGA/capture_kits/<design>.bed` (`agilent_v2`, `vcrome`, `seqcap_ez_v3`, `intersection`), built by `tcga_capture_kit_beds`. `gdc_tcga_capture_kits.py` reads each case's kit from GDC WXS BAM read-group metadata and collapses TCGA's ~20 vendor kits onto these designs (see the kit→design table in [Setup](#setup)). BED4 col 4 = design; matched to `panel` in `samples.tsv` (GENIE-style). | GDC's own BED URLs in read-group metadata are largely dead (and hg19-only), so designs use public equivalents — Agilent SureSelect V2 (hg38, GitHub), VCRome 2.1 (hg19→liftover, GitHub) and SeqCap EZ Exome V3+UTR (hg19 baits, Synapse via `tcga_seqcap_bed`, lifted + padded to targets). Raw kit names are `\|`-delimited for multi-lane/multi-kit BAMs; the script splits them, ignores probe add-ons (HPV, `WO####` pooled probes), and resolves to one design. **Cases that span two designs, use an unknown kit, or have no kit info fall back to an `intersection` design** (= the regions common to all real designs — the conservative denominator), so they are kept rather than dropped. | `tcga_capture_kits` → `tcga_capture_kit_beds` → `tcga_coverage` → `tcga_samples` |
 
 ### Sample Identification & OncoTree Mapping
 

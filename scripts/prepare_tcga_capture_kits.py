@@ -19,12 +19,15 @@ script supplies one hg38 BED per design that actually appears in that CSV:
 
   * seqcap_ez_v3 — NimbleGen SeqCap EZ Exome V3 + UTR (Synapse syn63181687,
         auth-gated so NOT auto-downloaded — pass the local file via --seqcap-bed).
-        Covers the NimbleGen SeqCap EZ / hg18-nimblegen / Gapfiller kits.  Two
-        forms are accepted, auto-detected:
-          - plain hg19 BED (chr coords in col 1-3)  -> liftover to hg38
-          - hg38-lifted file with non-standard col-1 contigs (T2T-CHM13 CP068*
-            accessions) but the hg38 region in COLUMN 4 (e.g. "chr1:14568-14646",
-            1-based) -> column 4 is parsed directly, no liftover
+        Covers the NimbleGen SeqCap EZ / hg18-nimblegen / Gapfiller kits.  This is
+        the capture/BAIT design in hg19; two file layouts are accepted, both
+        treated as hg19 and lifted to hg38:
+          - plain hg19 BED (hg19 coords in col 1-3)
+          - file with non-standard col-1 contigs (T2T-CHM13 CP068* accessions)
+            but the original hg19 region in COLUMN 4 ("chr1:14568-14646", 1-based)
+        Because it is baits (each exon tiled by short intervals with small gaps),
+        the lifted intervals are then padded by --seqcap-bait-pad bp per side and
+        merged, to approximate the target regions (Agilent/VCRome are targets).
 
 Output: one BED per design present, named <output_dir>/<design>.bed
 (the panel ids the Snakefile coverage/sample rules join on).  Designs with no
@@ -33,10 +36,10 @@ BED available are reported; tcga_samples drops the samples on them.
 Usage:
     uv run scripts/prepare_tcga_capture_kits.py \\
         <capture_kits.TCGA.csv> <output_dir> \\
-        [--liftover PATH] [--chain PATH] [--seqcap-bed PATH]
+        [--liftover PATH] [--chain PATH] [--seqcap-bed PATH] [--seqcap-bait-pad N]
 
---liftover / --chain are needed for vcrome (always hg19) and for an hg19
---seqcap-bed; defaults match workflow/config.yaml (<base_dir>/tools/liftOver and
+--liftover / --chain are needed for vcrome and seqcap_ez_v3 (both hg19);
+defaults match workflow/config.yaml (<base_dir>/tools/liftOver and
 <base_dir>/tools/hg19ToHg38.over.chain.gz).  --seqcap-bed is needed only if the
 seqcap_ez_v3 design is present.
 """
@@ -62,10 +65,9 @@ VCROME_HG19_URL = (
     "master/Vignette/VCRome_2_1_hg19_primary_targets.bed.gz"
 )
 
-# Designs that always need hg19 -> hg38 liftover (agilent_v2 is already hg38).
-# seqcap_ez_v3 is handled per-file inside its builder: the hg38-lifted file (chr
-# coords in column 4) needs no liftover, the plain hg19 BED does.
-NEEDS_LIFTOVER = {"vcrome"}
+# Designs that need hg19 -> hg38 liftover (agilent_v2 is already hg38).  Both the
+# VCRome and SeqCap source BEDs are hg19.
+NEEDS_LIFTOVER = {"vcrome", "seqcap_ez_v3"}
 
 
 def download(url: str, dest: Path) -> None:
@@ -131,19 +133,22 @@ def build_vcrome(tmp, liftover, chain, **kw):
 _REGION_RE = re.compile(r"^(chr[\w.]+):(\d+)-(\d+)$")
 
 
-def build_seqcap_ez_v3(tmp, liftover, chain, seqcap_bed, **kw):
+def build_seqcap_ez_v3(tmp, liftover, chain, seqcap_bed, seqcap_bait_pad=50, **kw):
     if not seqcap_bed:
         sys.exit("ERROR: seqcap_ez_v3 design present but --seqcap-bed not given.\n"
                  "  Get SeqCap EZ Exome V3+UTR from Synapse syn63181687 and pass it\n"
-                 "  with --seqcap-bed (hg19 BED, or the hg38-lifted file whose column 4\n"
-                 "  holds the chr:start-end hg38 region).")
+                 "  with --seqcap-bed (hg19 BED, or the file whose column 4 holds the\n"
+                 "  original hg19 region as chr:start-end).")
     src = Path(seqcap_bed)
     if not src.exists():
         sys.exit(f"ERROR: --seqcap-bed file not found: {src}")
+    if liftover is None or chain is None:
+        sys.exit("ERROR: seqcap_ez_v3 is hg19 and needs liftover; pass --liftover/--chain.")
 
-    # Peek at the first data line.  The hg38-lifted file has non-standard contig
-    # names in col 1 (T2T-CHM13 CP068* accessions) but the hg38 region in col 4;
-    # use that directly (no liftover).  Otherwise treat col 1-3 as an hg19 BED.
+    # Extract hg19 coords to a BED3.  Two layouts:
+    #  - col 4 holds the hg19 region "chr:start-end" (1-based, fully closed) while
+    #    col 1 is a non-standard T2T-CHM13 CP068* contig -> parse col 4.
+    #  - plain hg19 BED -> col 1-3.
     first = None
     with _open_text(src) as r:
         for line in r:
@@ -151,11 +156,11 @@ def build_seqcap_ez_v3(tmp, liftover, chain, seqcap_bed, **kw):
                 first = line.rstrip("\n").split("\t")
                 break
 
+    hg19 = tmp / "seqcap_ez_v3.hg19.bed3"
     if first and len(first) >= 4 and _REGION_RE.match(first[3]):
-        print("  seqcap_ez_v3: reading hg38 coords from column 4 (no liftover)",
+        print("  seqcap_ez_v3: hg19 coords from column 4 (1-based) -> liftover",
               file=sys.stderr)
-        out = []
-        with _open_text(src) as r:
+        with open(hg19, "w") as out, _open_text(src) as r:
             for line in r:
                 if not line.strip() or line.startswith(("#", "track", "browser")):
                     continue
@@ -164,17 +169,24 @@ def build_seqcap_ez_v3(tmp, liftover, chain, seqcap_bed, **kw):
                 if not m:
                     continue
                 chrom, s1, e1 = m.group(1), int(m.group(2)), int(m.group(3))
-                out.append(f"{chrom}\t{s1 - 1}\t{e1}")  # 1-based closed -> 0-based half-open
-        return out
+                out.write(f"{chrom}\t{s1 - 1}\t{e1}\n")  # 1-based closed -> 0-based half-open
+    else:
+        print("  seqcap_ez_v3: hg19 BED (col 1-3) -> liftover", file=sys.stderr)
+        with _open_text(src) as r:
+            write_bed3(r, hg19)                    # strips the annotation column
 
-    # hg19 BED (col 1-3) -> liftover.
-    if liftover is None or chain is None:
-        sys.exit("ERROR: --seqcap-bed looks like an hg19 BED (no chr:start-end in "
-                 "column 4) and needs liftover; pass --liftover/--chain.")
-    hg19 = tmp / "seqcap_ez_v3.hg19.bed3"
-    with _open_text(src) as r:
-        write_bed3(r, hg19)                    # strips the annotation column
-    return _liftover(hg19, liftover, chain, tmp, "seqcap_ez_v3")
+    lifted = _liftover(hg19, liftover, chain, tmp, "seqcap_ez_v3")
+
+    # The file is BAITS: each exon is tiled by short intervals with small gaps.
+    # Pad each lifted bait by `seqcap_bait_pad` bp per side and merge, to close the
+    # inter-bait gaps (and add a small flank) so it approximates the target regions
+    # the other designs use.  Inter-exon gaps (kb) stay separate.
+    if seqcap_bait_pad and seqcap_bait_pad > 0:
+        n_before = len(lifted)
+        lifted = _pad_and_merge(lifted, seqcap_bait_pad)
+        print(f"  seqcap_ez_v3: padded baits +/-{seqcap_bait_pad} bp and merged "
+              f"({n_before} -> {len(lifted)} intervals)", file=sys.stderr)
+    return lifted
 
 
 BUILDERS = {
@@ -208,6 +220,22 @@ def _merged_by_chrom(bed_lines):
                 out.append((s, e))
         merged[c] = out
     return merged
+
+
+def _pad_and_merge(bed_lines, pad):
+    """Extend each interval by `pad` bp per side, then merge overlaps.
+
+    Closes gaps up to 2*pad between neighbouring intervals (and extends the outer
+    edges by pad).  Returns sorted BED3 lines."""
+    padded = []
+    for ln in bed_lines:
+        if not ln.strip() or ln.startswith(("#", "track", "browser")):
+            continue
+        f = ln.split("\t")
+        c, s, e = f[0], int(f[1]), int(f[2])
+        padded.append(f"{c}\t{max(0, s - pad)}\t{e + pad}")
+    merged = _merged_by_chrom(padded)
+    return [f"{c}\t{s}\t{e}" for c in sorted(merged) for s, e in merged[c]]
 
 
 def intersect_designs(design_line_lists):
@@ -246,6 +274,9 @@ def main() -> None:
     ap.add_argument("--chain", default=None, help="path to hg19ToHg38 chain file")
     ap.add_argument("--seqcap-bed", default=None,
                     help="local hg19 BED for the seqcap_ez_v3 design (Synapse syn63181687)")
+    ap.add_argument("--seqcap-bait-pad", type=int, default=50,
+                    help="pad seqcap baits by this many bp per side, then merge, to "
+                         "approximate target regions (default 50; 0 disables)")
     args = ap.parse_args()
 
     import pandas as pd
@@ -273,7 +304,8 @@ def main() -> None:
         built = {}
         for design in known:
             lines = BUILDERS[design](tmp, liftover=liftover, chain=chain,
-                                     seqcap_bed=args.seqcap_bed)
+                                     seqcap_bed=args.seqcap_bed,
+                                     seqcap_bait_pad=args.seqcap_bait_pad)
             built[design] = lines
             dest = out_dir / f"{design}.bed"
             n = write_bed3(lines, dest)

@@ -1040,9 +1040,10 @@ rule tcga_capture_kit_beds:
     """Build one hg38 BED per capture design into prepared/TCGA/capture_kits/.
 
     Downloads the public designs (Agilent V2, VCRome from GitHub), lifts the
-    hg19 ones to hg38, parses the Synapse SeqCap EZ V3 file (configured via
-    tcga_seqcap_bed; manual download — see README), and computes intersection.bed
-    for the fallback design.  Replaces the previous manual prepare step.
+    hg19 ones to hg38, takes the Synapse SeqCap EZ V3 file (hg19 baits, configured
+    via tcga_seqcap_bed; manual download — see README) and lifts + pads/merges its
+    baits to target-like regions (tcga_seqcap_bait_pad), and computes
+    intersection.bed for the fallback design.  Replaces the manual prepare step.
 
     Needs outbound HTTPS to GitHub at run time (same as rebc_coverage → UCSC).
     The Synapse file is auth-gated and cannot be auto-downloaded; set
@@ -1059,9 +1060,11 @@ rule tcga_capture_kit_beds:
         seqcap_arg=lambda wildcards, input: (
             f"--seqcap-bed {input.seqcap}" if TCGA_SEQCAP_BED else ""
         ),
+        bait_pad=config.get("tcga_seqcap_bait_pad", 50),
     shell:
         "python {SCRIPTS}/prepare_tcga_capture_kits.py {input.kits} {output}"
         " --liftover {input.liftover} --chain {input.chain} {params.seqcap_arg}"
+        " --seqcap-bait-pad {params.bait_pad}"
 
 
 rule tcga_coverage:

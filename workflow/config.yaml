@@ -12,11 +12,18 @@ reference_fasta: "tools/hg38.fa"
 # OpenCravat binary.  Relative to base_dir (or an absolute path).
 oc_bin: "OC/oc/bin/oc"
 
-# hg38-lifted SeqCap EZ Exome V3+UTR capture BED, for the TCGA seqcap_ez_v3 design.
-# Manual download (Synapse syn63181687 — auth-gated; see workflow/README.md),
-# placed under tools/.  Relative to base_dir.  Leave unset (null) if no TCGA case
-# maps to seqcap_ez_v3; those samples are then dropped by tcga_samples.
+# SeqCap EZ Exome V3+UTR capture BED, for the TCGA seqcap_ez_v3 design.  This is
+# the hg19 bait design (its column 4 holds the original hg19 region; column 1 has
+# T2T-CHM13 contigs).  Manual download (Synapse syn63181687 — auth-gated; see
+# workflow/README.md), placed under tools/.  Relative to base_dir.  Leave unset
+# (null) if no TCGA case maps to seqcap_ez_v3; those samples are then dropped.
 tcga_seqcap_bed: "tools/sorted-SeqCap_EZ_ExomeV3_Plus_UTR_hg38_liftover_capture_annotated.bed"
+
+# SeqCap is a BAIT design (each exon tiled by short intervals with small gaps).
+# After lifting to hg38, pad each bait by this many bp per side and merge, to
+# approximate the target regions the other designs use.  Affects the seqcap_ez_v3
+# coverage denominator; 0 disables (raw baits).
+tcga_seqcap_bait_pad: 50
 
 # ---------------------------------------------------------------------------
 # AACR-GENIE artifact filtering (pre-liftover MAF filtering)
