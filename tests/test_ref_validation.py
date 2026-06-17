@@ -10,7 +10,12 @@ import pytest
 
 from cancer_mutation_atlas.io import read_ref_validation_stats, write_ref_validation_stats
 from cancer_mutation_atlas.model import RefValidationStats
-from cancer_mutation_atlas.ref_validation import _revcomp, left_normalize, validate_refs
+from cancer_mutation_atlas.ref_validation import (
+    _revcomp,
+    anchor_maf_indel,
+    left_normalize,
+    validate_refs,
+)
 
 # ---------------------------------------------------------------------------
 # FASTA fixture
@@ -244,6 +249,115 @@ def test_validate_refs_left_normalized_in_stats_json(tmp_path: Path, fasta_path:
 
 
 # ---------------------------------------------------------------------------
+# anchor_maf_indel (unit) + validate_refs MAF '-'-indel integration
+#
+# MAF encodes indels with a literal '-' and MAF coordinates:
+#   deletion:  ref=<deleted>, alt='-', start = first deleted base
+#   insertion: ref='-', alt=<inserted>, start = base 5' of the insertion
+# anchor_maf_indel rewrites these to anchored VCF ref/alt using the FASTA.
+# ---------------------------------------------------------------------------
+
+def test_anchor_maf_indel_deletion(fasta: pyfaidx.Fasta) -> None:
+    """Deletion of 'CG' at chr1 pos 2-3 → anchor 'A' at pos 1."""
+    # chr1="ACGTACGT"; delete CG (pos 2-3): ref="CG", alt="-", start=2
+    assert anchor_maf_indel("chr1", 2, "CG", "-", fasta) == (1, "ACG", "A")
+
+
+def test_anchor_maf_indel_insertion(fasta: pyfaidx.Fasta) -> None:
+    """Insertion of 'T' after chr1 pos 2 → anchor 'C' at pos 2, start unchanged."""
+    # chr1="ACGTACGT"; insert T after pos 2: ref="-", alt="T", start=2
+    assert anchor_maf_indel("chr1", 2, "-", "T", fasta) == (2, "C", "CT")
+
+
+def test_anchor_maf_indel_both_dash_is_none(fasta: pyfaidx.Fasta) -> None:
+    assert anchor_maf_indel("chr1", 2, "-", "-", fasta) is None
+
+
+def test_anchor_maf_indel_deletion_at_contig_start_is_none(fasta: pyfaidx.Fasta) -> None:
+    """A deletion whose first base is pos 1 has no 5' anchor base."""
+    assert anchor_maf_indel("chr1", 1, "A", "-", fasta) is None
+
+
+def test_anchor_maf_indel_non_acgtn_is_none(fasta: pyfaidx.Fasta) -> None:
+    assert anchor_maf_indel("chr1", 2, "-", "X", fasta) is None
+
+
+def test_anchor_maf_indel_unknown_contig_is_none(fasta: pyfaidx.Fasta) -> None:
+    assert anchor_maf_indel("chrZ", 2, "CG", "-", fasta) is None
+
+
+def test_validate_refs_maf_deletion_anchored(tmp_path: Path, fasta_path: Path) -> None:
+    """MAF '-' deletion is anchored, validated, and kept."""
+    muts = tmp_path / "muts.tsv"
+    _write_mutations(muts, [{"contig": "chr1", "start": 2, "ref": "CG", "alt": "-",
+                              "sample": "S1", "alt_depth": "10", "total_depth": "50"}])
+    stats = validate_refs(muts, fasta_path, tmp_path / "out.tsv", tmp_path / "stats.json", "test")
+    assert stats.indels_anchored == 1
+    assert stats.kept == 1
+    assert stats.dropped == 0
+    out = pd.read_csv(tmp_path / "out.tsv", sep="\t", dtype=str)
+    assert int(out.iloc[0]["start"]) == 1
+    assert out.iloc[0]["ref"] == "ACG"
+    assert out.iloc[0]["alt"] == "A"
+
+
+def test_validate_refs_maf_insertion_anchored(tmp_path: Path, fasta_path: Path) -> None:
+    """MAF '-' insertion is anchored, validated, and kept."""
+    muts = tmp_path / "muts.tsv"
+    _write_mutations(muts, [{"contig": "chr1", "start": 2, "ref": "-", "alt": "T",
+                              "sample": "S1", "alt_depth": "", "total_depth": ""}])
+    stats = validate_refs(muts, fasta_path, tmp_path / "out.tsv", tmp_path / "stats.json", "test")
+    assert stats.indels_anchored == 1
+    assert stats.kept == 1
+    out = pd.read_csv(tmp_path / "out.tsv", sep="\t", dtype=str)
+    assert int(out.iloc[0]["start"]) == 2
+    assert out.iloc[0]["ref"] == "C"
+    assert out.iloc[0]["alt"] == "CT"
+
+
+def test_validate_refs_maf_deletion_anchored_then_left_normalized(
+    tmp_path: Path, fasta_path: Path
+) -> None:
+    """A '-' deletion in a tandem run is anchored, then shifts left."""
+    # chr2="AAACCC"; delete the A at pos 3: ref="A", alt="-", start=3
+    # → anchored to (2,"AA","A") → left-normalized to (1,"AA","A")
+    muts = tmp_path / "muts.tsv"
+    _write_mutations(muts, [{"contig": "chr2", "start": 3, "ref": "A", "alt": "-",
+                              "sample": "S1", "alt_depth": "", "total_depth": ""}])
+    stats = validate_refs(muts, fasta_path, tmp_path / "out.tsv", tmp_path / "stats.json", "test")
+    assert stats.indels_anchored == 1
+    assert stats.left_normalized == 1
+    assert stats.kept == 1
+    out = pd.read_csv(tmp_path / "out.tsv", sep="\t", dtype=str)
+    assert int(out.iloc[0]["start"]) == 1
+    assert out.iloc[0]["ref"] == "AA"
+    assert out.iloc[0]["alt"] == "A"
+
+
+def test_validate_refs_unanchorable_indel_dropped(tmp_path: Path, fasta_path: Path) -> None:
+    """A malformed '-' row (both alleles '-') is dropped and counted."""
+    muts = tmp_path / "muts.tsv"
+    _write_mutations(muts, [{"contig": "chr1", "start": 2, "ref": "-", "alt": "-",
+                              "sample": "S1", "alt_depth": "", "total_depth": ""}])
+    stats = validate_refs(muts, fasta_path, tmp_path / "out.tsv", tmp_path / "stats.json", "test")
+    assert stats.indels_anchored == 0
+    assert stats.dropped == 1
+    out = pd.read_csv(tmp_path / "out.tsv", sep="\t", dtype=str)
+    assert len(out) == 0
+
+
+def test_validate_refs_indels_anchored_in_stats_json(tmp_path: Path, fasta_path: Path) -> None:
+    """indels_anchored field appears in the written JSON stats."""
+    import json
+    muts = tmp_path / "muts.tsv"
+    _write_mutations(muts, [{"contig": "chr1", "start": 2, "ref": "CG", "alt": "-",
+                              "sample": "S1", "alt_depth": "", "total_depth": ""}])
+    validate_refs(muts, fasta_path, tmp_path / "out.tsv", tmp_path / "stats.json", "test")
+    data = json.loads((tmp_path / "stats.json").read_text())
+    assert data["indels_anchored"] == 1
+
+
+# ---------------------------------------------------------------------------
 # write_ref_validation_stats / read_ref_validation_stats round-trip
 # ---------------------------------------------------------------------------
 
@@ -260,11 +374,16 @@ def test_stats_roundtrip(tmp_path: Path) -> None:
 
 def test_stats_json_is_readable(tmp_path: Path) -> None:
     import json
-    stats = RefValidationStats(study="X", kept=1, rc_fixed=2, dropped=3, left_normalized=4)
+    stats = RefValidationStats(
+        study="X", kept=1, rc_fixed=2, dropped=3, left_normalized=4, indels_anchored=5,
+    )
     path = tmp_path / "stats.json"
     write_ref_validation_stats(path, stats)
     data = json.loads(path.read_text())
-    assert data == {"study": "X", "kept": 1, "rc_fixed": 2, "dropped": 3, "left_normalized": 4}
+    assert data == {
+        "study": "X", "kept": 1, "rc_fixed": 2, "dropped": 3,
+        "left_normalized": 4, "indels_anchored": 5,
+    }
 
 
 # ---------------------------------------------------------------------------

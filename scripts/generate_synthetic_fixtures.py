@@ -56,6 +56,8 @@ GENIE — 5 samples, 2 panels, hg19 input (exercising liftover):
     │ SYN_GENIE_0001   │ CHR2_OUT   │ outside any panel → uncovered_unique_vars │
     │ SYN_GHOST_0001   │ EGFR_2     │ not in clinical → unknown_samples_in_muts │
     │ SYN_GENIE_0002   │ EGFR_3     │ alt_depth > total_depth → bad_read_data   │
+    │ SYN_GENIE_0001   │ chr7 polyA │ MAF '-' insertion → anchored + normalized │
+    │ SYN_GENIE_0003   │ chr7 polyA │ MAF '-' deletion  → anchored + normalized │
     └──────────────────┴────────────┴───────────────────────────────────────────┘
 
 REBC — 2 samples, one VCF per case (hg38 native, WGS coverage):
@@ -323,6 +325,17 @@ def _write_genie_maf(
         # Bad read data: alt_depth (50) > total_depth (30) → mutations_with_bad_read_data
         f"EGFR\t7\t{EGFR_3['pos']}\t{hg19_ref(EGFR_3)}\t{EGFR_3['alt']}\t"
         f"SYN_GENIE_0002\t50\t30\n",
+        # MAF '-'-encoded indels in the verified poly-A run.  hg19 chr7:55103225
+        # liftOvers to hg38 chr7:55035532, the last base of an 8-A run
+        # (hg38 55035524-55035532 = A, preceded by C at 55035523).  These rows
+        # are written in GDC MAF encoding (a literal '-' on the inserted/deleted
+        # side) so that the validate-refs anchoring step (anchor_maf_indel) is
+        # exercised end-to-end.  Both anchor against hg38 and then left-normalize
+        # back to the C anchor at 55035523.
+        #   insertion: ref='-', alt='A'  →  55035523 C>CA   (covered, Panel A)
+        "EGFR\t7\t55103225\t-\tA\tSYN_GENIE_0001\t10\t50\n",
+        #   deletion:  ref='A', alt='-'  →  55035523 CA>C   (covered, Panel A)
+        "EGFR\t7\t55103225\tA\t-\tSYN_GENIE_0003\t12\t60\n",
     ]
     out.write_text("".join(rows))
     print(f"  GENIE MAF       → {out}")

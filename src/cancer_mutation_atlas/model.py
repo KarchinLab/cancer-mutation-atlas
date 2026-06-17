@@ -176,6 +176,7 @@ class RefValidationStats:
     rc_fixed: int  # revcomp(ref) matched; both ref and alt were flipped
     dropped: int   # neither matched; variant excluded
     left_normalized: int = 0  # indels whose pos/ref/alt shifted during left-normalization
+    indels_anchored: int = 0  # MAF '-'-encoded indels rewritten to anchored VCF ref/alt
 
 
 @dataclass
