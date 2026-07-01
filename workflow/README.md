@@ -135,6 +135,23 @@ To create the atlas, run:
 snakemake -j 1
 ```
 
+### Building a subset of studies
+
+By default the workflow builds all studies (`AACR_genie`, `REBC`, `TCGA`). To run
+just a subset — useful for testing a single study end-to-end — pass the `studies`
+config key with a JSON list:
+
+```bash
+snakemake --config studies='["TCGA"]' -j 1
+```
+
+Deselected studies' prep/coverage/samples/validate rules are pruned automatically
+(Snakemake drops any rule whose outputs nothing requests), and the manifest, report,
+and `rule all` targets adjust to the selected set. Study-specific report sections are
+omitted when their study is absent (e.g. no liftover columns without `AACR_genie`, no
+panel-blacklist analysis target). The value may also be given as a comma-separated
+string (`studies=TCGA,REBC`). The default lives commented-out in `config.yaml`.
+
 ## Outputs
 
 All outputs are written to `prepared/` (configurable via `config.yaml`).
