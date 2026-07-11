@@ -3,6 +3,10 @@
 # Override with: snakemake --config base_dir=/absolute/path
 base_dir: "../../.."
 
+# Studies to build (subset of [AACR_genie, REBC, TCGA]).  Default: all.
+# Override per-run: snakemake --config studies='["TCGA"]'
+# studies: ["AACR_genie", "REBC", "TCGA"]
+
 # UCSC liftOver tool and chain file for hg19 → hg38.
 # Relative to base_dir.
 liftover_bin: "tools/liftOver"

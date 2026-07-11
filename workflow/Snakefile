@@ -61,17 +61,57 @@ _MIN_TUMOR_AD  = GF.get("min_tumor_ad", 5)
 _OC_MODULES    = GF.get("oc_modules", {})
 
 # ---------------------------------------------------------------------------
+# Study selection
+# ---------------------------------------------------------------------------
+# STUDY_SPEC is the authoritative per-study registry: every hardcoded per-study
+# fact the selection-aware rules (rule all, cma_manifest, report_main) need is
+# read from here, so a future modularization can extend this dict rather than
+# reintroduce a parallel source of truth.  `config["studies"]` (default: all)
+# selects a subset; deselected studies' rules are pruned by Snakemake once
+# nothing requests their outputs.
+#     snakemake --snakefile workflow/Snakefile --config studies='["TCGA"]' -jN
+ALL_STUDIES = ["AACR_genie", "REBC", "TCGA"]
+STUDIES = config.get("studies", ALL_STUDIES)
+if isinstance(STUDIES, str):                 # tolerate "TCGA" or "TCGA,REBC"
+    STUDIES = [s.strip() for s in STUDIES.split(",") if s.strip()]
+_unknown = set(STUDIES) - set(ALL_STUDIES)
+assert STUDIES and not _unknown, \
+    f"config['studies'] must be a non-empty subset of {ALL_STUDIES}; got {STUDIES}"
+STUDIES = [s for s in ALL_STUDIES if s in set(STUDIES)]   # canonical order, dedup
+STUDY_SPEC = {
+    "AACR_genie": {"dir": "AACR_genie",
+                   "manifest_extra": {"coverage_panel_col": 3, "sample_panel_col": "panel"},
+                   "has_liftover": True,  "extra_manifest_inputs": []},
+    "REBC":       {"dir": "REBC", "manifest_extra": {},
+                   "has_liftover": False, "extra_manifest_inputs": []},
+    "TCGA":       {"dir": "TCGA",
+                   "manifest_extra": {"coverage_panel_col": 3, "sample_panel_col": "panel"},
+                   "has_liftover": False,
+                   "extra_manifest_inputs": [f"{METADATA_DIR}/capture_kits.TCGA.csv"]},
+}
+
+# ---------------------------------------------------------------------------
 # Top-level target
 # ---------------------------------------------------------------------------
+def _all_targets():
+    # Terminal HTML reports.  Everything else (atlas TSV/parquet, per-study
+    # prep/liftover/ref-validation stats, the artifact-filter intermediate
+    # TSVs, etc.) is produced transitively by these, so listing them here only
+    # adds noise to the rule graph.  The panel-blacklist analysis is an
+    # AACR_genie artifact-filter output, so it is only requested when GENIE is
+    # among the selected studies.
+    targets = [
+        f"{OUT}/qc_report.html",       # report_main
+        f"{OUT}/exploration.html",     # exploration notebook
+    ]
+    if "AACR_genie" in STUDIES:
+        targets.append(f"{OUT}/AACR_genie/panel_blacklist_analysis.html")
+    return targets
+
+
 rule all:
-    # Three terminal HTML reports.  Everything else (atlas TSV/parquet,
-    # per-study prep/liftover/ref-validation stats, the artifact-filter
-    # intermediate TSVs, etc.) is produced transitively by these rules,
-    # so listing them here only adds noise to the rule graph.
     input:
-        f"{OUT}/qc_report.html",                       # report_main
-        f"{OUT}/AACR_genie/panel_blacklist_analysis.html",  # artifact filter analysis
-        f"{OUT}/exploration.html",                     # exploration notebook
+        _all_targets(),
 
 
 # ---------------------------------------------------------------------------
@@ -1194,54 +1234,45 @@ rule tcga_prep_stats:
 # Manifest: tie all studies together
 # ===========================================================================
 
+def _cma_manifest_inputs():
+    inputs = []
+    for study in STUDIES:
+        spec = STUDY_SPEC[study]
+        d = spec["dir"]
+        inputs += [
+            f"{OUT}/{d}/mutations.tsv",
+            f"{OUT}/{d}/coverage.bed",
+            f"{OUT}/{d}/samples.tsv",
+        ]
+        inputs += spec["extra_manifest_inputs"]
+    return inputs
+
+
 rule cma_manifest:
-    """Generate the CMA manifest.json pointing at all prepared study files."""
+    """Generate the CMA manifest.json pointing at the selected prepared study files."""
     group: "collate"
     input:
-        # AACR-GENIE
-        f"{OUT}/AACR_genie/mutations.tsv",
-        f"{OUT}/AACR_genie/coverage.bed",
-        f"{OUT}/AACR_genie/samples.tsv",
-        # REBC
-        f"{OUT}/REBC/mutations.tsv",
-        f"{OUT}/REBC/coverage.bed",
-        f"{OUT}/REBC/samples.tsv",
-        # TCGA
-        f"{OUT}/TCGA/mutations.tsv",
-        f"{OUT}/TCGA/coverage.bed",
-        f"{OUT}/TCGA/samples.tsv",
-        f"{METADATA_DIR}/capture_kits.TCGA.csv",
+        _cma_manifest_inputs(),
     output:
         f"{OUT}/manifest.json",
     run:
         import json
+        studies = []
+        for study in STUDIES:
+            spec = STUDY_SPEC[study]
+            d = spec["dir"]
+            entry = {
+                "name": study,
+                "mutations": f"{d}/mutations.tsv",
+                "coverage": f"{d}/coverage.bed",
+                "samples": f"{d}/samples.tsv",
+            }
+            entry.update(spec["manifest_extra"])
+            studies.append(entry)
         manifest = {
             "name": "cancer-mutation-atlas",
             "description": "Multi-study mutation atlas",
-            "studies": [
-                {
-                    "name": "AACR_genie",
-                    "mutations": "AACR_genie/mutations.tsv",
-                    "coverage": "AACR_genie/coverage.bed",
-                    "samples": "AACR_genie/samples.tsv",
-                    "coverage_panel_col": 3,
-                    "sample_panel_col": "panel",
-                },
-                {
-                    "name": "REBC",
-                    "mutations": "REBC/mutations.tsv",
-                    "coverage": "REBC/coverage.bed",
-                    "samples": "REBC/samples.tsv",
-                },
-                {
-                    "name": "TCGA",
-                    "mutations": "TCGA/mutations.tsv",
-                    "coverage": "TCGA/coverage.bed",
-                    "samples": "TCGA/samples.tsv",
-                    "coverage_panel_col": 3,
-                    "sample_panel_col": "panel",
-                },
-            ],
+            "studies": studies,
         }
         with open(output[0], "w") as f:
             json.dump(manifest, f, indent=2)
@@ -1308,34 +1339,47 @@ rule report_atlas_stats:
         " --output {output}"
 
 
+def _study_stat_inputs(filename, studies):
+    return [f"{OUT}/{STUDY_SPEC[s]['dir']}/{filename}" for s in studies]
+
+
 rule report_main:
-    """Generate the HTML QC report from collation dropout stats, atlas stats, and liftover stats."""
+    """Generate the HTML QC report from collation dropout stats, atlas stats, and liftover stats.
+
+    Per-study stats (ref-validation, prep, liftover) are gathered over the
+    selected studies.  Only studies with has_liftover contribute a
+    liftover_stats.json, so that list may be empty (e.g. TCGA-only) — the
+    --liftover-stats flag is then omitted, which cma report handles by
+    rendering no liftover columns.
+    """
     group: "report"
     input:
         dropout_stats=f"{OUT}/collate_dropout.json",
         atlas_stats=f"{OUT}/atlas_stats.json",
-        liftover_genie=f"{OUT}/AACR_genie/liftover_stats.json",
-        ref_val_genie=f"{OUT}/AACR_genie/ref_validation_stats.json",
-        ref_val_rebc=f"{OUT}/REBC/ref_validation_stats.json",
-        ref_val_tcga=f"{OUT}/TCGA/ref_validation_stats.json",
         germline_stats=f"{OUT}/germline_filter_stats.json",
-        prep_genie=f"{OUT}/AACR_genie/prep_stats.json",
-        prep_rebc=f"{OUT}/REBC/prep_stats.json",
-        prep_tcga=f"{OUT}/TCGA/prep_stats.json",
+        ref_val=_study_stat_inputs("ref_validation_stats.json", STUDIES),
+        prep=_study_stat_inputs("prep_stats.json", STUDIES),
+        liftover=_study_stat_inputs(
+            "liftover_stats.json",
+            [s for s in STUDIES if STUDY_SPEC[s]["has_liftover"]],
+        ),
     output:
         f"{OUT}/qc_report.html",
+    params:
+        ref_val_flags=lambda wildcards, input: " ".join(
+            f"--ref-validation-stats {p}" for p in input.ref_val),
+        prep_flags=lambda wildcards, input: " ".join(
+            f"--prep-stats {p}" for p in input.prep),
+        liftover_flags=lambda wildcards, input: " ".join(
+            f"--liftover-stats {p}" for p in input.liftover),
     shell:
         "cma report"
         " --dropout-stats {input.dropout_stats}"
         " --atlas-stats {input.atlas_stats}"
-        " --liftover-stats {input.liftover_genie}"
-        " --ref-validation-stats {input.ref_val_genie}"
-        " --ref-validation-stats {input.ref_val_rebc}"
-        " --ref-validation-stats {input.ref_val_tcga}"
+        " {params.liftover_flags}"
+        " {params.ref_val_flags}"
         " --germline-filter-stats {input.germline_stats}"
-        " --prep-stats {input.prep_genie}"
-        " --prep-stats {input.prep_rebc}"
-        " --prep-stats {input.prep_tcga}"
+        " {params.prep_flags}"
         " --output {output}"
 
 
