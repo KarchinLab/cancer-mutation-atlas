@@ -19,3 +19,12 @@
 - [ ] Add studies 3-5 (additional rule sets + manifest entries)
 - [ ] Decide on coordinate convention and verify hg19/hg38 consistency
   across all studies
+- [ ] **ALCHEMIST — assess the GDC WGS artifact filter (CMA-49).** ALCHEMIST is
+  a GDC study, so it can reuse the shared `gdc_wgs_artifact_filter` config block
+  and `apply_gdc_wgs_artifact_filters` (as REBC does) rather than a new filter.
+  Before wiring an `alchemist_artifact_filter` rule, evaluate whether the REBC
+  thresholds transfer: ALCHEMIST's assay (WGS vs WXS) and matched-normal status
+  change how mismapping/recurrence behave. Validate driver retention and
+  removed-set gene distribution the way CMA-40 did for REBC. See
+  `notes/2026-06-30.md` and the comment in
+  `scripts/gdc_download/ALCHEMIST_run.sh`.

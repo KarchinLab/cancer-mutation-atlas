@@ -81,17 +81,94 @@ rule rebc_mutations:
 
 
 rule rebc_validate_refs:
-    """Validate ref alleles for REBC MuTect2 calls against hg38 FASTA."""
+    """Validate ref alleles for REBC MuTect2 calls against hg38 FASTA.
+
+    Output feeds rebc_artifact_filter, which produces the final mutations.tsv.
+    """
     group: "rebc"
     input:
         tsv=f"{OUT}/REBC/mutations_unvalidated.tsv",
         fasta=REFERENCE_FASTA,
     output:
-        tsv=f"{OUT}/REBC/mutations.tsv",
+        tsv=f"{OUT}/REBC/mutations_refvalidated.tsv",
         stats=f"{OUT}/REBC/ref_validation_stats.json",
     shell:
         "cma validate-refs --input {input.tsv} --fasta {input.fasta}"
         " --output {output.tsv} --stats {output.stats} --study REBC"
+
+
+# --- Artifact filter: GDC WGS three-filter + hotspot rescue ---------------
+
+rule gdc_wgs_repeat_track:
+    """Fetch UCSC hg38 RepeatMasker and reduce to a BED (contig, start, end, class).
+
+    Runtime download (~200 MB source); reduced to the four columns the mismapping
+    filter needs.  Coordinates are 0-based half-open (UCSC/BED convention);
+    standard chromosomes only.  Shared by any GDC-WGS study's artifact filter.
+    """
+    output:
+        f"{OUT}/resources/hg38.rmsk.reduced.bed.gz",
+    params:
+        url=GWAF_RMSK_URL,
+    run:
+        import urllib.request, gzip
+
+        with urllib.request.urlopen(params.url) as r:
+            raw = gzip.decompress(r.read()).decode()
+        with gzip.open(output[0], "wt") as out:
+            for line in raw.splitlines():
+                p = line.split("\t")
+                # UCSC rmsk.txt cols: 5=genoName, 6=genoStart, 7=genoEnd, 11=repClass
+                if len(p) < 12:
+                    continue
+                chrom, start, end, cls = p[5], p[6], p[7], p[11]
+                if chrom in STANDARD_CHROMS:
+                    out.write(f"{chrom}\t{start}\t{end}\t{cls}\n")
+
+
+rule rebc_artifact_filter:
+    """Apply the GDC WGS artifact filter to REBC MuTect2 calls.
+
+    Three filters (mismapping, slippage, unsupported recurrence) plus a hotspot
+    rescue override; see cancer_mutation_atlas.artifact_filter.  Thresholds come
+    from the shared gdc_wgs_artifact_filter config block.  Produces the final
+    REBC mutations.tsv (collate input) and a stats JSON.
+    """
+    group: "rebc"
+    input:
+        tsv=f"{OUT}/REBC/mutations_refvalidated.tsv",
+        repeat_track=f"{OUT}/resources/hg38.rmsk.reduced.bed.gz",
+        hotspots=f"{OUT}/resources/cancer_hotspots.tsv",
+        samples=f"{OUT}/REBC/samples.tsv",
+    output:
+        tsv=f"{OUT}/REBC/mutations.tsv",
+        stats=f"{OUT}/REBC/artifact_filter_stats.json",
+    run:
+        import json
+        from pathlib import Path
+
+        from cancer_mutation_atlas.artifact_filter import (
+            GDC_WGS_MUTATION_COLUMNS,
+            apply_gdc_wgs_artifact_filters,
+            load_repeat_intervals,
+        )
+        from cancer_mutation_atlas.germline import load_cancer_hotspots
+
+        muts = pd.read_csv(input.tsv, sep="\t", dtype={"contig": str})
+        n_samples = int(pd.read_csv(input.samples, sep="\t")["sample"].nunique())
+
+        filtered, stats = apply_gdc_wgs_artifact_filters(
+            muts,
+            **GDC_WGS_MUTATION_COLUMNS,
+            **GWAF_KWARGS,
+            hotspots=load_cancer_hotspots(Path(input.hotspots)),
+            repeat_intervals=load_repeat_intervals(input.repeat_track),
+            total_samples=n_samples,
+        )
+        filtered.to_csv(output.tsv, sep="\t", index=False)
+        with open(output.stats, "w") as fh:
+            json.dump(stats.to_dict(), fh, indent=2)
+            fh.write("\n")
 
 
 # --- Samples: derive from metadata ----------------------------------------
@@ -128,6 +205,7 @@ rule rebc_prep_stats:
         metadata_mutect2=f"{METADATA_DIR}/mutect2.rawsnv.REBC.csv",
         vcf_drop_counts=f"{OUT}/REBC/mutations_vcf_drop_counts.json",
         ref_validation=f"{OUT}/REBC/ref_validation_stats.json",
+        artifact_stats=f"{OUT}/REBC/artifact_filter_stats.json",
         mutations_out=f"{OUT}/REBC/mutations.tsv",
         samples_out=f"{OUT}/REBC/samples.tsv",
     output:
@@ -147,16 +225,28 @@ rule rebc_prep_stats:
         samples_df = pd.read_csv(input.samples_out, sep="\t")
 
         ref_dropped = json.load(open(input.ref_validation)).get("dropped", 0)
+        art = json.load(open(input.artifact_stats))
+        artifact_drops = {
+            "artifact_mismapping": art.get("rows_removed_mismapping", 0),
+            "artifact_slippage": art.get("rows_removed_slippage", 0),
+            "artifact_unsupported_recurrence": art.get(
+                "rows_removed_unsupported_recurrence", 0
+            ),
+        }
+        artifact_dropped_total = sum(artifact_drops.values())
 
         # input_mutation_records = passed variants + all VCF-level drops + the
-        # ref-mismatch drops from validate-refs (output_records is post-validation).
+        # ref-mismatch drops from validate-refs + the artifact-filter drops
+        # (output_records is post-artifact-filter, the final mutations.tsv).
         # The non-MuTect2 file rows in all_df are file metadata, not variant records;
         # those files are never opened, so they don't contribute to mutation-record
         # accounting.  The samples whose only files were non-MuTect2 are tracked
         # under dropped_samples instead.
         output_records = len(mutations_df)
         vcf_dropped_total = sum(vcf_drops.values())
-        input_records = output_records + vcf_dropped_total + ref_dropped
+        input_records = (
+            output_records + vcf_dropped_total + ref_dropped + artifact_dropped_total
+        )
 
         # Samples: unique submitter_ids in all metadata vs. those with a MuTect2 VCF
         input_samples = all_df["submitter_id"].nunique()
@@ -167,6 +257,9 @@ rule rebc_prep_stats:
         dropped_mutation_records = {k: v for k, v in vcf_drops.items() if v > 0}
         if ref_dropped:
             dropped_mutation_records["ref_allele_mismatch"] = ref_dropped
+        for reason, n in artifact_drops.items():
+            if n:
+                dropped_mutation_records[reason] = n
         dropped_samples = {}
         if excluded_samples:
             dropped_samples["not_mutect2_data_type"] = excluded_samples
@@ -195,7 +288,7 @@ rule rebc_coverage:
         import urllib.request, gzip
         from collections import defaultdict
 
-        STANDARD = {f"chr{i}" for i in range(1, 23)} | {"chrX", "chrY"}
+        STANDARD = STANDARD_CHROMS
 
         def chrom_key(c):
             n = c[3:]  # strip "chr"

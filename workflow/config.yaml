@@ -61,6 +61,46 @@ genie_artifact_filter:
 
 
 # ---------------------------------------------------------------------------
+# GDC WGS artifact filtering (MuTect2 call sets: REBC today, other GDC studies
+# such as ALCHEMIST can reuse this same block)
+# ---------------------------------------------------------------------------
+# Thesis: a GDC-WGS artifact is a false call driven by sequence context — it
+# recurs because the *context* recurs (mismapping in repeats, polymerase
+# slippage) or it recurs at the detection floor without ever being clonal.
+# Three filters remove such calls; a hotspot allele is never removed.
+#     keep = hotspot OR NOT(mismapping OR slippage OR unsupported_recurrence)
+gdc_wgs_artifact_filter:
+  # 1. Mismapping: calls overlapping repeat / low-mappability sequence.
+  mismapping:
+    # UCSC hg38 RepeatMasker track.  The gdc_wgs_repeat_track rule fetches this
+    # (~200 MB) at run time and reduces it to a BED (contig, start, end, class)
+    # under prepared/resources/.  Conservative classes (Simple_repeat,
+    # Low_complexity, Satellite) flag standalone; transposable-element classes
+    # flag only when the site is also recurrent.  Override to pin a mirror.
+    rmsk_url: "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/rmsk.txt.gz"
+
+  # 2. Slippage: indels in a homopolymer / tandem-repeat / AT-rich context.
+  #    SNVs and clean (DSB) deletions are always kept.  Defaults match the
+  #    CMA-40 audit; override only if re-validated against the 27-site list.
+  slippage:
+    at_rich_frac: 0.75      # >= this fraction A/T counts as AT-rich low-complexity
+    max_repeat_unit: 4      # largest tandem-repeat unit length checked
+
+  # 3. Unsupported recurrence: a site recurs across samples yet is clonal in
+  #    none of them.  Evaluated only on already-recurrent sites (never a
+  #    cohort-wide clonality floor).
+  unsupported_recurrence:
+    min_recurrence_frac: 0.05   # recurs in >5% of cases ...
+    max_clonal_frac:     0.25   # ... yet clonal in <25% of its carriers
+    clonal_vaf:          0.20   # a carrier is "clonal" at VAF >= 0.20
+    min_carriers:        10     # need this many depth-bearing carriers to judge
+
+  # Hotspot rescue (override, applied last): the exact (chrom, pos, ref, alt) is
+  # kept regardless of the filters.  Reuses the germline filter's Cancer Hotspots
+  # resource (germline_filter.cancer_hotspots_xls); no separate path needed.
+
+
+# ---------------------------------------------------------------------------
 # Germline filtering
 # ---------------------------------------------------------------------------
 germline_filter:

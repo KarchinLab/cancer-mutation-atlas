@@ -7,11 +7,17 @@ from typing import TypedDict
 import pandas as pd
 
 from cancer_mutation_atlas.artifact_filter import (
+    GDC_WGS_MUTATION_COLUMNS,
+    apply_gdc_wgs_artifact_filters,
     compute_panel_freq_stats,
+    load_repeat_intervals,
+    mismapping_filter,
     panel_blacklist_filter,
     panel_dropout_mask,
     select_blacklisted_panels,
     select_site_blacklist,
+    slippage_indel_filter,
+    unsupported_recurrence_filter,
 )
 
 
@@ -30,6 +36,16 @@ class _BlacklistCols(TypedDict):
     ref_col: str
     alt_col: str
     panel_col: str
+
+
+class _GdcCols(TypedDict):
+    contig_col: str
+    pos_col: str
+    ref_col: str
+    alt_col: str
+    sample_col: str
+    alt_depth_col: str
+    total_depth_col: str
 
 
 # ---------------------------------------------------------------------------
@@ -525,3 +541,287 @@ class TestBlacklistConcatIntegration:
         union = pd.concat([empty, empty], ignore_index=True)
         keep = panel_blacklist_filter(self._maf(), **BL_COLS, blacklist_df=union)
         assert keep.all()
+
+
+# ===========================================================================
+# GDC WGS artifact filter
+# ===========================================================================
+
+# BRAF V600E — the CMA-40 real-driver control that must never be filtered.
+BRAF_V600E = ("chr7", 140753336, "A", "T")
+
+
+class TestSlippageIndelFilter:
+    def test_snv_and_clean_indel_kept(self):
+        df = _maf([
+            {"ref": "A", "alt": "T"},       # SNV
+            {"ref": "AC", "alt": "GT"},     # MNV (length-preserving)
+            {"ref": "A", "alt": "ACGTG"},   # clean non-repetitive insertion
+            {"ref": "ACGTACGA", "alt": "A"},  # clean deletion (DSB signature spared)
+        ])
+        keep = slippage_indel_filter(df, ref_col="ref", alt_col="alt")
+        assert keep.tolist() == [True, True, True, True]
+
+    def test_slippage_contexts_removed(self):
+        df = _maf([
+            {"ref": "A", "alt": "AAAAA"},    # homopolymer insertion
+            {"ref": "ACAC", "alt": "A"},     # 2-bp tandem-repeat deletion
+            {"ref": "A", "alt": "ATATAT"},   # AT-rich insertion
+        ])
+        keep = slippage_indel_filter(df, ref_col="ref", alt_col="alt")
+        assert keep.tolist() == [False, False, False]
+
+    def test_maf_dash_encoding_handled(self):
+        df = _maf([
+            {"ref": "-", "alt": "TTTT"},     # homopolymer insertion, MAF style
+            {"ref": "-", "alt": "G"},        # single clean base insertion
+        ])
+        keep = slippage_indel_filter(df, ref_col="ref", alt_col="alt")
+        assert keep.tolist() == [False, True]
+
+    def test_empty(self):
+        df = pd.DataFrame(columns=["ref", "alt"])
+        assert slippage_indel_filter(df, ref_col="ref", alt_col="alt").empty
+
+
+class TestMismappingFilter:
+    # chr1: conservative repeat [100, 200); transposable-element repeat [300, 400)
+    REPEATS = {"chr1": [(100, 200, True), (300, 400, False)]}
+
+    def _df(self):
+        return _maf([
+            {"chrom": "chr1", "pos": 150},   # inside conservative
+            {"chrom": "chr1", "pos": 350},   # inside TE
+            {"chrom": "chr1", "pos": 500},   # outside any repeat
+            {"chrom": "chr2", "pos": 150},   # different contig, no track
+        ])
+
+    def test_conservative_flags_standalone_te_needs_recurrence(self):
+        keep = mismapping_filter(
+            self._df(), contig_col="chrom", pos_col="pos",
+            repeat_intervals=self.REPEATS,
+        )
+        # conservative dropped; TE kept (not recurrent); outside kept
+        assert keep.tolist() == [False, True, True, True]
+
+    def test_te_flagged_when_recurrent(self):
+        keep = mismapping_filter(
+            self._df(), contig_col="chrom", pos_col="pos",
+            repeat_intervals=self.REPEATS, recurrent_sites={("chr1", 350)},
+        )
+        assert keep.tolist() == [False, False, True, True]
+
+    def test_interval_boundaries_half_open(self):
+        # BED [100,200) 0-based == 1-based positions 101..200 inclusive.
+        df = _maf([
+            {"chrom": "chr1", "pos": 100},   # 0-based 99 -> outside
+            {"chrom": "chr1", "pos": 101},   # 0-based 100 -> inside
+            {"chrom": "chr1", "pos": 200},   # 0-based 199 -> inside
+            {"chrom": "chr1", "pos": 201},   # 0-based 200 -> outside
+        ])
+        keep = mismapping_filter(
+            df, contig_col="chrom", pos_col="pos", repeat_intervals=self.REPEATS,
+        )
+        assert keep.tolist() == [True, False, False, True]
+
+    def test_nested_overlapping_intervals(self):
+        repeats = {"chr1": [(100, 500, True), (150, 200, True)]}
+        df = _maf([{"chrom": "chr1", "pos": 450}])  # only covered by the outer one
+        keep = mismapping_filter(
+            df, contig_col="chrom", pos_col="pos", repeat_intervals=repeats,
+        )
+        assert keep.tolist() == [False]
+
+
+class TestUnsupportedRecurrenceFilter:
+    UR_COLS: _GdcCols = {
+        "contig_col": "chrom", "pos_col": "pos", "ref_col": "ref",
+        "alt_col": "alt", "sample_col": "sample",
+        "alt_depth_col": "ad", "total_depth_col": "dp",
+    }
+
+    def _cohort(self, site_rows):
+        """site_rows + 60 singleton padding samples -> 100-sample cohort."""
+        rows = list(site_rows)
+        for i in range(60):
+            rows.append({"chrom": "chr9", "pos": i, "ref": "A", "alt": "C",
+                         "sample": f"pad{i}", "ad": 10, "dp": 40})
+        return _maf(rows)
+
+    def test_recurrent_nonclonal_removed(self):
+        # 20/100 carriers, VAF 0.05 (non-clonal) -> unsupported
+        rows = [{"chrom": "chr2", "pos": 10, "ref": "C", "alt": "G",
+                 "sample": f"s{i}", "ad": 3, "dp": 60} for i in range(20)]
+        keep = unsupported_recurrence_filter(
+            self._cohort(rows), **self.UR_COLS, total_samples=100, min_carriers=10,
+        )
+        df = self._cohort(rows)
+        assert not keep[df["chrom"] == "chr2"].any()
+
+    def test_recurrent_clonal_kept(self):
+        # 20/100 carriers, VAF 0.5 (clonal) -> supported, kept (BRAF-like)
+        rows = [{"chrom": "chr7", "pos": 140753336, "ref": "A", "alt": "T",
+                 "sample": f"s{i}", "ad": 30, "dp": 60} for i in range(20)]
+        df = self._cohort(rows)
+        keep = unsupported_recurrence_filter(
+            df, **self.UR_COLS, total_samples=100, min_carriers=10,
+        )
+        assert keep[df["chrom"] == "chr7"].all()
+
+    def test_rare_site_never_flagged(self):
+        # 3/100 carriers, non-clonal -> below recurrence threshold, kept
+        rows = [{"chrom": "chr3", "pos": 20, "ref": "C", "alt": "G",
+                 "sample": f"s{i}", "ad": 2, "dp": 60} for i in range(3)]
+        df = self._cohort(rows)
+        keep = unsupported_recurrence_filter(
+            df, **self.UR_COLS, total_samples=100, min_carriers=10,
+        )
+        assert keep[df["chrom"] == "chr3"].all()
+
+    def test_too_few_depthbearing_carriers_kept(self):
+        # 20 carriers but only 4 have depth -> not judgeable, kept
+        rows = []
+        for i in range(20):
+            depth = {"ad": 3, "dp": 60} if i < 4 else {"ad": "", "dp": ""}
+            rows.append({"chrom": "chr4", "pos": 30, "ref": "C", "alt": "G",
+                         "sample": f"s{i}", **depth})
+        df = self._cohort(rows)
+        keep = unsupported_recurrence_filter(
+            df, **self.UR_COLS, total_samples=100, min_carriers=10,
+        )
+        assert keep[df["chrom"] == "chr4"].all()
+
+
+class TestApplyGdcWgsArtifactFilters:
+    COLS: _GdcCols = {
+        "contig_col": "chrom", "pos_col": "pos", "ref_col": "ref",
+        "alt_col": "alt", "sample_col": "sample",
+        "alt_depth_col": "ad", "total_depth_col": "dp",
+    }
+
+    def _cohort(self):
+        """A 100-sample cohort with one artifact per mechanism + BRAF driver."""
+        rows = []
+        # BRAF V600E: recurrent AND clonal -> real, must be kept.
+        for i in range(20):
+            rows.append({"chrom": "chr7", "pos": 140753336, "ref": "A", "alt": "T",
+                         "sample": f"s{i}", "ad": 30, "dp": 60})
+        # Slippage homopolymer indel, a handful of carriers.
+        for i in range(6):
+            rows.append({"chrom": "chr5", "pos": 55, "ref": "A", "alt": "AAAAA",
+                         "sample": f"s{i}", "ad": 4, "dp": 60})
+        # Unsupported recurrence: recurrent SNV, never clonal.
+        for i in range(20):
+            rows.append({"chrom": "chr2", "pos": 10, "ref": "C", "alt": "G",
+                         "sample": f"s{i}", "ad": 3, "dp": 60})
+        # Padding singletons to reach a 100-sample cohort.
+        for i in range(60):
+            rows.append({"chrom": "chr9", "pos": i, "ref": "A", "alt": "C",
+                         "sample": f"pad{i}", "ad": 10, "dp": 40})
+        return _maf(rows)
+
+    def test_braf_retained_and_artifacts_removed(self):
+        df = self._cohort()
+        hotspots = frozenset({BRAF_V600E})
+        out, stats = apply_gdc_wgs_artifact_filters(
+            df, **self.COLS, hotspots=hotspots, total_samples=100, min_carriers=10,
+        )
+        assert (out["chrom"] == "chr7").any()          # BRAF kept
+        assert not (out["chrom"] == "chr2").any()       # unsupported recurrence gone
+        assert not (out["chrom"] == "chr5").any()       # slippage gone
+        assert stats.rows_removed_slippage == 6
+        assert stats.rows_removed_unsupported_recurrence == 20
+        # Counts are exclusive and sum to the drop.
+        total_removed = (stats.rows_removed_mismapping
+                         + stats.rows_removed_slippage
+                         + stats.rows_removed_unsupported_recurrence)
+        assert stats.rows_kept + total_removed == stats.total_rows
+
+    def test_hotspot_rescue_beats_every_filter(self):
+        # A hotspot allele that is simultaneously slippage, mismapping, and an
+        # unsupported-recurrence site must still be retained.
+        rows = [{"chrom": "chr1", "pos": 150, "ref": "A", "alt": "AAAAA",
+                 "sample": f"s{i}", "ad": 3, "dp": 60} for i in range(20)]
+        for i in range(80):
+            rows.append({"chrom": "chr9", "pos": i, "ref": "A", "alt": "C",
+                         "sample": f"pad{i}", "ad": 10, "dp": 40})
+        df = _maf(rows)
+        hotspots = frozenset({("chr1", 150, "A", "AAAAA")})
+        repeats = {"chr1": [(100, 200, True)]}
+        out, stats = apply_gdc_wgs_artifact_filters(
+            df, **self.COLS, hotspots=hotspots, repeat_intervals=repeats,
+            total_samples=100, min_carriers=10,
+        )
+        assert (out["chrom"] == "chr1").all() is not False
+        assert (out["chrom"] == "chr1").sum() == 20   # all carriers rescued
+        assert stats.rows_rescued_hotspot == 20
+        assert stats.rows_removed_slippage == 0        # rescued, not charged
+
+    def test_braf_rescued_even_if_flagged(self):
+        # Force BRAF into an unsupported-recurrence pattern (non-clonal) and
+        # confirm the hotspot override still keeps it.
+        rows = [{"chrom": "chr7", "pos": 140753336, "ref": "A", "alt": "T",
+                 "sample": f"s{i}", "ad": 3, "dp": 60} for i in range(20)]
+        for i in range(80):
+            rows.append({"chrom": "chr9", "pos": i, "ref": "A", "alt": "C",
+                         "sample": f"pad{i}", "ad": 10, "dp": 40})
+        df = _maf(rows)
+        out, stats = apply_gdc_wgs_artifact_filters(
+            df, **self.COLS, hotspots=frozenset({BRAF_V600E}),
+            total_samples=100, min_carriers=10,
+        )
+        assert (out["chrom"] == "chr7").sum() == 20
+        assert stats.rows_rescued_hotspot == 20
+
+    def test_empty_input(self):
+        df = pd.DataFrame(
+            columns=["chrom", "pos", "ref", "alt", "sample", "ad", "dp"]
+        )
+        out, stats = apply_gdc_wgs_artifact_filters(
+            df, **self.COLS, hotspots=frozenset(),
+        )
+        assert out.empty
+        assert stats.total_rows == 0
+        assert stats.rows_kept == 0
+
+
+class TestLoadRepeatIntervals:
+    def test_parses_classes_and_conservativeness(self, tmp_path):
+        bed = tmp_path / "rmsk.reduced.bed"
+        bed.write_text(
+            "chr1\t100\t200\tSimple_repeat\n"      # conservative
+            "chr1\t300\t400\tLINE\n"                # transposable element
+            "chr2\t50\t60\tLow_complexity\n"        # conservative
+        )
+        intervals = load_repeat_intervals(bed)
+        assert intervals["chr1"] == [(100, 200, True), (300, 400, False)]
+        assert intervals["chr2"] == [(50, 60, True)]
+
+    def test_gzip_and_blank_lines(self, tmp_path):
+        import gzip
+
+        bed = tmp_path / "rmsk.reduced.bed.gz"
+        with gzip.open(bed, "wt") as fh:
+            fh.write("chr1\t10\t20\tSatellite\n\n")   # trailing blank line ignored
+        intervals = load_repeat_intervals(bed)
+        assert intervals == {"chr1": [(10, 20, True)]}
+
+    def test_output_feeds_mismapping_filter(self, tmp_path):
+        # The loader's output is exactly the mismapping_filter interval format.
+        bed = tmp_path / "r.bed"
+        bed.write_text("chr1\t100\t200\tSimple_repeat\n")
+        df = _maf([{"chrom": "chr1", "pos": 150}, {"chrom": "chr1", "pos": 500}])
+        keep = mismapping_filter(
+            df, contig_col="chrom", pos_col="pos",
+            repeat_intervals=load_repeat_intervals(bed),
+        )
+        assert keep.tolist() == [False, True]
+
+
+def test_gdc_wgs_mutation_columns_match_apply_signature():
+    # The shared column constant must be splattable into the apply wrapper.
+    import inspect
+
+    params = inspect.signature(apply_gdc_wgs_artifact_filters).parameters
+    for key in GDC_WGS_MUTATION_COLUMNS:
+        assert key in params
