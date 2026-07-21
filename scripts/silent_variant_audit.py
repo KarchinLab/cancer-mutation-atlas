@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Detect call sets that filter out silent (synonymous) variants — CMA-43.
+"""Detect call sets that filter out silent (synonymous) variants -- CMA-43.
 
-A diagnostic tool, not a production filter.  Niki Schultz reported that MSK-IMPACT
-variant reporting may skip silent variants that do not change the protein.  If a
+A diagnostic tool, not a production filter.  MSK-IMPACT was reported to skip
+silent variants that do not change the protein.  If a
 call set drops silent variants, prevalence for a silent variant is understated and
 its coverage denominator must later exclude that study's samples (the downstream
-CMA-43 fix — NOT done here; this script only produces the per-panel verdict + flag
+CMA-43 fix -- NOT done here; this script only produces the per-panel verdict + flag
 list that drives it).
 
 The signal
 ----------
 For coding SNVs, an unfiltered call set carries a substantial, predictable
-synonymous ("Silent") share — empirically ~20-30% even under driver selection.
+synonymous ("Silent") share -- empirically ~20-30% even under driver selection.
 A call set that drops silent variants shows that share at or near 0%.  So the
 diagnostic reduces to: per call set, what fraction of its distinct coding SNVs
 are synonymous?
@@ -22,12 +22,12 @@ data_clinical_sample.txt), isolating MSK-IMPACT (341/410/468) from other centers
 
 Two phases
 ----------
-Phase A — study-native classification (no OpenCravat).  MAF-based studies carry
+Phase A -- study-native classification (no OpenCravat).  MAF-based studies carry
     Variant_Classification; cross-tabulate it x panel.  Silent <=>
     Variant_Classification == "Silent"; denominator = SNV-capable coding classes
     (CODING_SNV_CLASSES).  Panels whose MAF lacks the column are NEEDS_ANNOTATION.
 
-Phase B — uniform OpenCravat re-annotation + panel-matched baseline + test.
+Phase B -- uniform OpenCravat re-annotation + panel-matched baseline + test.
     Re-derive coding consequence for every distinct SNV via OC's base gene-mapper
     (the sqlite `variant` table's base__so / base__coding columns), so VCF studies
     (REBC) and any NEEDS_ANNOTATION panel are measured the same way and each
@@ -37,14 +37,14 @@ Phase B — uniform OpenCravat re-annotation + panel-matched baseline + test.
 
 Usage
 -----
-    # Phase A only — GENIE per-panel audit from MAF + clinical sample sheet
+    # Phase A only -- GENIE per-panel audit from MAF + clinical sample sheet
     uv run python scripts/silent_variant_audit.py \
         --genie-maf      <base>/data/AACR_genie/data_mutations_extended.txt \
         --genie-clinical <base>/data/AACR_genie/data_clinical_sample.txt \
         --out silent_audit.tsv --flags silent_filtered_panels.tsv \
         --json silent_variant_stats.json          # standardized QC artifact
 
-    # Phase B — hg38 studies (TCGA + REBC) with OpenCravat + a TCGA baseline.
+    # Phase B -- hg38 studies (TCGA + REBC) with OpenCravat + a TCGA baseline.
     # TCGA MAFs are one-per-case; pass them all (distinct-variant dedup handles
     # aliquot overlap).  Provide --oc-bin to run OC, or --oc-sqlite to reuse a run.
     uv run python scripts/silent_variant_audit.py \
@@ -54,10 +54,10 @@ Usage
         --baseline-study TCGA \
         --out silent_audit.tsv --flags silent_filtered_panels.tsv
 
-IMPORTANT — coordinate genome.  GENIE is hg19 (lifted to hg38 later in the
+IMPORTANT -- coordinate genome.  GENIE is hg19 (lifted to hg38 later in the
 workflow); TCGA and REBC are hg38 native.  `oc run -l` takes a single genome, so
 do NOT mix GENIE with TCGA/REBC in one OC run.  GENIE carries Variant_Classification
-already, so run it Phase-A (native, no OC, no coordinates) — that is the direct
+already, so run it Phase-A (native, no OC, no coordinates) -- that is the direct
 answer to the MSK-IMPACT question.  Use OC only for REBC (no consequence column)
 with TCGA as the hg38 baseline.  To also put GENIE on the OC footing, run it alone
 with --oc-genome hg19.
@@ -142,7 +142,7 @@ def norm_chrom(chrom: str) -> str:
 class PanelCounts:
     """Distinct-variant tallies for one panel.
 
-    Variants are counted once per (contig, pos, ref, alt) site — a driver
+    Variants are counted once per (contig, pos, ref, alt) site -- a driver
     reported by many samples is a single data point about the panel's reporting
     policy, so recurrent sites do not dominate the ratio.  For SNVs we retain the
     native Variant_Classification (Phase A + OC concordance in Phase B); non-SNVs
@@ -260,7 +260,7 @@ def tabulate_maf(
     """Stream one or more MAFs, accumulating per-panel distinct-variant counts.
 
     Multiple paths are pooled (TCGA stores one masked MAF per case under
-    ``data/TCGA/<file_id>/<file_name>``; pass them all — distinct-variant dedup
+    ``data/TCGA/<file_id>/<file_name>``; pass them all -- distinct-variant dedup
     makes aliquot overlap harmless).  ``sample_panel`` maps Tumor_Sample_Barcode
     -> panel; when None every row is assigned ``default_panel`` (single-panel
     studies such as TCGA).  Returns the per-panel counts and whether any MAF
@@ -489,7 +489,7 @@ def main() -> None:
     ap.add_argument("--oc-run-dir", default="oc_run", help="dir for the OC run")
     ap.add_argument("--oc-genome", default="hg38",
                     help="liftover genome for `oc run -l` (hg38 for TCGA/REBC; "
-                    "hg19 for a GENIE-only run — do NOT mix genomes in one run)")
+                    "hg19 for a GENIE-only run -- do NOT mix genomes in one run)")
     ap.add_argument("--oc-sqlite", help="reuse an existing OC sqlite (skip running)")
     ap.add_argument("--oc-input-out", help="where to write the OC input TSV "
                     "(default: alongside --out)")
