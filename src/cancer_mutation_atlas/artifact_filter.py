@@ -12,13 +12,39 @@ Intended usage in a Snakemake rule (or CLI sub-command) added per dataset:
         high_vaf_filter,
         ArtifactFilterStats,
     )
+
+GDC WGS artifact filter
+-----------------------
+A GDC-WGS MuTect2 artifact is a *false call driven by sequence context*: it
+recurs across samples because the *context* recurs (repeat/low-mappability or
+polymerase slippage), or it recurs at the detection floor without ever being
+clonal in a single sample.  Real mutations don't do this.  That thesis yields
+three filters plus one rescue override, composed by
+``apply_gdc_wgs_artifact_filters``:
+
+    1. mismapping_filter            — call sits in repeat / low-mappability
+                                      sequence where reads misalign.
+    2. slippage_indel_filter        — indel sits in a slippage-prone context
+                                      (homopolymer / tandem-repeat / AT-rich).
+    3. unsupported_recurrence_filter — the site recurs across many samples yet
+                                      is clonal in none of them (one property of
+                                      the carrier distribution, not two filters).
+
+    keep = hotspot OR NOT(mismapping OR slippage OR unsupported_recurrence)
+
+Hotspot rescue is an *override, not a fourth filter*: it is applied last, so no
+threshold can ever remove a known driver (e.g. BRAF V600E).
 """
 
 from __future__ import annotations
 
+import bisect
+import gzip
 import math
-from collections.abc import Iterable
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import cast
 
 import pandas as pd
@@ -629,3 +655,506 @@ def panel_blacklist_filter(
     panel_flagged = cast(pd.Series, panel_merged["_pflag"].notna())
 
     return ~(global_flagged | panel_flagged)
+
+
+# ===========================================================================
+# GDC WGS artifact filter
+#
+# Three filters + a hotspot-rescue override for GDC-WGS MuTect2 call sets
+# (REBC today; other GDC studies such as ALCHEMIST can reuse the same code and
+# config block).  See the module docstring for the thesis and combine rule.
+# ===========================================================================
+
+# (chrom, pos_1based, ref, alt)
+_HotspotKey = tuple[str, int, str, str]
+
+# RepeatMasker classes that flag a call *standalone* (most reliable — these are
+# tandem / low-complexity sequence where short-read calls are rarely real).
+# All other repeat classes (LINE/SINE/LTR/DNA/...) only flag when the site is
+# also recurrent, per the CMA-40 audit.
+CONSERVATIVE_REPEAT_CLASSES = frozenset({"Simple_repeat", "Low_complexity", "Satellite"})
+
+# Column names of the CMA mutations.tsv schema shared by every GDC-WGS study
+# (see cancer_mutation_atlas.vcf.vcfs_to_mutations).  Splat into
+# ``apply_gdc_wgs_artifact_filters`` so each study's workflow rule need not
+# repeat the locus/sample/depth column wiring.
+GDC_WGS_MUTATION_COLUMNS: dict[str, str] = {
+    "contig_col": "contig",
+    "pos_col": "start",
+    "ref_col": "ref",
+    "alt_col": "alt",
+    "sample_col": "sample",
+    "alt_depth_col": "alt_depth",
+    "total_depth_col": "total_depth",
+}
+
+
+def load_repeat_intervals(
+    path: str | Path,
+) -> dict[str, list[tuple[int, int, bool]]]:
+    """Load a reduced RepeatMasker BED into the mismapping filter's interval map.
+
+    The BED has four tab-separated columns — contig, start, end, class — with
+    0-based half-open coordinates, as produced by the ``gdc_wgs_repeat_track``
+    workflow rule.  Returns ``{contig: [(start, end, is_conservative), ...]}``,
+    where ``is_conservative`` marks the classes in ``CONSERVATIVE_REPEAT_CLASSES``.
+    Plain and gzipped (``.gz``) files are both accepted.  Shared by every
+    GDC-WGS study's artifact-filter rule so the parsing lives in one place.
+    """
+    opener = gzip.open if str(path).endswith(".gz") else open
+    intervals: dict[str, list[tuple[int, int, bool]]] = defaultdict(list)
+    with opener(path, "rt") as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            contig, start, end, cls = line.rstrip("\n").split("\t")
+            intervals[contig].append(
+                (int(start), int(end), cls in CONSERVATIVE_REPEAT_CLASSES)
+            )
+    return dict(intervals)
+
+
+@dataclass
+class GdcWgsArtifactFilterStats:
+    """Summary statistics produced by ``apply_gdc_wgs_artifact_filters``.
+
+    Removed-row counts are *exclusive* and charged in filter order
+    (mismapping → slippage → unsupported recurrence), so the three
+    ``rows_removed_*`` fields sum to the total number of dropped rows.
+    """
+
+    total_rows: int = 0
+    rows_removed_mismapping: int = 0
+    rows_removed_slippage: int = 0
+    rows_removed_unsupported_recurrence: int = 0
+    rows_rescued_hotspot: int = 0
+    rows_kept: int = 0
+    thresholds: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return {
+            "total_rows": self.total_rows,
+            "rows_removed_mismapping": self.rows_removed_mismapping,
+            "rows_removed_slippage": self.rows_removed_slippage,
+            "rows_removed_unsupported_recurrence": self.rows_removed_unsupported_recurrence,
+            "rows_rescued_hotspot": self.rows_rescued_hotspot,
+            "rows_kept": self.rows_kept,
+            "thresholds": self.thresholds,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Filter 1: Mismapping (repeat / low-mappability overlap)
+# ---------------------------------------------------------------------------
+
+def _covered(starts: list[int], ends: list[int], coord: int) -> bool:
+    """True if a 0-based *coord* falls in any half-open ``[start, end)`` interval.
+
+    ``starts`` and ``ends`` are the interval bounds sorted independently.  A
+    coordinate is covered iff more intervals have started at/before it than have
+    ended at/before it (the classic sweep-count trick; correct for overlapping
+    and nested intervals).
+    """
+    n_started = bisect.bisect_right(starts, coord)
+    if n_started == 0:
+        return False
+    n_ended = bisect.bisect_right(ends, coord)
+    return n_started > n_ended
+
+
+def mismapping_filter(
+    df: pd.DataFrame,
+    *,
+    contig_col: str,
+    pos_col: str,
+    repeat_intervals: Mapping[str, Sequence[tuple[int, int, bool]]],
+    recurrent_sites: Iterable[tuple[str, int]] | None = None,
+) -> pd.Series:
+    """Return a keep-mask: False for calls in repeat / low-mappability sequence.
+
+    Reads misalign in repetitive sequence, producing recurrent false calls whose
+    position tracks the *sequence context*, not a real mutation.
+
+    Parameters
+    ----------
+    df:
+        One row per (variant, sample) observation.
+    contig_col, pos_col:
+        Column names identifying the variant locus (position is 1-based).
+    repeat_intervals:
+        Mapping of contig -> sequence of ``(start, end, is_conservative)`` tuples
+        with **0-based half-open** coordinates (RepeatMasker / BED convention).
+        ``is_conservative`` marks the reliable tandem/low-complexity classes
+        (see ``CONSERVATIVE_REPEAT_CLASSES``) that flag standalone; all other
+        classes only flag when the site is also recurrent.
+    recurrent_sites:
+        Optional iterable of ``(contig, pos)`` sites deemed recurrent.  Required
+        for the non-conservative (transposable-element) classes to flag; when
+        None, only conservative overlaps flag.
+
+    Returns
+    -------
+    pd.Series of bool, same index as *df*.  True = keep.
+    """
+    if df.empty:
+        return pd.Series(True, index=df.index)
+
+    # Build sorted start/end arrays per contig, split by class reliability.
+    cons: dict[str, tuple[list[int], list[int]]] = {}
+    other: dict[str, tuple[list[int], list[int]]] = {}
+    for contig, ivals in repeat_intervals.items():
+        c_s, c_e, o_s, o_e = [], [], [], []
+        for start, end, is_cons in ivals:
+            if is_cons:
+                c_s.append(start)
+                c_e.append(end)
+            else:
+                o_s.append(start)
+                o_e.append(end)
+        cons[contig] = (sorted(c_s), sorted(c_e))
+        other[contig] = (sorted(o_s), sorted(o_e))
+
+    recurrent = set(recurrent_sites) if recurrent_sites is not None else set()
+
+    def _flagged(contig: str, pos: int) -> bool:
+        coord = pos - 1  # 1-based variant position -> 0-based coordinate
+        c_s, c_e = cons.get(contig, ([], []))
+        if _covered(c_s, c_e, coord):
+            return True
+        if (contig, pos) in recurrent:
+            o_s, o_e = other.get(contig, ([], []))
+            if _covered(o_s, o_e, coord):
+                return True
+        return False
+
+    flagged = [
+        _flagged(str(c), int(p))
+        for c, p in zip(df[contig_col], df[pos_col])
+    ]
+    return pd.Series([not f for f in flagged], index=df.index)
+
+
+# ---------------------------------------------------------------------------
+# Filter 2: Slippage indels
+# ---------------------------------------------------------------------------
+
+def _is_slippage_context(
+    ref: str, alt: str, *, at_rich_frac: float, max_repeat_unit: int
+) -> bool:
+    """True if an indel's changed sequence is slippage-prone.
+
+    Slippage-prone = homopolymer, k-bp tandem repeat (k up to
+    *max_repeat_unit*), or AT-rich (>= *at_rich_frac* A/T).  SNVs/MNVs and clean
+    (non-repetitive) indels — including the deletions of the radiation DSB
+    signature — return False.  Ported from ``scripts/flag_artifacts.py``.
+    """
+    r = "" if ref in ("-", "") else ref
+    a = "" if alt in ("-", "") else alt
+    if len(r) == len(a):
+        return False  # SNV or MNV — length-preserving, not a slippage indel
+    seq = r if len(r) > len(a) else a
+    if len(seq) < 2:
+        return False  # a lone base has no slippage context to judge
+    if len(set(seq)) == 1:
+        return True  # homopolymer
+    for k in range(2, max_repeat_unit + 1):
+        if len(seq) >= 2 * k and all(
+            seq[i:i + k] == seq[:k] for i in range(0, len(seq) - k + 1, k)
+        ):
+            return True  # k-bp tandem repeat
+    if sum(b in "AT" for b in seq.upper()) / len(seq) >= at_rich_frac:
+        return True  # AT-rich low-complexity
+    return False
+
+
+def slippage_indel_filter(
+    df: pd.DataFrame,
+    *,
+    ref_col: str,
+    alt_col: str,
+    at_rich_frac: float = 0.75,
+    max_repeat_unit: int = 4,
+) -> pd.Series:
+    """Return a keep-mask: False for indels in a slippage-prone context.
+
+    Polymerase stutter in homopolymer / short-tandem-repeat / AT-rich sequence
+    fabricates length changes that recur wherever the context recurs.  SNVs and
+    clean deletions are always kept (the DSB deletion signature is spared).
+
+    Parameters
+    ----------
+    df:
+        One row per (variant, sample) observation.
+    ref_col, alt_col:
+        Column names for the reference and alternate alleles.  Both VCF-style
+        (anchor base retained) and MAF-style (``-`` for the empty side) indel
+        encodings are handled.
+    at_rich_frac:
+        Minimum fraction of A/T bases for the AT-rich rule.  Default 0.75.
+    max_repeat_unit:
+        Largest tandem-repeat unit length checked.  Default 4.
+
+    Returns
+    -------
+    pd.Series of bool, same index as *df*.  True = keep.
+    """
+    if df.empty:
+        return pd.Series(True, index=df.index)
+    flagged = [
+        _is_slippage_context(
+            str(ref), str(alt), at_rich_frac=at_rich_frac, max_repeat_unit=max_repeat_unit
+        )
+        for ref, alt in zip(df[ref_col], df[alt_col])
+    ]
+    return pd.Series([not f for f in flagged], index=df.index)
+
+
+# ---------------------------------------------------------------------------
+# Filter 3: Unsupported recurrence (recurs across samples, clonal in none)
+# ---------------------------------------------------------------------------
+
+def unsupported_recurrence_filter(
+    df: pd.DataFrame,
+    *,
+    contig_col: str,
+    pos_col: str,
+    ref_col: str,
+    alt_col: str,
+    sample_col: str,
+    alt_depth_col: str,
+    total_depth_col: str,
+    min_recurrence_frac: float = 0.05,
+    clonal_vaf: float = 0.20,
+    max_clonal_frac: float = 0.25,
+    min_carriers: int = 10,
+    total_samples: int | None = None,
+) -> pd.Series:
+    """Return a keep-mask: False for sites whose recurrence is *unsupported*.
+
+    A site's recurrence is unsupported when it recurs across many samples yet is
+    clonal in none of them — the tell of a context-driven false call that recurs
+    because the sequence context recurs, not because a mutation does.  A real
+    recurrent driver (e.g. BRAF V600E) is clonal in a substantial fraction of its
+    carriers, so its recurrence is *supported* and it is kept.
+
+    This is one property of a site's carrier distribution, evaluated only on
+    already-recurrent sites — it is never a cohort-wide clonality floor.
+
+    A site is flagged when ALL of:
+      * carrier fraction > *min_recurrence_frac* (recurrent), and
+      * it has at least *min_carriers* depth-bearing carriers (judgeable), and
+      * fewer than *max_clonal_frac* of those carriers are clonal
+        (VAF = alt_depth / total_depth >= *clonal_vaf*).
+
+    Parameters
+    ----------
+    df:
+        One row per (variant, sample) observation.
+    contig_col, pos_col, ref_col, alt_col:
+        Column names identifying the variant locus.
+    sample_col:
+        Column of unique sample identifiers.
+    alt_depth_col, total_depth_col:
+        Alt and total read-depth columns.  Rows with missing/non-numeric depth
+        are excluded from the clonality judgement (never counted as clonal).
+    min_recurrence_frac:
+        Carrier-frequency threshold above which a site is a candidate.  Default
+        0.05.  Denominator is *total_samples* (or the number of distinct samples
+        in *df* when not given).
+    clonal_vaf:
+        VAF at or above which a carrier counts as clonal.  Default 0.20.
+    max_clonal_frac:
+        A recurrent site is flagged when its clonal-carrier fraction is below
+        this.  Default 0.25.
+    min_carriers:
+        Minimum depth-bearing carriers required before a site can be judged.
+        Sites with fewer are non-informative and always kept.  Default 10.
+    total_samples:
+        Cohort size (denominator for recurrence).  Defaults to the number of
+        distinct samples observed in *df*; pass the full sequenced-case count
+        when samples with zero mutations should count toward the denominator.
+
+    Returns
+    -------
+    pd.Series of bool, same index as *df*.  True = keep.
+    """
+    if df.empty:
+        return pd.Series(True, index=df.index)
+
+    key_cols = [contig_col, pos_col, ref_col, alt_col]
+    if total_samples is not None:
+        n_total = int(total_samples)
+    else:
+        n_total = int(cast(pd.Series, df[sample_col]).nunique())
+    if not n_total:
+        return pd.Series(True, index=df.index)
+
+    dm = df[key_cols + [sample_col]].copy()
+    alt = cast(pd.Series, pd.to_numeric(df[alt_depth_col], errors="coerce"))
+    total = cast(pd.Series, pd.to_numeric(df[total_depth_col], errors="coerce"))
+    has_depth = cast(pd.Series, total.notna() & (total > 0))
+    vaf = cast(pd.Series, alt / total)
+    is_clonal = cast(pd.Series, has_depth & (vaf >= clonal_vaf))
+
+    carriers = cast(pd.Series, dm.groupby(key_cols)[sample_col].nunique())
+    depth_carriers = cast(
+        pd.Series, dm.loc[has_depth].groupby(key_cols)[sample_col].nunique()
+    )
+    clonal_carriers = cast(
+        pd.Series, dm.loc[is_clonal].groupby(key_cols)[sample_col].nunique()
+    )
+
+    site = pd.DataFrame({"n_carriers": carriers})
+    site["n_depth"] = depth_carriers
+    site["n_clonal"] = clonal_carriers
+    site[["n_depth", "n_clonal"]] = site[["n_depth", "n_clonal"]].fillna(0)
+
+    recurrent = site["n_carriers"] / n_total > min_recurrence_frac
+    judgeable = site["n_depth"] >= min_carriers
+    clonal_frac = site["n_clonal"] / site["n_depth"].where(site["n_depth"] > 0)
+    unsupported = recurrent & judgeable & (clonal_frac < max_clonal_frac)
+
+    flagged = site.loc[unsupported].reset_index()[key_cols]
+    if flagged.empty:
+        return pd.Series(True, index=df.index)
+    flagged["_flag"] = True
+    merged = df[key_cols].merge(flagged, on=key_cols, how="left")
+    return pd.Series(merged["_flag"].isna().to_numpy(), index=df.index)
+
+
+# ---------------------------------------------------------------------------
+# Combined wrapper: three filters + hotspot rescue
+# ---------------------------------------------------------------------------
+
+def apply_gdc_wgs_artifact_filters(
+    df: pd.DataFrame,
+    *,
+    contig_col: str,
+    pos_col: str,
+    ref_col: str,
+    alt_col: str,
+    sample_col: str,
+    alt_depth_col: str,
+    total_depth_col: str,
+    hotspots: frozenset[_HotspotKey],
+    repeat_intervals: Mapping[str, Sequence[tuple[int, int, bool]]] | None = None,
+    total_samples: int | None = None,
+    min_recurrence_frac: float = 0.05,
+    clonal_vaf: float = 0.20,
+    max_clonal_frac: float = 0.25,
+    min_carriers: int = 10,
+    at_rich_frac: float = 0.75,
+    max_repeat_unit: int = 4,
+) -> tuple[pd.DataFrame, GdcWgsArtifactFilterStats]:
+    """Apply the GDC WGS artifact filter and return ``(filtered_df, stats)``.
+
+    Implements the combine rule::
+
+        keep = hotspot OR NOT(mismapping OR slippage OR unsupported_recurrence)
+
+    Hotspot rescue is applied last as an unconditional override: any row whose
+    exact ``(contig, pos, ref, alt)`` is in *hotspots* is kept regardless of the
+    filters.  The mismapping filter is skipped when *repeat_intervals* is None.
+
+    Removed-row counts in the returned stats are exclusive and charged in filter
+    order, so they sum to the number of dropped rows.
+    """
+    stats = GdcWgsArtifactFilterStats(
+        total_rows=len(df),
+        thresholds={
+            "min_recurrence_frac": min_recurrence_frac,
+            "clonal_vaf": clonal_vaf,
+            "max_clonal_frac": max_clonal_frac,
+            "min_carriers": min_carriers,
+            "at_rich_frac": at_rich_frac,
+            "max_repeat_unit": max_repeat_unit,
+            "mismapping_enabled": repeat_intervals is not None,
+        },
+    )
+    if df.empty:
+        stats.rows_kept = 0
+        return df.copy(), stats
+
+    if total_samples is not None:
+        n_total = int(total_samples)
+    else:
+        n_total = int(cast(pd.Series, df[sample_col]).nunique())
+
+    # Recurrent (contig, pos) sites — used to gate the mismapping filter's
+    # transposable-element classes.
+    recurrent_sites: set[tuple[str, int]] = set()
+    if repeat_intervals is not None and n_total:
+        counts = cast(
+            pd.Series, df.groupby([contig_col, pos_col])[sample_col].nunique()
+        )
+        cc = counts.reset_index(name="_n")
+        rec = cc.loc[cc["_n"] / n_total > min_recurrence_frac]
+        recurrent_sites = {
+            (str(c), int(p))
+            for c, p in zip(rec[contig_col].tolist(), rec[pos_col].tolist())
+        }
+
+    if repeat_intervals is not None:
+        mism_keep = mismapping_filter(
+            df,
+            contig_col=contig_col,
+            pos_col=pos_col,
+            repeat_intervals=repeat_intervals,
+            recurrent_sites=recurrent_sites,
+        )
+    else:
+        mism_keep = pd.Series(True, index=df.index)
+
+    slip_keep = slippage_indel_filter(
+        df,
+        ref_col=ref_col,
+        alt_col=alt_col,
+        at_rich_frac=at_rich_frac,
+        max_repeat_unit=max_repeat_unit,
+    )
+
+    unsupp_keep = unsupported_recurrence_filter(
+        df,
+        contig_col=contig_col,
+        pos_col=pos_col,
+        ref_col=ref_col,
+        alt_col=alt_col,
+        sample_col=sample_col,
+        alt_depth_col=alt_depth_col,
+        total_depth_col=total_depth_col,
+        min_recurrence_frac=min_recurrence_frac,
+        clonal_vaf=clonal_vaf,
+        max_clonal_frac=max_clonal_frac,
+        min_carriers=min_carriers,
+        total_samples=total_samples,
+    )
+
+    # Hotspot rescue: exact-allele membership.
+    pos_num = cast(pd.Series, pd.to_numeric(df[pos_col], errors="coerce"))
+    is_hotspot = pd.Series(
+        [
+            (str(c), int(p), str(r), str(a)) in hotspots if pd.notna(p) else False
+            for c, p, r, a in zip(
+                df[contig_col].tolist(), pos_num.tolist(),
+                df[ref_col].tolist(), df[alt_col].tolist(),
+            )
+        ],
+        index=df.index,
+    )
+
+    would_drop = ~mism_keep | ~slip_keep | ~unsupp_keep
+    dropped = would_drop & ~is_hotspot
+
+    # Exclusive attribution in filter order.
+    rem_mis = ~mism_keep & dropped
+    rem_slip = ~slip_keep & dropped & ~rem_mis
+    rem_unsupp = ~unsupp_keep & dropped & ~rem_mis & ~rem_slip
+
+    stats.rows_removed_mismapping = int(rem_mis.sum())
+    stats.rows_removed_slippage = int(rem_slip.sum())
+    stats.rows_removed_unsupported_recurrence = int(rem_unsupp.sum())
+    stats.rows_rescued_hotspot = int((would_drop & is_hotspot).sum())
+
+    keep = ~dropped
+    stats.rows_kept = int(keep.sum())
+    return df.loc[keep].copy(), stats

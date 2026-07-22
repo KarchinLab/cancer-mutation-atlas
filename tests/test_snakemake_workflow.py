@@ -359,6 +359,40 @@ def test_rebc_mutations(rebc_workflow_dir: Path) -> None:
 
 
 @pytest.mark.snakemake_integration
+def test_rebc_artifact_filter(rebc_workflow_dir: Path) -> None:
+    """REBC mutations.tsv passes through the GDC WGS artifact filter with stats.
+
+    The synthetic REBC fixture is SNV-only with each site in a single sample, so
+    slippage finds nothing, unsupported-recurrence never reaches min_carriers,
+    and the precomputed (empty) repeat track flags nothing: the filter is a clean
+    no-op here.  The filter logic itself is covered by the artifact_filter unit
+    tests; this asserts the rule is wired in and the accounting balances.
+    """
+    result = _run_snakemake(
+        rebc_workflow_dir, "prepared/REBC/artifact_filter_stats.json"
+    )
+    assert result.returncode == 0
+
+    with open(
+        rebc_workflow_dir / "prepared" / "REBC" / "artifact_filter_stats.json"
+    ) as f:
+        stats = json.load(f)
+
+    for key in (
+        "total_rows", "rows_removed_mismapping", "rows_removed_slippage",
+        "rows_removed_unsupported_recurrence", "rows_rescued_hotspot", "rows_kept",
+    ):
+        assert key in stats
+    removed = (stats["rows_removed_mismapping"]
+               + stats["rows_removed_slippage"]
+               + stats["rows_removed_unsupported_recurrence"])
+    assert stats["rows_kept"] + removed == stats["total_rows"]
+    # SNV-only single-carrier fixture: nothing to remove.
+    assert removed == 0
+    assert stats["rows_kept"] == stats["total_rows"]
+
+
+@pytest.mark.snakemake_integration
 def test_rebc_samples(rebc_workflow_dir: Path) -> None:
     """REBC metadata → samples.tsv with synthetic IDs."""
     result = _run_snakemake(rebc_workflow_dir, "prepared/REBC/samples.tsv")

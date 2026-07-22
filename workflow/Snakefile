@@ -52,6 +52,38 @@ GENIE_PANEL_DROPOUT_MAX_ARTIFACT_RATIO = float(_GAF_PANEL_DROPOUT.get("max_artif
 GENIE_SITE_BLACKLIST_FREQ_THRESHOLD = float(_GAF.get("site_blacklist_freq_threshold", 0.05))
 
 
+# GDC WGS artifact filter (REBC today; reusable by other GDC studies).
+_GWAF = config.get("gdc_wgs_artifact_filter", {})
+_GWAF_MISMAP = _GWAF.get("mismapping", {}) or {}
+GWAF_RMSK_URL = _GWAF_MISMAP.get(
+    "rmsk_url",
+    "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/rmsk.txt.gz",
+)
+_GWAF_SLIP = _GWAF.get("slippage", {}) or {}
+GWAF_AT_RICH_FRAC = float(_GWAF_SLIP.get("at_rich_frac", 0.75))
+GWAF_MAX_REPEAT_UNIT = int(_GWAF_SLIP.get("max_repeat_unit", 4))
+_GWAF_UR = _GWAF.get("unsupported_recurrence", {}) or {}
+GWAF_MIN_RECURRENCE_FRAC = float(_GWAF_UR.get("min_recurrence_frac", 0.05))
+GWAF_MAX_CLONAL_FRAC = float(_GWAF_UR.get("max_clonal_frac", 0.25))
+GWAF_CLONAL_VAF = float(_GWAF_UR.get("clonal_vaf", 0.20))
+GWAF_MIN_CARRIERS = int(_GWAF_UR.get("min_carriers", 10))
+# Study-agnostic threshold kwargs for apply_gdc_wgs_artifact_filters; every
+# GDC-WGS study's artifact-filter rule splats this so thresholds live in one
+# place.  Locus/sample/depth columns come from GDC_WGS_MUTATION_COLUMNS.
+GWAF_KWARGS = dict(
+    min_recurrence_frac=GWAF_MIN_RECURRENCE_FRAC,
+    clonal_vaf=GWAF_CLONAL_VAF,
+    max_clonal_frac=GWAF_MAX_CLONAL_FRAC,
+    min_carriers=GWAF_MIN_CARRIERS,
+    at_rich_frac=GWAF_AT_RICH_FRAC,
+    max_repeat_unit=GWAF_MAX_REPEAT_UNIT,
+)
+
+# Standard hg38 chromosomes (autosomes + X/Y), shared by the whole-genome
+# coverage and RepeatMasker-track rules.
+STANDARD_CHROMS = {f"chr{i}" for i in range(1, 23)} | {"chrX", "chrY"}
+
+
 GF = config.get("germline_filter", {})
 _GDC_PON_URL  = GF.get("gdc_pon_url")
 _GATK_PON_URL = GF.get("gatk_pon_url", "https://storage.googleapis.com/gatk-best-practices/somatic-hg38/1000g_pon.hg38.vcf.gz")
