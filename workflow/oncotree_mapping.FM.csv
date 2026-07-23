@@ -1,0 +1,159 @@
+primary_diagnosis,primary_site,oncotree_code
+Adrenal cortical carcinoma,Adrenal gland,ACC
+"Pheochromocytoma, NOS",Adrenal gland,PHC
+"Squamous cell carcinoma, NOS",Anus and anal canal,ANSC
+"Melanoma, NOS",Anus and anal canal,ARMM
+Basaloid carcinoma,Anus and anal canal,ANSC
+"Urothelial carcinoma, NOS",Bladder,BLCA
+"Adenocarcinoma, NOS",Bladder,BLAD
+"Carcinoma, NOS",Bladder,BLADDER
+"Squamous cell carcinoma, NOS",Bladder,BLSC
+"Neuroendocrine carcinoma, NOS",Bladder,BLADDER
+"Carcinoma, NOS",Breast,BRCNOS
+"Infiltrating duct carcinoma, NOS",Breast,IDC
+"Lobular carcinoma, NOS",Breast,ILC
+"Metaplastic carcinoma, NOS",Breast,MBC
+Inflammatory carcinoma,Breast,IBC
+"Ductal carcinoma in situ, NOS",Breast,DCIS
+"Neuroendocrine carcinoma, NOS",Breast,BRCNOS
+Not Reported,Breast,BREAST
+Adenoid cystic carcinoma,Breast,ACBC
+"Adenocarcinoma, NOS",Bronchus and lung,LUAD
+Non-small cell carcinoma,Bronchus and lung,NSCLC
+"Squamous cell carcinoma, NOS",Bronchus and lung,LUSC
+"Small cell carcinoma, NOS",Bronchus and lung,SCLC
+Large cell neuroendocrine carcinoma,Bronchus and lung,LUNE
+Adenosquamous carcinoma,Bronchus and lung,LUAS
+Atypical carcinoid tumor,Bronchus and lung,ALUCA
+Sarcomatoid carcinoma,Bronchus and lung,SARCL
+Not Reported,Bronchus and lung,LUNG
+"Large cell carcinoma, NOS",Bronchus and lung,LCLC
+"Carcinoid tumor, NOS",Bronchus and lung,LUCA
+"Carcinosarcoma, NOS",Bronchus and lung,LUPC
+"Squamous cell carcinoma, NOS",Cervix uteri,CESC
+"Adenocarcinoma, NOS",Cervix uteri,CEAD
+"Neuroendocrine carcinoma, NOS",Cervix uteri,CENE
+"Adenocarcinoma, NOS",Colon,COAD
+Mucinous carcinoma,Colon,MACR
+"Adenocarcinoma, NOS",Esophagus,ESCA
+"Squamous cell carcinoma, NOS",Esophagus,ESCC
+"Carcinoma, NOS",Esophagus,STOMACH
+"Neuroendocrine carcinoma, NOS",Esophagus,GINETES
+"Melanoma, NOS",Eye and adnexa,OM
+"Adenocarcinoma, NOS",Gallbladder,GBAD
+"Mesothelioma, NOS","Heart, mediastinum, and pleura",PLMESO
+"Germ cell tumor, NOS","Heart, mediastinum, and pleura",EGCT
+"Renal cell carcinoma, NOS",Kidney,RCC
+Clear cell carcinoma,Kidney,CCRCC
+"Urothelial carcinoma, NOS",Kidney,UTUC
+Papillary renal cell carcinoma,Kidney,PRCC
+"Carcinoma, NOS",Kidney,KIDNEY
+Sarcomatoid carcinoma,Kidney,SRCC
+Collecting duct carcinoma,Kidney,CDRCC
+"Medullary carcinoma, NOS",Kidney,MRC
+Cholangiocarcinoma,Liver and intrahepatic bile ducts,IHCH
+"Hepatocellular carcinoma, NOS",Liver and intrahepatic bile ducts,HCC
+"Carcinoma, undifferentiated, NOS",Nasopharynx,NPC
+"Squamous cell carcinoma, NOS",Nasopharynx,NPC
+"Adenocarcinoma, NOS",Nasopharynx,NPC
+Not Reported,Not Reported,CUPNOS
+"Small cell carcinoma, NOS",Not Reported,SCUP
+"Chordoma, NOS",Not Reported,CHDM
+"Paraganglioma, NOS",Not Reported,PGNG
+"Carcinoma, NOS",Not Reported,PDC
+Myoepithelial carcinoma,Not Reported,CUPNOS
+"Squamous cell carcinoma, NOS",Not Reported,SCCNOS
+"Gastrointestinal stromal tumor, NOS",Other and ill-defined digestive organs,GIST
+"Neuroendocrine carcinoma, NOS",Other and ill-defined digestive organs,GINET
+"Squamous cell carcinoma, NOS",Other and ill-defined sites,SCCNOS
+Adenoid cystic carcinoma,Other and ill-defined sites,ACYC
+"Carcinoma, NOS",Other and ill-defined sites,PDC
+"Neuroendocrine carcinoma, NOS",Other and ill-defined sites,NECNOS
+"Adenocarcinoma, NOS",Other and ill-defined sites,ADNOS
+"Melanoma, NOS",Other and ill-defined sites,MUP
+Mucoepidermoid carcinoma,Other and ill-defined sites,MUCC
+"Spindle cell carcinoma, NOS",Other and ill-defined sites,PDC
+"Serous carcinoma, NOS",Other and unspecified female genital organs,OOVC
+"Adenocarcinoma, NOS",Other and unspecified female genital organs,OVARY
+"Neuroendocrine carcinoma, NOS",Other and unspecified female genital organs,OVARY
+Not Reported,Other and unspecified female genital organs,OVARY
+Adenoid cystic carcinoma,Other and unspecified major salivary glands,ACYC
+"Carcinoma, NOS",Other and unspecified major salivary glands,OSACA
+"Adenocarcinoma, NOS",Other and unspecified major salivary glands,SAAD
+Acinar cell tumor,Other and unspecified major salivary glands,ACCC
+Mucoepidermoid carcinoma,Other and unspecified major salivary glands,MUCC
+Myoepithelial carcinoma,Other and unspecified major salivary glands,MYEC
+"Duct carcinoma, NOS",Other and unspecified major salivary glands,SDCA
+"Adenocarcinoma, NOS",Other and unspecified parts of biliary tract,BILIARY_TRACT
+Not Reported,Other and unspecified parts of biliary tract,BILIARY_TRACT
+"Urothelial carcinoma, NOS",Other and unspecified urinary organs,UCU
+Not Reported,Other and unspecified urinary organs,BLADDER
+"Pituitary adenoma, NOS",Other endocrine glands and related structures,PTAD
+"Serous carcinoma, NOS",Ovary,SOC
+"Carcinoma, NOS",Ovary,OOVC
+Clear cell carcinoma,Ovary,CCOV
+"Granulosa cell tumor, NOS",Ovary,GRCT
+"Carcinosarcoma, NOS",Ovary,OCS
+"Endometrioid adenocarcinoma, NOS",Ovary,EOV
+Mucinous carcinoma,Ovary,MOV
+"Sex cord tumor, NOS",Ovary,SCST
+"Germ cell tumor, NOS",Ovary,OGCT
+"Duct adenocarcinoma, NOS",Pancreas,PAAD
+"Carcinoma, NOS",Pancreas,PANCREAS
+"Neuroendocrine carcinoma, NOS",Pancreas,PANEC
+Acinar cell carcinoma,Pancreas,PAAC
+Solid pseudopapillary tumor,Pancreas,SPN
+"Squamous cell carcinoma, NOS",Penis,PSCC
+Esthesioneuroblastoma,Peripheral nerves and autonomic nervous system,ONBL
+"Neuroblastoma, NOS",Peripheral nerves and autonomic nervous system,NBL
+Acinar adenocarcinoma,Prostate gland,PRAD
+"Neuroendocrine carcinoma, NOS",Prostate gland,PRNE
+"Duct adenocarcinoma, NOS",Prostate gland,PRAD
+"Carcinoma, undifferentiated, NOS",Prostate gland,PROSTATE
+"Adenocarcinoma, NOS",Rectum,READ
+"Squamous cell carcinoma, NOS",Rectum,BOWEL
+"Serous carcinoma, NOS",Retroperitoneum and peritoneum,PSEC
+"Adenocarcinoma, NOS",Retroperitoneum and peritoneum,PERITONEUM
+"Melanoma, NOS",Skin,SKCM
+"Squamous cell carcinoma, NOS",Skin,CSCC
+Merkel cell carcinoma,Skin,MCC
+Adnexal carcinoma,Skin,SKAC
+"Basal cell carcinoma, NOS",Skin,BCC
+"Adenocarcinoma, NOS",Small intestine,SIC
+Glioblastoma,"Spinal cord, cranial nerves, and other parts of central nervous system",GB
+"Astrocytoma, NOS","Spinal cord, cranial nerves, and other parts of central nervous system",GNOS
+"Oligodendroglioma, NOS","Spinal cord, cranial nerves, and other parts of central nervous system",GNOS
+"Glioma, malignant","Spinal cord, cranial nerves, and other parts of central nervous system",HGGNOS
+"Meningioma, NOS","Spinal cord, cranial nerves, and other parts of central nervous system",MNG
+"Ependymoma, NOS","Spinal cord, cranial nerves, and other parts of central nervous system",EPM
+"Medulloblastoma, NOS","Spinal cord, cranial nerves, and other parts of central nervous system",MBLNOS
+Not Reported,"Spinal cord, cranial nerves, and other parts of central nervous system",BRAIN
+"Adenocarcinoma, NOS",Stomach,STAD
+"Adenocarcinoma, diffuse type",Stomach,DSTAD
+"Adenocarcinoma, intestinal type",Stomach,ISTAD
+"Neuroendocrine carcinoma, NOS",Stomach,GINETES
+"Germ cell tumor, NOS",Testis,TESTIS
+"Carcinoma, NOS",Thymus,THYC
+"Thymoma, NOS",Thymus,THYM
+"Papillary carcinoma, NOS",Thyroid gland,THPA
+"Carcinoma, anaplastic, NOS",Thyroid gland,THAP
+"Carcinoma, NOS",Thyroid gland,THYROID
+"Follicular carcinoma, NOS",Thyroid gland,THFO
+"Medullary carcinoma, NOS",Thyroid gland,THME
+Adenoid cystic carcinoma,Trachea,LUACC
+"Adenocarcinoma, NOS",Unknown,ADNOS
+"Melanoma, NOS",Unknown,MUP
+"Carcinoma, NOS",Unknown,PDC
+"Neuroendocrine carcinoma, NOS",Unknown,NECNOS
+"Squamous cell carcinoma, NOS",Unknown,SCCNOS
+"Urothelial carcinoma, NOS",Unknown,CUPNOS
+Adenoid cystic carcinoma,Unknown,CUPNOS
+Sarcomatoid carcinoma,Unknown,PDC
+"Urothelial carcinoma, NOS",Ureter,UTUC
+"Adenocarcinoma, NOS","Uterus, NOS",UCEC
+"Endometrioid adenocarcinoma, NOS","Uterus, NOS",UEC
+Papillary serous adenocarcinoma,"Uterus, NOS",USC
+"Carcinosarcoma, NOS","Uterus, NOS",UCS
+"Clear cell adenocarcinoma, NOS","Uterus, NOS",UCCC
+"Squamous cell carcinoma, NOS",Vagina,VSC
+"Squamous cell carcinoma, NOS",Vulva,VSC

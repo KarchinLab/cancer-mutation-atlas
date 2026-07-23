@@ -77,6 +77,36 @@ TCGA -- 3 cases, 4 aliquot MAFs (hg38 native, WXS ensemble masked MAFs):
         tcga_coverage / tcga_samples / tcga_mutations run for real.
     Net: 3 covered variants from TCGA in the atlas (the Metastatic aliquot's
     variant is excluded by MAF selection).
+
+FM — 3 cases, one aggregated MAF per case (hg38 native mutations; coverage
+     reconstructed from synthetic GENIE-style panel disclosures + liftover):
+    SYN-FM-0001 (LUAD): 4 rows —
+      - a MAF '-'-encoded insertion at the exact poly-A locus GENIE's
+        fixture already proves anchors + left-normalizes correctly
+        (chr7:55,035,524-55,035,532, written directly in hg38 since FM
+        mutations need no liftover) -> kept
+      - a plain SNV reusing REBC case 1's validated chr9:107,545,380 ref (A) -> kept
+      - a NonExonic-flagged SNV (chr13:32,953,886) -> kept (NonExonic alone
+        is a positional annotation, not a germline flag)
+      - a gdc_pon-flagged SNV (chr15:89,857,671) -> dropped by fm_mutations
+        (FM's own germline/PoN assessment is now trusted at prep time)
+    SYN-FM-0002 (BRCNOS): 3 rows —
+      - 1 unique row (chr11:534,287, reusing REBC case 2's validated ref G),
+        written twice (exact duplicate) -> exercises variants_deduped /
+        duplicate_variant_in_maf; 1 unique row survives
+      - a common_in_gnomAD-flagged SNV (chr5:1,295,184, GDC_FILTER combined
+        as 'NonExonic;common_in_gnomAD' to exercise ';'-split parsing) -> dropped
+    SYN-FM-0003 (KIDNEY): metadata only — an 'Annotated Somatic Mutation'
+        row with no matching 'Aggregated Somatic Mutation' file, so it's
+        dropped by fm_samples/fm_mutations (no_aggregated_maf counter).
+    Net: 4 unique variants survive into FM's mutations.tsv (indel + SNV1 +
+    NonExonic SNV from case 1, deduped SNV2 from case 2).
+    Coverage: 9 synthetic genomic_information.txt rows across 3 institutions
+    (DUKE/VICC/WAKE) x 3 FMI panel generations (T5A/T7/DX1), all sub-windows
+    of the same EGFR gene body GENIE's own panel already uses. Each
+    generation's regions union to a shared core at chr7:55,150,000-55,170,000
+    (hg19) plus generation-only regions that the final 3-way intersection
+    correctly excludes — see FM_PANEL_INTERVALS below for the exact layout.
 """
 
 from __future__ import annotations
@@ -263,6 +293,69 @@ _TCGA_DESIGN_BEDS = {
     "vcrome":       [("chr17", 7_600_000, 7_750_000)],    # covers TP53 chr17:7,674,232
     "intersection": [("chr3", 41_200_000, 41_350_000)],   # covers CTNNB1 chr3:41,266,086
 }
+
+# ---------------------------------------------------------------------------
+# FM (Foundation Medicine) constants
+# ---------------------------------------------------------------------------
+
+# hg38-native (FM mutations need no liftover). Both positions reuse loci
+# already proven correct by the committed REBC/GENIE fixtures rather than
+# resolving new ref alleles, so these fixtures don't need a --tools-dir run
+# to be correct:
+#   - chr9:107,545,380 ref=A is REBC case 1's 5th variant (see
+#     REBC_CASE1_VARIANTS below) — confirmed in the committed VCF.
+#   - chr11:534,287 ref=G is REBC case 2's 1st variant.
+#   - chr7:55,035,524-55,035,532 (poly-A run, anchor C at 55,035,523) is
+#     where GENIE's own hg19 MAF '-' insertion (chr7:55,103,225) lifts over to
+#     — see _write_genie_maf. Writing it directly at the post-liftover hg38
+#     position exercises the same anchor_maf_indel + left_normalize path
+#     without needing a liftOver run for FM (its mutations are hg38-native).
+FM_SNV_1 = dict(chrom="chr9", pos=107_545_380, ref="A", alt="C")
+FM_SNV_2 = dict(chrom="chr11", pos=534_287, ref="G", alt="C")
+FM_INDEL_INS = dict(chrom="chr7", pos=55_035_532, ref="-", alt="A")
+# GDC_FILTER exercises: FM's own germline/PoN assessment is now trusted at
+# prep time (fm_mutations), so these three rows exercise that path.
+#   - NonExonic alone is a positional annotation, not a QC flag -> kept.
+#   - gdc_pon / common_in_gnomAD (the latter combined with NonExonic, to
+#     exercise ';'-delimited multi-flag parsing) -> dropped.
+# Ref alleles reuse REBC case 2's already-validated chr13:32,953,886 (A) and
+# chr15:89,857,671 (C), and REBC case 1's chr5:1,295,184 (G).
+FM_SNV_NONEXONIC = dict(chrom="chr13", pos=32_953_886, ref="A", alt="T", gdc_filter="NonExonic")
+FM_SNV_GDC_PON = dict(chrom="chr15", pos=89_857_671, ref="C", alt="A", gdc_filter="gdc_pon")
+FM_SNV_COMMON_GNOMAD = dict(chrom="chr5", pos=1_295_184, ref="G", alt="T",
+                             gdc_filter="NonExonic;common_in_gnomAD")
+
+# Synthetic FMI panel-generation disclosures (hg19, 1-based closed — same
+# genomic_information.txt format/convention as PANEL_A/B_INTERVALS), all
+# sub-windows of the same chr7 EGFR gene body GENIE's own SYNPANEL_A already
+# uses (55,086,725-55,275,031), so they're expected to liftover as reliably.
+#
+# Per generation, DUKE+VICC overlap/touch and merge into one contiguous
+# block that fully covers the shared core (55,150,000-55,170,000); WAKE
+# contributes a generation-only region elsewhere that the final 3-way
+# intersection (fm_coverage_hg19) must exclude:
+#
+#   T5A union = [55,090,000-55,100,000] u [55,140,000-55,175,000]
+#   T7  union = [55,145,000-55,180,000] u [55,200,000-55,210,000]
+#   DX1 union = [55,150,000-55,170,000] u [55,220,000-55,230,000] u [55,240,000-55,250,000]
+#   intersection(T5A, T7, DX1) == [55,150,000-55,170,000], 20,001bp
+#   + default coverage_pad_bp=15 padding -> [55,149,985-55,170,015], 20,031bp
+#   (the expected fm_coverage_hg19 output)
+FM_PANEL_INTERVALS = [
+    dict(chrom="7", start=55_140_000, end=55_160_000, panel="DUKE-F1-T5A"),
+    dict(chrom="7", start=55_155_000, end=55_175_000, panel="VICC-01-T5A"),
+    dict(chrom="7", start=55_090_000, end=55_100_000, panel="WAKE-CLINICAL-T5A"),
+    dict(chrom="7", start=55_145_000, end=55_165_000, panel="DUKE-F1-T7"),
+    dict(chrom="7", start=55_160_000, end=55_180_000, panel="VICC-01-T7"),
+    dict(chrom="7", start=55_200_000, end=55_210_000, panel="WAKE-CLINICAL-T7"),
+    dict(chrom="7", start=55_150_000, end=55_170_000, panel="DUKE-F1-DX1"),
+    dict(chrom="7", start=55_220_000, end=55_230_000, panel="VICC-01-DX1"),
+    dict(chrom="7", start=55_240_000, end=55_250_000, panel="WAKE-CLINICAL-DX1"),
+]
+
+_FM_UUID1 = "c3d4e5f6-a7b8-9012-cdef-123456789012"
+_FM_UUID2 = "d4e5f6a7-b8c9-0123-defa-234567890123"
+_FM_UUID3 = "e5f6a7b8-c9d0-1234-efab-345678901234"
 
 # ---------------------------------------------------------------------------
 # Ref allele lookup via liftOver + pyfaidx
@@ -464,16 +557,22 @@ def _write_genie_maf(
 
 
 def _write_genie_coverage(out_dir: Path) -> None:
-    """Write genomic_information.txt (GENIE coverage panel format, hg19 1-based)."""
+    """Write genomic_information.txt (GENIE coverage panel format, hg19 1-based).
+
+    Also carries the synthetic FM_PANEL_INTERVALS rows — fm_coverage_hg19
+    reads this same file for its FoundationOne-derived SEQ_ASSAY_IDs, exactly
+    like the real data/AACR_genie/genomic_information.txt bundles panels from
+    many institutions (including the ones FM's coverage design is built
+    from) in one file."""
     out = out_dir / "data" / "AACR_genie" / "genomic_information.txt"
     out.parent.mkdir(parents=True, exist_ok=True)
     rows = ["Chromosome\tStart_Position\tEnd_Position\tSEQ_ASSAY_ID\tincludeInPanel\n"]
-    for ivl in PANEL_A_INTERVALS + PANEL_B_INTERVALS:
+    for ivl in PANEL_A_INTERVALS + PANEL_B_INTERVALS + FM_PANEL_INTERVALS:
         rows.append(
             f"{ivl['chrom']}\t{ivl['start']}\t{ivl['end']}\t{ivl['panel']}\ttrue\n"
         )
     out.write_text("".join(rows))
-    print(f"  GENIE coverage  → {out}")
+    print(f"  GENIE coverage  → {out}  ({len(FM_PANEL_INTERVALS)} FM panel rows included)")
 
 
 # ---------------------------------------------------------------------------
@@ -806,6 +905,129 @@ def _write_tcga_capture_kit_beds(out_dir: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# FM file writers
+# ---------------------------------------------------------------------------
+
+def _write_fm_mutations(out_dir: Path) -> tuple[str, str, str, str]:
+    """Write two synthetic FM-AD aliquot MAFs (hg38-native, one per case).
+
+    Returns (uuid1, fname1, uuid2, fname2) for the manifest/metadata writers.
+    SYN-FM-0003 has no MAF at all — see _write_fm_metadata."""
+    fm_data_dir = out_dir / "data" / "FM"
+
+    maf_header = (
+        "#version gdc-1.0.0\n"
+        "#annotation.spec gdc-2.0.0-fmi\n"
+        "Hugo_Symbol\tChromosome\tStart_Position\tReference_Allele\t"
+        "Tumor_Seq_Allele2\tt_alt_count\tt_depth\tGDC_FILTER\n"
+    )
+
+    def _row(gene: str, site: dict, alt_count: int, depth: int) -> str:
+        gdc_filter = site.get("gdc_filter", "")
+        return (
+            f"{gene}\t{site['chrom']}\t{site['pos']}\t{site['ref']}\t"
+            f"{site['alt']}\t{alt_count}\t{depth}\t{gdc_filter}\n"
+        )
+
+    # Case 1: MAF '-' insertion (anchors + left-normalizes) + a plain SNV +
+    # a NonExonic-flagged SNV (kept, proves NonExonic alone isn't a germline
+    # flag) + a gdc_pon-flagged SNV (dropped -- FM's own germline assessment).
+    maf1_rows = (
+        _row("EGFR", FM_INDEL_INS, 10, 50)
+        + _row("UNKNOWN", FM_SNV_1, 12, 60)
+        + _row("UNKNOWN", FM_SNV_NONEXONIC, 15, 70)
+        + _row("UNKNOWN", FM_SNV_GDC_PON, 20, 80)
+    )
+    fname1 = "syn-fm-0001.targeted_sequencing.aliquot.maf.gz"
+    path1 = fm_data_dir / _FM_UUID1 / fname1
+    _write_vcf_gz(path1, maf_header + maf1_rows)
+    print(f"  FM MAF 1        → {path1}")
+
+    # Case 2: the same variant listed twice → variants_deduped, plus a
+    # common_in_gnomAD-flagged SNV (dropped) written with a combined
+    # 'NonExonic;common_in_gnomAD' GDC_FILTER to exercise ';'-split parsing.
+    dup_row = _row("UNKNOWN", FM_SNV_2, 9, 40)
+    maf2_rows = dup_row + dup_row + _row("UNKNOWN", FM_SNV_COMMON_GNOMAD, 11, 55)
+    fname2 = "syn-fm-0002.targeted_sequencing.aliquot.maf.gz"
+    path2 = fm_data_dir / _FM_UUID2 / fname2
+    _write_vcf_gz(path2, maf_header + maf2_rows)
+    print(f"  FM MAF 2        → {path2}")
+
+    return _FM_UUID1, fname1, _FM_UUID2, fname2
+
+
+def _write_fm_manifest(
+    out_dir: Path,
+    uuid1: str, fname1: str,
+    uuid2: str, fname2: str,
+    uuid3: str, fname3: str,
+) -> None:
+    manifests_dir = out_dir / "Manifests"
+    manifests_dir.mkdir(parents=True, exist_ok=True)
+    path = manifests_dir / "gdc_manifest.FM.txt"
+    path.write_text(
+        "id\tfilename\tmd5\tsize\tstate\n"
+        f"{uuid1}\t{fname1}\t{'0'*32}\t0\treleased\n"
+        f"{uuid2}\t{fname2}\t{'0'*32}\t0\treleased\n"
+        f"{uuid3}\t{fname3}\t{'0'*32}\t0\treleased\n"
+    )
+    print(f"  FM manifest     → {path}")
+
+
+def _write_fm_metadata(
+    out_dir: Path,
+    uuid1: str, fname1: str,
+    uuid2: str, fname2: str,
+    uuid3: str, fname3: str,
+) -> None:
+    """Write pre-computed metadata.FM.txt, bypassing the GDC API at test time.
+
+    Matches the real gdc-uuid-oncotree.py column schema (order doesn't matter
+    to fm_*.smk rules — every column is read by name, not position, unlike
+    REBC's mutect2_list awk filter). SYN-FM-0003 gets only an 'Annotated
+    Somatic Mutation' row (no 'Aggregated Somatic Mutation' — i.e. no
+    downloaded MAF), so fm_samples/fm_mutations drop it entirely, exercising
+    the no_aggregated_maf prep-stats counter.
+
+    Files go into precomputed/ rather than prepared/ so they are not caught
+    by the .gitignore rule that excludes the Snakemake output directory. The
+    test runner copies precomputed/ → prepared/ before invoking Snakemake."""
+    metadata_dir = out_dir / "precomputed" / "metadata"
+    metadata_dir.mkdir(parents=True, exist_ok=True)
+    path = metadata_dir / "metadata.FM.txt"
+    header = (
+        "file_id,file_name,workflow_type,data_type,experimental_strategy,access,"
+        "case_id,submitter_id,project_id,disease_type,primary_site,primary_diagnosis,"
+        "tissue_or_organ_of_origin,oncotree_code,tumor_sample_barcode,tumor_sample_type\n"
+    )
+    rows = (
+        f"{uuid1},{fname1},FoundationOne Variant Aggregation and Masking,"
+        "Aggregated Somatic Mutation,Targeted Sequencing,controlled,"
+        "SYN-FM-CASE-0001,SYN-FM-0001,FM-AD,Non-Small Cell Carcinoma,"
+        'Bronchus and lung,"Adenocarcinoma, NOS","Lung, NOS",LUAD,'
+        "SYN-FM-0001_sample,Primary Tumor\n"
+
+        f"{uuid2},{fname2},FoundationOne Variant Aggregation and Masking,"
+        "Aggregated Somatic Mutation,Targeted Sequencing,controlled,"
+        'SYN-FM-CASE-0002,SYN-FM-0002,FM-AD,"Epithelial Neoplasms, NOS",'
+        'Breast,"Carcinoma, NOS","Breast, NOS",BRCNOS,'
+        "SYN-FM-0002_sample,Primary Tumor\n"
+
+        f"{uuid3},{fname3},FoundationOne Annotation,"
+        "Annotated Somatic Mutation,Targeted Sequencing,controlled,"
+        'SYN-FM-CASE-0003,SYN-FM-0003,FM-AD,"Epithelial Neoplasms, NOS",'
+        'Kidney,"Carcinoma, NOS","Kidney, NOS",KIDNEY,'
+        "SYN-FM-0003_sample,Primary Tumor\n"
+    )
+    path.write_text(header + rows)
+    print(f"  FM metadata     → {path}")
+
+    dropped_path = metadata_dir / "dropped.FM.csv"
+    dropped_path.write_text("submitter_id,file_id,reason\n")  # empty — nothing dropped
+    print(f"  FM dropped      → {dropped_path}")
+
+
+# ---------------------------------------------------------------------------
 # Germline resource stubs
 # ---------------------------------------------------------------------------
 
@@ -960,6 +1182,14 @@ def main() -> None:
     _write_tcga_capture_kit_beds(out_dir)
     print()
 
+    print("=== FM ===")
+    fm_uuid1, fm_fname1, fm_uuid2, fm_fname2 = _write_fm_mutations(out_dir)
+    fm_uuid3 = _FM_UUID3
+    fm_fname3 = "syn-fm-0003.targeted_sequencing.annotated_somatic_mutation.vcf.gz"
+    _write_fm_manifest(out_dir, fm_uuid1, fm_fname1, fm_uuid2, fm_fname2, fm_uuid3, fm_fname3)
+    _write_fm_metadata(out_dir, fm_uuid1, fm_fname1, fm_uuid2, fm_fname2, fm_uuid3, fm_fname3)
+    print()
+
     print("=== Germline resource stubs ===")
     _write_germline_resources(out_dir)
     print()
@@ -987,6 +1217,16 @@ def main() -> None:
     print("    files_collapsed_multi_maf == 1  (TCGA-AA-0001 Metastatic aliquot dropped)")
     print("    variants_output           == 3  (EGFR + TP53 + CTNNB1; PTEN excluded)")
     print("    samples (all 3 cases kept, every design has a BED)")
+    print("  FM prep stats:")
+    print("    input_samples == 3, output_samples == 2  (SYN-FM-0003 has no aggregated MAF)")
+    print("    dropped_samples.no_aggregated_maf == 1")
+    print("    dropped_mutation_records.fm_flagged_gdc_pon == 1")
+    print("    dropped_mutation_records.fm_flagged_common_in_gnomad == 1")
+    print("    dropped_mutation_records.duplicate_variant_in_maf == 1  (case 2's duplicate row)")
+    print("    mutations.tsv row count == 4")
+    print("  FM coverage (fm_coverage_hg19, pre-liftover):")
+    print("    intersection(T5A, T7, DX1) == chr7:55,150,000-55,170,000 (hg19, 20,001bp)")
+    print("    + coverage_pad_bp=15 (default) -> 20,031bp pre-liftover")
     print()
     print("Commit test_data/snakemake/ to the repo, then run:")
     print("  BASE_DIR=/path/to/test_base pytest -m snakemake_integration")

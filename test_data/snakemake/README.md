@@ -135,6 +135,65 @@ at generation time, so ref-validation passes with nothing dropped.
 
 GDC-format manifest pointing at the four synthetic MAFs by UUID and filename.
 
+#### `data/FM/`
+
+Two synthetic FM-AD aliquot MAFs (hg38 native, one per case), plus a third
+case with metadata but no MAF file.
+
+**Case 1 — SYN-FM-0001 (LUAD):**
+
+| Position | Encoding | GDC_FILTER | Outcome |
+|---|---|---|---|
+| chr7:55,035,532 | MAF `-` insertion (`ref=-`, `alt=A`) | *(blank)* | kept — same poly-A locus GENIE's own MAF `-` fixture proves anchors + left-normalizes correctly (see `data/AACR_genie/`), written directly in hg38 since FM mutations need no liftover |
+| chr9:107,545,380 A→C | plain SNV | *(blank)* | kept — reuses REBC case 1's already-validated ref (A) |
+| chr13:32,953,886 A→T | plain SNV | `NonExonic` | kept — `NonExonic` alone is a positional annotation, not a germline flag |
+| chr15:89,857,671 C→A | plain SNV | `gdc_pon` | **dropped** — FM's own germline/PoN assessment, trusted at prep time by `fm_mutations` |
+
+**Case 2 — SYN-FM-0002 (BRCNOS):**
+
+| Position | Encoding | GDC_FILTER | Outcome |
+|---|---|---|---|
+| chr11:534,287 G→C | plain SNV, written **twice** | *(blank)* | 1 unique row survives — exercises `variants_deduped` / `duplicate_variant_in_maf` (reuses REBC case 2's validated ref G) |
+| chr5:1,295,184 G→T | plain SNV | `NonExonic;common_in_gnomAD` | **dropped** — the combined (`;`-delimited) GDC_FILTER value exercises multi-flag parsing; `common_in_gnomAD` is FM's own germline call |
+
+Net: 4 unique variants survive into `prepared/FM/mutations.tsv`.
+
+**Case 3 — SYN-FM-0003 (KIDNEY):** metadata only (an `Annotated Somatic
+Mutation` row with no matching `Aggregated Somatic Mutation` file) — dropped
+by `fm_samples`/`fm_mutations`, exercising the `no_aggregated_maf` counter.
+
+#### `Manifests/gdc_manifest.FM.txt`
+
+GDC-format manifest for the three FM cases.
+
+#### `data/AACR_genie/genomic_information.txt` — FM panel rows
+
+The same file GENIE's own coverage reads from also carries 9 synthetic
+FoundationOne panel-generation disclosures (`fm_coverage_hg19` reads this
+file directly, mirroring the real cross-study data dependency described in
+`workflow/README.md`). All are sub-windows of GENIE's own SYNPANEL_A EGFR
+gene body (chr7:55,086,725-55,275,031, hg19):
+
+| SEQ_ASSAY_ID | Generation | Region (hg19) |
+|---|---|---|
+| DUKE-F1-T5A | T5A | chr7:55,140,000-55,160,000 |
+| VICC-01-T5A | T5A | chr7:55,155,000-55,175,000 |
+| WAKE-CLINICAL-T5A | T5A | chr7:55,090,000-55,100,000 |
+| DUKE-F1-T7 | T7 | chr7:55,145,000-55,165,000 |
+| VICC-01-T7 | T7 | chr7:55,160,000-55,180,000 |
+| WAKE-CLINICAL-T7 | T7 | chr7:55,200,000-55,210,000 |
+| DUKE-F1-DX1 | DX1 | chr7:55,150,000-55,170,000 |
+| VICC-01-DX1 | DX1 | chr7:55,220,000-55,230,000 |
+| WAKE-CLINICAL-DX1 | DX1 | chr7:55,240,000-55,250,000 |
+
+Per generation, DUKE+VICC overlap/touch and merge into one block that fully
+covers a shared core; WAKE contributes a generation-only region elsewhere.
+`intersection(T5A_union, T7_union, DX1_union)` == exactly
+**chr7:55,150,000-55,170,000** (hg19, 20,001bp) — then padded ±15bp per side
+(default `coverage_pad_bp`) to **55,149,985-55,170,015** (20,031bp) before
+liftover. This is the expected `fm_coverage_hg19` output, verified end-to-end
+(including the real liftOver, which loses 0bp here) by `test_fm_coverage`.
+
 ---
 
 ### `precomputed/` — pre-built Snakemake outputs
@@ -161,6 +220,8 @@ Contents:
 |---|---|
 | `metadata/metadata.REBC.txt` | Live GDC API call that fetches case metadata |
 | `metadata/dropped.REBC.csv` | Companion output of the same GDC metadata rule |
+| `metadata/metadata.FM.txt` | Live GDC API call (`gdc-uuid-oncotree.py`) that `fm_metadata` would otherwise make |
+| `metadata/dropped.FM.csv` | Companion output of the same rule (empty — nothing dropped) |
 | `REBC/coverage.bed` | UCSC chrom.sizes + gap.txt.gz download; whole-chromosome intervals give REBC samples full WGS coverage so TMB is computable |
 | `metadata/metadata.TCGA.txt` | Live GDC API call + cBioPortal/oncotree_mapping OncoTree resolution (`tcga_metadata`) |
 | `metadata/dropped.TCGA.csv` | Companion output of the same TCGA metadata rule |
