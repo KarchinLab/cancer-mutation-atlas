@@ -1,0 +1,50 @@
+primary_diagnosis,primary_site,oncotree_code
+"Acute myeloid leukemia, NOS",Hematopoietic and reticuloendothelial systems,AML
+"Adenocarcinoma, NOS",Bronchus and lung,LUAD
+"Adenocarcinoma, NOS",Colon,COAD
+"Adenocarcinoma, NOS",Rectum,READ
+"Adenocarcinoma, NOS",Stomach,STAD
+"Adenocarcinoma, NOS","Uterus, NOS",UCEC
+Adenosquamous carcinoma,Unknown,CUPNOS
+Angiomyolipoma,Kidney,RAML
+"Astrocytoma, NOS",Brain,DIFG
+Benign cystic nephroma,Kidney,RCC
+"Carcinoma, NOS",Colon,COAD
+"Endometrioid adenocarcinoma, NOS","Uterus, NOS",UEC
+Glioblastoma,Brain,GB
+"Glioma, NOS",Brain,GNOS
+Gliosarcoma,Brain,GSARC
+Hereditary leiomyomatosis & RCC-associated renal cell carcinoma,Kidney,FHRCC
+Infiltrating duct and lobular carcinoma,Breast,MDLC
+Infiltrating duct and mucinous carcinoma,Breast,IMMC
+"Infiltrating duct carcinoma, NOS",Breast,IDC
+"Infiltrating duct carcinoma, NOS",Pancreas,PAAD
+"Infiltrating lobular carcinoma, NOS",Breast,ILC
+"Intraductal carcinoma, NOS",Breast,DCIS
+Intraductal papillary carcinoma,Breast,BRCANOS
+Invasive lobular carcinoma,Breast,ILC
+"Malignant melanoma, NOS",Other and unspecified urinary organs,URMM
+Mucinous carcinoma,Breast,BRCANOS
+Not Reported,Breast,BRCANOS
+Oncocytoma,Kidney,ROCY
+Papillary renal cell carcinoma,Kidney,PRCC
+"Renal cell carcinoma, NOS",Kidney,RCC
+"Renal cell carcinoma, chromophobe type",Kidney,CHRCC
+"Serous adenocarcinoma, NOS",Other and unspecified female genital organs,HGSOC
+"Serous adenocarcinoma, NOS",Ovary,HGSOC
+"Serous adenocarcinoma, NOS",Retroperitoneum and peritoneum,PSEC
+"Squamous cell carcinoma, NOS",Base of tongue,OPHSC
+"Squamous cell carcinoma, NOS",Breast,BRCANOS
+"Squamous cell carcinoma, NOS",Bronchus and lung,LUSC
+"Squamous cell carcinoma, NOS",Floor of mouth,OCSC
+"Squamous cell carcinoma, NOS",Gum,OCSC
+"Squamous cell carcinoma, NOS",Larynx,LXSC
+"Squamous cell carcinoma, NOS",Lip,OCSC
+"Squamous cell carcinoma, NOS",Oropharynx,OPHSC
+"Squamous cell carcinoma, NOS",Other and ill-defined sites,CUPNOS
+"Squamous cell carcinoma, NOS","Other and ill-defined sites in lip, oral cavity and pharynx",OCSC
+"Squamous cell carcinoma, NOS",Other and unspecified parts of mouth,OCSC
+"Squamous cell carcinoma, NOS",Other and unspecified parts of tongue,OCSC
+"Squamous cell carcinoma, NOS",Tonsil,OPHSC
+Unknown,Kidney,RCC
+"Urothelial carcinoma, NOS",Kidney,UTUC
