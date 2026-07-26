@@ -5,12 +5,11 @@ from __future__ import annotations
 import csv
 import dataclasses
 import json
+from collections import defaultdict
 from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.parquet as pq
-
-from collections import defaultdict
 
 from cancer_mutation_atlas.model import (
     AtlasStats,

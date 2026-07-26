@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import ClassVar, TypedDict
 
 import pandas as pd
 
@@ -106,7 +106,7 @@ class TestComputePanelFreqStats:
 
     def test_per_panel_row_count(self):
         df = self._base_df()
-        summary, detail = compute_panel_freq_stats(df, **COLS, panel_total_samples=self._totals())
+        summary, _detail = compute_panel_freq_stats(df, **COLS, panel_total_samples=self._totals())
         assert len(summary) == 3
 
     def test_n_samples(self):
@@ -586,7 +586,9 @@ class TestSlippageIndelFilter:
 
 class TestMismappingFilter:
     # chr1: conservative repeat [100, 200); transposable-element repeat [300, 400)
-    REPEATS = {"chr1": [(100, 200, True), (300, 400, False)]}
+    REPEATS: ClassVar[dict[str, list[tuple[int, int, bool]]]] = {
+        "chr1": [(100, 200, True), (300, 400, False)]
+    }
 
     def _df(self):
         return _maf([
@@ -634,7 +636,7 @@ class TestMismappingFilter:
 
 
 class TestUnsupportedRecurrenceFilter:
-    UR_COLS: _GdcCols = {
+    UR_COLS: ClassVar[_GdcCols] = {
         "contig_col": "chrom", "pos_col": "pos", "ref_col": "ref",
         "alt_col": "alt", "sample_col": "sample",
         "alt_depth_col": "ad", "total_depth_col": "dp",
@@ -693,7 +695,7 @@ class TestUnsupportedRecurrenceFilter:
 
 
 class TestApplyGdcWgsArtifactFilters:
-    COLS: _GdcCols = {
+    COLS: ClassVar[_GdcCols] = {
         "contig_col": "chrom", "pos_col": "pos", "ref_col": "ref",
         "alt_col": "alt", "sample_col": "sample",
         "alt_depth_col": "ad", "total_depth_col": "dp",

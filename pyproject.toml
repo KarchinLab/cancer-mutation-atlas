@@ -20,7 +20,7 @@ workflow = [
 ]
 dev = [
     "cancer-mutation-atlas[workflow]",
-    "pytest", "pytest-cov", "ruff", "pyright",
+    "pytest", "pytest-cov", "ruff>=0.16.0", "pyright",
 ]
 
 [build-system]

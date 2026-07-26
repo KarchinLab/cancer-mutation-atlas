@@ -6,9 +6,10 @@ import heapq
 import logging
 import statistics
 from collections import defaultdict
+from collections.abc import Iterable
 from operator import attrgetter
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from cancer_mutation_atlas.io import read_coverage, read_manifest, read_mutations, read_samples
 from cancer_mutation_atlas.model import (
@@ -272,8 +273,8 @@ def _add_panelled_study(
             f"(unknown panels: {', '.join(sorted(unknown_panels))})"
         )
 
-    for panel in sample_groups:
-        itc.add_study(sample_groups[panel], interval_groups[panel], label=panel)
+    for panel, samples in sample_groups.items():
+        itc.add_study(samples, interval_groups[panel], label=panel)
 
     return excluded, excluded_ids
 

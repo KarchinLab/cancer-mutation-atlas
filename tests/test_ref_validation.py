@@ -443,7 +443,7 @@ def test_left_normalize_already_normalized(fasta: pyfaidx.Fasta) -> None:
 
 def test_left_normalize_lowercases_input(fasta: pyfaidx.Fasta) -> None:
     """Input alleles are uppercased in the output."""
-    pos, ref, alt = left_normalize("chr1", 1, "a", "t", fasta)
+    _pos, ref, alt = left_normalize("chr1", 1, "a", "t", fasta)
     assert ref == "A"
     assert alt == "T"
 
@@ -455,6 +455,7 @@ def test_left_normalize_lowercases_input(fasta: pyfaidx.Fasta) -> None:
 def _make_report_fixtures(tmp_path: Path):  # type: ignore[return]
     """Shared setup for report tests: returns (dropout_stats, atlas_stats)."""
     from collections import Counter
+
     from cancer_mutation_atlas.collate import collate, compute_atlas_stats
     from cancer_mutation_atlas.model import CoverageIndex, Interval, Mutation, Sample
 
