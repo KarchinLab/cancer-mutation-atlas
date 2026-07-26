@@ -18,9 +18,15 @@ workflow = [
     "plotly>=6.7.0",
     "nbconvert", "jupyter", "matplotlib", "numpy", "xlrd",
 ]
-dev = [
-    "cancer-mutation-atlas[workflow]",
+# Everything CI needs to lint, type-check, and run the test suite. Deliberately
+# excludes the heavy half of [workflow] (snakemake, jupyter, nbconvert,
+# matplotlib, xlrd), which nothing under src/ or tests/ imports.
+test = [
     "pytest", "pytest-cov", "ruff>=0.16.0", "pyright",
+    "pandas", "pyfaidx", "plotly>=6.7.0",
+]
+dev = [
+    "cancer-mutation-atlas[workflow,test]",
 ]
 
 [build-system]

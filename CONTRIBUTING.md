@@ -40,6 +40,11 @@ Install based on your role:
   pip install -e ".[dev]"   # or: uv pip install -e ".[dev]"
   ```
 
+- **Lint / test only** (what CI installs — skips Snakemake, Jupyter, matplotlib):
+  ```bash
+  uv sync --locked --extra test
+  ```
+
 Activate the pre-push hook (runs linting and tests automatically before every push) — run once after cloning:
 
 ```bash
