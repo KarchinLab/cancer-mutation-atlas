@@ -64,6 +64,19 @@ REBC — 2 samples, one VCF per case (hg38 native, WGS coverage):
     SYN-REBC-0001: 5 variants, 3 pass all filters, 1 dropped_filter, 1 dropped_normal_gt
     SYN-REBC-0002: 5 variants, 5 pass filters, 1 of those dropped_low_ad
     Net: 7 covered variants from REBC in the atlas.
+
+TCGA -- 3 cases, 4 aliquot MAFs (hg38 native, WXS ensemble masked MAFs):
+    TCGA-AA-0001 (COAD, agilent_v2): TWO aliquot MAFs exercising multi-aliquot
+        selection -- a Primary Tumor MAF (chr7 EGFR, KEPT) and a Metastatic MAF
+        (chr10 PTEN, DROPPED); tcga_mutations keeps only the Primary's variant.
+    TCGA-BB-0002 (GBM, vcrome):        single Primary Tumor MAF (chr17 TP53).
+    TCGA-CC-0003 (LUAD, intersection): single Primary Tumor MAF (chr3 CTNNB1).
+    Precomputed (bypass network, mirroring REBC): metadata.TCGA.txt + dropped
+        (GDC API + oncotree), capture_kits.TCGA.csv (GDC BAM query), and the
+        per-design capture_kits/<design>.bed (GitHub/Synapse + liftover).
+        tcga_coverage / tcga_samples / tcga_mutations run for real.
+    Net: 3 covered variants from TCGA in the atlas (the Metastatic aliquot's
+    variant is excluded by MAF selection).
 """
 
 from __future__ import annotations
@@ -141,6 +154,115 @@ REBC_CASE2_VARIANTS = [
 # Synthetic deterministic UUIDs for REBC file IDs
 _REBC_UUID1 = "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
 _REBC_UUID2 = "b2c3d4e5-f6a7-8901-bcde-f12345678901"
+
+# ---------------------------------------------------------------------------
+# TCGA fixture data -- hg38 native (WXS ensemble masked MAFs, no liftover)
+# ---------------------------------------------------------------------------
+# TCGA is the most involved study to fixture because of two extra mechanisms
+# REBC/FM don't have (see workflow/rules/TCGA.smk):
+#
+#   1. Multi-aliquot MAF selection (tcga_mutations): GDC may have several aliquot
+#      MAFs per case; exactly one is kept, preferring the highest-priority tumor
+#      sample (Primary > New-Primary > Recurrent > Metastatic).  Case TCGA-AA-0001
+#      has TWO MAFs (a Primary Tumor and a Metastatic aliquot) with a different
+#      variant in each; the Primary is selected, so its variant reaches
+#      mutations.tsv and the Metastatic aliquot's variant does not.
+#
+#   2. Capture-kit -> coverage-design assignment.  Normally tcga_capture_kits
+#      queries GDC BAM read-group metadata and tcga_capture_kit_beds downloads
+#      public Agilent V2 / VCRome BEDs from GitHub (+ lifts them) at run time.
+#      Both are bypassed here exactly as REBC bypasses its live UCSC coverage
+#      call: capture_kits.TCGA.csv and the assembled per-design BEDs under
+#      prepared/TCGA/capture_kits/ are precomputed and committed, so tcga_coverage
+#      and tcga_samples run for real against them (no network).  OncoTree codes
+#      are likewise baked into the precomputed metadata.TCGA.txt (bypassing the
+#      GDC API + cbioportal/oncotree_mapping resolution), same as REBC/FM.
+#
+# Positions are hg38 (TCGA has_liftover=False) and reuse loci already verified by
+# the REBC/GENIE fixtures where possible; placeholder refs are overwritten from
+# hg38.fa when --tools-dir is supplied (same path as REBC).
+# Each variant entry: (chrom, pos_1based, placeholder_ref, alt).
+
+# Case TCGA-AA-0001 (COAD, agilent_v2) -- TWO aliquot MAFs to exercise selection.
+_TCGA_AA_PRIMARY_VARIANTS = [
+    ("chr7", 55_191_822, "T", "G"),    # EGFR L858R (hg38) -- kept (Primary Tumor)
+]
+_TCGA_AA_MET_VARIANTS = [
+    ("chr10", 87_864_470, "A", "C"),   # PTEN region -- DROPPED (Metastatic aliquot)
+]
+# Case TCGA-BB-0002 (GBM, vcrome) -- single Primary Tumor MAF.
+_TCGA_BB_VARIANTS = [
+    ("chr17", 7_674_232, "C", "A"),    # TP53 R175H (hg38) -- verified locus
+]
+# Case TCGA-CC-0003 (LUAD, intersection fallback) -- single Primary Tumor MAF.
+_TCGA_CC_VARIANTS = [
+    ("chr3", 41_266_086, "G", "T"),    # CTNNB1 region (hg38) -- verified locus
+]
+
+# Synthetic deterministic UUIDs for the four TCGA MAF files.
+_TCGA_UUID_AA_PRIMARY = "c3d4e5f6-a7b8-9012-cdef-123456789abc"
+_TCGA_UUID_AA_MET = "d4e5f6a7-b8c9-0123-def0-23456789abcd"
+_TCGA_UUID_BB = "e5f6a7b8-c9d0-1234-ef01-3456789abcde"
+_TCGA_UUID_CC = "f6a7b8c9-d0e1-2345-f012-456789abcdef"
+
+# One record per aliquot MAF file.  `barcode`/`sample_type` drive the
+# multi-aliquot selection in tcga_mutations; the remaining fields populate the
+# precomputed metadata.TCGA.txt (no commas anywhere -- it is a plain CSV).
+_TCGA_FILES = [
+    dict(uuid=_TCGA_UUID_AA_PRIMARY,
+         file_name="TCGA-AA-0001.primary.wxs.aliquot_ensemble_masked.maf.gz",
+         submitter_id="TCGA-AA-0001",
+         barcode="TCGA-AA-0001-01A-01D-A000-10", sample_type="Primary Tumor",
+         project_id="TCGA-COAD", disease_type="Colon Adenocarcinoma",
+         primary_site="Colon", primary_diagnosis="Adenocarcinoma NOS",
+         tissue="Colon NOS", oncotree="COAD",
+         variants=_TCGA_AA_PRIMARY_VARIANTS),
+    dict(uuid=_TCGA_UUID_AA_MET,
+         file_name="TCGA-AA-0001.metastatic.wxs.aliquot_ensemble_masked.maf.gz",
+         submitter_id="TCGA-AA-0001",
+         barcode="TCGA-AA-0001-06A-01D-A000-10", sample_type="Metastatic",
+         project_id="TCGA-COAD", disease_type="Colon Adenocarcinoma",
+         primary_site="Colon", primary_diagnosis="Adenocarcinoma NOS",
+         tissue="Colon NOS", oncotree="COAD",
+         variants=_TCGA_AA_MET_VARIANTS),
+    dict(uuid=_TCGA_UUID_BB,
+         file_name="TCGA-BB-0002.primary.wxs.aliquot_ensemble_masked.maf.gz",
+         submitter_id="TCGA-BB-0002",
+         barcode="TCGA-BB-0002-01A-01D-A000-10", sample_type="Primary Tumor",
+         project_id="TCGA-GBM", disease_type="Glioblastoma",
+         primary_site="Brain", primary_diagnosis="Glioblastoma",
+         tissue="Brain NOS", oncotree="GBM",
+         variants=_TCGA_BB_VARIANTS),
+    dict(uuid=_TCGA_UUID_CC,
+         file_name="TCGA-CC-0003.primary.wxs.aliquot_ensemble_masked.maf.gz",
+         submitter_id="TCGA-CC-0003",
+         barcode="TCGA-CC-0003-01A-01D-A000-10", sample_type="Primary Tumor",
+         project_id="TCGA-LUAD", disease_type="Lung Adenocarcinoma",
+         primary_site="Lung", primary_diagnosis="Adenocarcinoma NOS",
+         tissue="Lung NOS", oncotree="LUAD",
+         variants=_TCGA_CC_VARIANTS),
+]
+
+# Capture-kit -> design assignment (precomputed capture_kits.TCGA.csv).  Bypasses
+# the live GDC BAM read-group query in tcga_capture_kits.  kit_name is cosmetic
+# here (the design is already resolved); kept comma-free for the plain CSV.
+# (submitter_id, kit_name, kit_safe_name)
+_TCGA_CAPTURE_KITS = [
+    ("TCGA-AA-0001", "Custom V2 Exome Bait", "agilent_v2"),
+    ("TCGA-BB-0002", "VCRome", "vcrome"),
+    ("TCGA-CC-0003", "", "intersection"),   # no resolvable kit -> intersection fallback
+]
+
+# Per-design hg38 coverage BEDs (BED3, 0-based half-open), precomputed to bypass
+# the GitHub/Synapse downloads + liftover in tcga_capture_kit_beds.  Each design's
+# single ~150 kb interval spans that design's case's variant locus and clears the
+# 100 kb TMB-coverage floor, so the covered TCGA variants reach the atlas.
+# design -> list of (chrom, start0, end)
+_TCGA_DESIGN_BEDS = {
+    "agilent_v2":   [("chr7", 55_150_000, 55_300_000)],   # covers EGFR chr7:55,191,822
+    "vcrome":       [("chr17", 7_600_000, 7_750_000)],    # covers TP53 chr17:7,674,232
+    "intersection": [("chr3", 41_200_000, 41_350_000)],   # covers CTNNB1 chr3:41,266,086
+}
 
 # ---------------------------------------------------------------------------
 # Ref allele lookup via liftOver + pyfaidx
@@ -525,6 +647,165 @@ def _write_rebc_coverage(out_dir: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# TCGA file writers
+# ---------------------------------------------------------------------------
+
+def _resolve_tcga_refs(tools_dir: Path | None) -> dict[tuple[str, int], str]:
+    """Look up hg38 ref alleles for every TCGA variant (already hg38, no liftover)."""
+    if tools_dir is None:
+        return {}
+    fasta = tools_dir / "hg38.fa"
+    if not fasta.exists():
+        return {}
+    positions = [
+        (chrom, pos)
+        for rec in _TCGA_FILES
+        for (chrom, pos, _ref, _alt) in rec["variants"]
+    ]
+    return _lookup_refs_hg38(positions, fasta)
+
+
+def _build_tcga_maf(rec: dict, refs: dict[tuple[str, int], str]) -> str:
+    """Build a minimal GDC-style ensemble masked MAF for one aliquot.
+
+    Written in GDC conventions the tcga_mutations rule expects: a leading
+    '#'-comment line (skipped via comment='#'), a tab-separated header, and
+    chromosomes WITHOUT the 'chr' prefix (the rule re-adds it).  Only the six
+    columns tcga_mutations reads are meaningful; the rest are realistic filler.
+    """
+    lines = [
+        "#version gdc-1.0.0",
+        "\t".join([
+            "Hugo_Symbol", "Chromosome", "Start_Position", "Reference_Allele",
+            "Tumor_Seq_Allele2", "Tumor_Sample_Barcode", "t_alt_count", "t_depth",
+        ]),
+    ]
+    for chrom, pos, placeholder_ref, alt in rec["variants"]:
+        ref = refs.get((chrom, pos), placeholder_ref)
+        gdc_chrom = chrom[3:] if chrom.startswith("chr") else chrom
+        lines.append("\t".join([
+            "SYN", gdc_chrom, str(pos), ref, alt, rec["barcode"], "30", "100",
+        ]))
+    return "\n".join(lines) + "\n"
+
+
+def _write_tcga_mafs(
+    out_dir: Path,
+    refs: dict[tuple[str, int], str],
+) -> None:
+    """Write the four synthetic TCGA aliquot MAFs under data/TCGA/<uuid>/<name>."""
+    tcga_data_dir = out_dir / "data" / "TCGA"
+    for rec in _TCGA_FILES:
+        path = tcga_data_dir / rec["uuid"] / rec["file_name"]
+        _write_vcf_gz(path, _build_tcga_maf(rec, refs))
+        print(f"  TCGA MAF        -> {path}  ({rec['sample_type']})")
+
+
+def _write_tcga_manifest(out_dir: Path) -> None:
+    """Write gdc_manifest.TCGA.txt pointing at the four synthetic MAFs by UUID."""
+    manifests_dir = out_dir / "Manifests"
+    manifests_dir.mkdir(parents=True, exist_ok=True)
+    path = manifests_dir / "gdc_manifest.TCGA.txt"
+    rows = ["id\tfilename\tmd5\tsize\tstate\n"]
+    for rec in _TCGA_FILES:
+        rows.append(f"{rec['uuid']}\t{rec['file_name']}\t{'0'*32}\t0\treleased\n")
+    path.write_text("".join(rows))
+    print(f"  TCGA manifest   -> {path}")
+
+
+# Columns produced by scripts/gdc-uuid-oncotree.py (metadata.TCGA.txt).  tcga
+# rules read: submitter_id, file_id, file_name, tumor_sample_type,
+# tumor_sample_barcode (tcga_mutations) and submitter_id, oncotree_code
+# (tcga_samples); the rest are faithful filler so the precomputed file matches
+# the real GDC-derived shape.
+_TCGA_METADATA_COLUMNS = [
+    "file_id", "file_name", "workflow_type", "data_type", "experimental_strategy",
+    "access", "case_id", "submitter_id", "project_id", "disease_type",
+    "primary_site", "primary_diagnosis", "tissue_or_organ_of_origin",
+    "oncotree_code", "tumor_sample_barcode", "tumor_sample_type",
+]
+
+
+def _write_tcga_metadata(out_dir: Path) -> None:
+    """Write precomputed metadata.TCGA.txt + dropped.TCGA.csv (bypass GDC API).
+
+    These are the two outputs of the tcga_metadata rule.  Pre-populating both
+    stops Snakemake from re-running the GDC files/cases API queries and the
+    cbioportal/oncotree_mapping resolution at test time (same approach as REBC).
+    """
+    metadata_dir = out_dir / "precomputed" / "metadata"
+    metadata_dir.mkdir(parents=True, exist_ok=True)
+
+    rows = [",".join(_TCGA_METADATA_COLUMNS) + "\n"]
+    for rec in _TCGA_FILES:
+        values = {
+            "file_id": rec["uuid"],
+            "file_name": rec["file_name"],
+            "workflow_type": "Aliquot Ensemble Somatic Variant Merging and Masking",
+            "data_type": "Masked Somatic Mutation",
+            "experimental_strategy": "WXS",
+            "access": "open",
+            "case_id": f"SYNTHETIC-{rec['submitter_id']}",
+            "submitter_id": rec["submitter_id"],
+            "project_id": rec["project_id"],
+            "disease_type": rec["disease_type"],
+            "primary_site": rec["primary_site"],
+            "primary_diagnosis": rec["primary_diagnosis"],
+            "tissue_or_organ_of_origin": rec["tissue"],
+            "oncotree_code": rec["oncotree"],
+            "tumor_sample_barcode": rec["barcode"],
+            "tumor_sample_type": rec["sample_type"],
+        }
+        rows.append(",".join(values[c] for c in _TCGA_METADATA_COLUMNS) + "\n")
+    path = metadata_dir / "metadata.TCGA.txt"
+    path.write_text("".join(rows))
+    print(f"  TCGA metadata   -> {path}")
+
+    dropped_path = metadata_dir / "dropped.TCGA.csv"
+    dropped_path.write_text(",".join([*_TCGA_METADATA_COLUMNS, "reason"]) + "\n")
+    print(f"  TCGA dropped    -> {dropped_path}")
+
+
+def _write_tcga_capture_kits(out_dir: Path) -> None:
+    """Write precomputed capture_kits.TCGA.csv (bypass GDC BAM read-group query).
+
+    Output of the tcga_capture_kits rule.  tcga_samples joins on submitter_id and
+    tcga_coverage reads kit_safe_name from here to discover which per-design BEDs
+    to assemble; both run for real against this file.
+    """
+    metadata_dir = out_dir / "precomputed" / "metadata"
+    metadata_dir.mkdir(parents=True, exist_ok=True)
+    path = metadata_dir / "capture_kits.TCGA.csv"
+    rows = ["submitter_id,kit_name,kit_safe_name\n"]
+    for submitter_id, kit_name, kit_safe_name in _TCGA_CAPTURE_KITS:
+        rows.append(f"{submitter_id},{kit_name},{kit_safe_name}\n")
+    path.write_text("".join(rows))
+    print(f"  TCGA kits       -> {path}")
+
+
+def _write_tcga_capture_kit_beds(out_dir: Path) -> None:
+    """Write precomputed per-design hg38 BEDs (bypass GitHub/Synapse + liftover).
+
+    This is the directory output of the tcga_capture_kit_beds rule
+    (prepared/TCGA/capture_kits/<design>.bed).  Pre-populating it lets tcga_coverage
+    assemble coverage.bed for real without the network downloads and liftover the
+    real rule performs.  A .snakemake_timestamp marker is written so Snakemake
+    treats the copied directory as a completed directory output.
+    """
+    kit_dir = out_dir / "precomputed" / "TCGA" / "capture_kits"
+    kit_dir.mkdir(parents=True, exist_ok=True)
+    for design, intervals in _TCGA_DESIGN_BEDS.items():
+        bed_path = kit_dir / f"{design}.bed"
+        bed_path.write_text(
+            "".join(f"{chrom}\t{start}\t{end}\n" for chrom, start, end in intervals)
+        )
+        print(f"  TCGA {design:12s}-> {bed_path}")
+    # Snakemake writes this marker inside directory() outputs; committing it makes
+    # the copied directory look like a finished output rather than a stale one.
+    (kit_dir / ".snakemake_timestamp").write_text("")
+
+
+# ---------------------------------------------------------------------------
 # Germline resource stubs
 # ---------------------------------------------------------------------------
 
@@ -643,6 +924,15 @@ def main() -> None:
         print("  (no --tools-dir; using placeholder ref alleles)")
     print()
 
+    # Resolve hg38 ref alleles for TCGA MAF positions (already hg38)
+    print("=== Resolving TCGA ref alleles ===")
+    tcga_refs = _resolve_tcga_refs(tools_dir)
+    for (chrom, pos), ref in tcga_refs.items():
+        print(f"  {chrom}:{pos:>12,}  -> {ref}")
+    if not tcga_refs:
+        print("  (no --tools-dir; using placeholder ref alleles)")
+    print()
+
     if args.verify:
         print("--verify not yet implemented; run without --verify to write files.")
         return
@@ -660,6 +950,14 @@ def main() -> None:
     _write_rebc_manifest(out_dir, uuid1, fname1, uuid2, fname2)
     _write_rebc_metadata(out_dir, uuid1, fname1, uuid2, fname2)
     _write_rebc_coverage(out_dir)
+    print()
+
+    print("=== TCGA ===")
+    _write_tcga_mafs(out_dir, tcga_refs)
+    _write_tcga_manifest(out_dir)
+    _write_tcga_metadata(out_dir)
+    _write_tcga_capture_kits(out_dir)
+    _write_tcga_capture_kit_beds(out_dir)
     print()
 
     print("=== Germline resource stubs ===")
@@ -685,6 +983,10 @@ def main() -> None:
     print("    dropped_filter   == 1  (FILTER=germline in case 1)")
     print("    dropped_normal_gt == 1  (normal GT=0/1 in case 1)")
     print("    dropped_low_ad   == 1  (alt_depth=3 in case 2)")
+    print("  TCGA multi-aliquot MAF selection:")
+    print("    files_collapsed_multi_maf == 1  (TCGA-AA-0001 Metastatic aliquot dropped)")
+    print("    variants_output           == 3  (EGFR + TP53 + CTNNB1; PTEN excluded)")
+    print("    samples (all 3 cases kept, every design has a BED)")
     print()
     print("Commit test_data/snakemake/ to the repo, then run:")
     print("  BASE_DIR=/path/to/test_base pytest -m snakemake_integration")

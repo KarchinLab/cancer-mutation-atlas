@@ -1,0 +1,4 @@
+submitter_id,kit_name,kit_safe_name
+TCGA-AA-0001,Custom V2 Exome Bait,agilent_v2
+TCGA-BB-0002,VCRome,vcrome
+TCGA-CC-0003,,intersection
