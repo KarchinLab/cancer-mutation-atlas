@@ -15,7 +15,7 @@ cma = "cancer_mutation_atlas.cli:main"
 [project.optional-dependencies]
 workflow = [
     "snakemake", "pulp<=2.7.0", "pandas", "pyfaidx", "requests",
-    "plotly>=6.7.0",
+    "plotly>=6.9.0",
     "nbconvert", "jupyter", "matplotlib", "numpy", "xlrd",
 ]
 # Everything CI needs to lint, type-check, and run the test suite. Deliberately
@@ -23,7 +23,7 @@ workflow = [
 # matplotlib, xlrd), which nothing under src/ or tests/ imports.
 test = [
     "pytest", "pytest-cov", "ruff>=0.16.0", "pyright",
-    "pandas", "pyfaidx", "plotly>=6.7.0",
+    "pandas", "pyfaidx", "plotly>=6.9.0",
 ]
 dev = [
     "cancer-mutation-atlas[workflow,test]",
