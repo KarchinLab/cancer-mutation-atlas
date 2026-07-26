@@ -49,7 +49,6 @@ from typing import cast
 
 import pandas as pd
 
-
 # ---------------------------------------------------------------------------
 # Shared helpers
 # ---------------------------------------------------------------------------
@@ -862,9 +861,8 @@ def _is_slippage_context(
             seq[i:i + k] == seq[:k] for i in range(0, len(seq) - k + 1, k)
         ):
             return True  # k-bp tandem repeat
-    if sum(b in "AT" for b in seq.upper()) / len(seq) >= at_rich_frac:
-        return True  # AT-rich low-complexity
-    return False
+    # AT-rich low-complexity
+    return sum(b in "AT" for b in seq.upper()) / len(seq) >= at_rich_frac
 
 
 def slippage_indel_filter(

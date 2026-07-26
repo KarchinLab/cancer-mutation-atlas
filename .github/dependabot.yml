@@ -1,0 +1,23 @@
+version: 2
+updates:
+  # Python dependencies. The native "uv" ecosystem updates pyproject.toml and
+  # uv.lock together; CI installs from the lock, so a bump here is what CI runs.
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      # Lint/type-check tooling moves as one PR — a new ruff or pyright can add
+      # rules that fail CI, and reviewing that fallout in one place beats
+      # having it surface on an unrelated feature branch.
+      dev-tooling:
+        patterns:
+          - "ruff"
+          - "pyright"
+          - "pytest"
+          - "pytest-cov"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

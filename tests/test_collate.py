@@ -1,11 +1,10 @@
 """Tests for the collation algorithm."""
 
 import logging
+from collections import Counter
 from pathlib import Path
 
 import pytest
-
-from collections import Counter
 
 from cancer_mutation_atlas.collate import (
     _add_panelled_study,
@@ -15,7 +14,7 @@ from cancer_mutation_atlas.collate import (
     compute_atlas_stats,
     partition_by_oncotree,
 )
-from cancer_mutation_atlas.model import Interval, CoverageIndex, Mutation, Sample
+from cancer_mutation_atlas.model import CoverageIndex, Interval, Mutation, Sample
 
 
 def _collate_with_atlas_stats(itc, mutations):

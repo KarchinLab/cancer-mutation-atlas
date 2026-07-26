@@ -32,14 +32,16 @@ from cancer_mutation_atlas.io import (
 )
 from cancer_mutation_atlas.vcf import vcfs_to_mutations
 
+logger = logging.getLogger(__name__)
+
 
 def _cmd_collate(args: argparse.Namespace) -> None:
     valid_codes = None
     if args.oncotree_codes:
         valid_codes = read_oncotree_codes(args.oncotree_codes)
-        logging.info("Loaded %d valid OncoTree codes from %s", len(valid_codes), args.oncotree_codes)
+        logger.info("Loaded %d valid OncoTree codes from %s", len(valid_codes), args.oncotree_codes)
 
-    logging.info("Loading studies from %s", args.manifest)
+    logger.info("Loading studies from %s", args.manifest)
     itc, mutations, excluded_oncotree, excluded_sample_ids = load_studies(
         args.manifest, valid_codes
     )
@@ -47,59 +49,61 @@ def _cmd_collate(args: argparse.Namespace) -> None:
     rows, uncovered, dropout_stats, sample_rows, sample_coverage = collate(
         itc, mutations, excluded_oncotree, excluded_sample_ids
     )
-    logging.info("Collated %d unique variants (%d uncovered)", len(rows), len(uncovered))
+    logger.info("Collated %d unique variants (%d uncovered)", len(rows), len(uncovered))
 
     write_output(args.output, rows)
-    logging.info("Wrote output to %s", args.output)
+    logger.info("Wrote output to %s", args.output)
 
     if uncovered:
         if args.uncovered:
             write_uncovered(args.uncovered, uncovered)
-            logging.info("Wrote %d uncovered variants to %s", len(uncovered), args.uncovered)
+            logger.info("Wrote %d uncovered variants to %s", len(uncovered), args.uncovered)
         else:
-            logging.warning(
+            logger.warning(
                 "%d variants had no carriers within any coverage region (use --uncovered to save them)",
                 len(uncovered),
             )
 
     if args.dropout_stats:
         write_dropout_stats(args.dropout_stats, dropout_stats)
-        logging.info("Wrote collation dropout stats to %s", args.dropout_stats)
+        logger.info("Wrote collation dropout stats to %s", args.dropout_stats)
 
     if args.sample_coverage:
         write_sample_coverage(args.sample_coverage, sample_coverage)
-        logging.info("Wrote sample coverage records (%d samples) to %s", len(sample_coverage), args.sample_coverage)
+        logger.info("Wrote sample coverage records (%d samples) to %s", len(sample_coverage), args.sample_coverage)
 
     if args.parquet_oncotree:
         write_parquet_oncotree(args.parquet_oncotree, rows)
-        logging.info("Wrote oncotree parquet to %s", args.parquet_oncotree)
+        logger.info("Wrote oncotree parquet to %s", args.parquet_oncotree)
 
     if args.parquet_study:
         write_parquet_study(args.parquet_study, rows)
-        logging.info("Wrote study parquet to %s", args.parquet_study)
+        logger.info("Wrote study parquet to %s", args.parquet_study)
 
     if args.parquet_per_sample:
         write_parquet_per_sample(args.parquet_per_sample, sample_rows)
-        logging.info("Wrote per-sample parquet to %s (%d rows)", args.parquet_per_sample, len(sample_rows))
+        logger.info("Wrote per-sample parquet to %s (%d rows)", args.parquet_per_sample, len(sample_rows))
 
 
 def _cmd_compute_atlas_stats(args: argparse.Namespace) -> None:
-    import pyarrow.parquet as pq
     from collections import Counter
+
+    import pyarrow.parquet as pq
+
     from cancer_mutation_atlas.io import read_output
 
     rows = read_output(args.atlas)
-    logging.info("Loaded %d filtered variants from %s", len(rows), args.atlas)
+    logger.info("Loaded %d filtered variants from %s", len(rows), args.atlas)
 
     sample_coverage = read_sample_coverage(args.sample_coverage)
-    logging.info("Loaded coverage for %d samples from %s", len(sample_coverage), args.sample_coverage)
+    logger.info("Loaded coverage for %d samples from %s", len(sample_coverage), args.sample_coverage)
 
     dropout_stats = read_dropout_stats(args.dropout_stats)
 
     # Build per-sample variant counts from the filtered per-sample parquet.
     table = pq.read_table(args.parquet_per_sample, columns=["sample"])
     sample_variant_counts: dict[str, int] = Counter(table.column("sample").to_pylist())
-    logging.info("Counted variants for %d samples from %s", len(sample_variant_counts), args.parquet_per_sample)
+    logger.info("Counted variants for %d samples from %s", len(sample_variant_counts), args.parquet_per_sample)
 
     atlas_stats = compute_atlas_stats(
         rows=rows,
@@ -110,7 +114,7 @@ def _cmd_compute_atlas_stats(args: argparse.Namespace) -> None:
     )
 
     write_atlas_stats(args.output, atlas_stats)
-    logging.info("Wrote atlas stats to %s", args.output)
+    logger.info("Wrote atlas stats to %s", args.output)
 
 
 def _cmd_report(args: argparse.Namespace) -> None:
@@ -128,13 +132,13 @@ def _cmd_report(args: argparse.Namespace) -> None:
         germline_filter_stats=gf_stats,
         prep_stats=prep_stats,
     )
-    logging.info("Wrote QC report to %s", args.output)
+    logger.info("Wrote QC report to %s", args.output)
 
 
 def _cmd_validate_refs(args: argparse.Namespace) -> None:
     from cancer_mutation_atlas.ref_validation import validate_refs
     stats = validate_refs(args.input, args.fasta, args.output, args.stats, args.study)
-    logging.info(
+    logger.info(
         "validate-refs %s: kept=%d rc_fixed=%d dropped=%d",
         args.study, stats.kept, stats.rc_fixed, stats.dropped,
     )
@@ -150,7 +154,7 @@ def _cmd_germline_filter(args: argparse.Namespace) -> None:
     from cancer_mutation_atlas.io import read_output
 
     rows = read_output(args.atlas)
-    logging.info("Loaded %d variants from %s", len(rows), args.atlas)
+    logger.info("Loaded %d variants from %s", len(rows), args.atlas)
 
     oc_data = parse_oc_output(args.oc_output)
 
@@ -174,7 +178,7 @@ def _cmd_germline_filter(args: argparse.Namespace) -> None:
     )
 
     write_output(args.output, retained)
-    logging.info("Wrote %d retained variants to %s", len(retained), args.output)
+    logger.info("Wrote %d retained variants to %s", len(retained), args.output)
 
     if args.parquet_oncotree:
         write_parquet_oncotree(args.parquet_oncotree, retained)
@@ -184,21 +188,21 @@ def _cmd_germline_filter(args: argparse.Namespace) -> None:
         from cancer_mutation_atlas.io import filter_parquet_per_sample
         retained_keys = {(r.contig, r.start, r.ref, r.alt) for r in retained}
         n = filter_parquet_per_sample(args.parquet_per_sample_in, args.parquet_per_sample, retained_keys)
-        logging.info("Wrote %d per-sample rows to %s", n, args.parquet_per_sample)
+        logger.info("Wrote %d per-sample rows to %s", n, args.parquet_per_sample)
     if args.stats:
         write_germline_filter_stats(args.stats, stats)
-        logging.info("Wrote germline filter stats to %s", args.stats)
+        logger.info("Wrote germline filter stats to %s", args.stats)
 
 
 def _cmd_atlas_to_oc_input(args: argparse.Namespace) -> None:
     write_oc_input(args.atlas, args.output)
-    logging.info("Wrote OpenCravat input to %s", args.output)
+    logger.info("Wrote OpenCravat input to %s", args.output)
 
 
 def _cmd_compute_liftover_stats(args: argparse.Namespace) -> None:
     stats = compute_liftover_stats(args.study, args.before, args.unmapped)
     write_liftover_stats(args.output, stats)
-    logging.info(
+    logger.info(
         "Wrote liftover stats for %s to %s (%.2f%% bp lost)",
         args.study, args.output, stats.total_pct_lost,
     )
@@ -207,7 +211,7 @@ def _cmd_compute_liftover_stats(args: argparse.Namespace) -> None:
 def _cmd_vcf2mutations(args: argparse.Namespace) -> None:
     vcf_paths = [Path(p) for p in args.vcfs]
     vcfs_to_mutations(vcf_paths, args.output, min_tumor_ad=args.min_tumor_ad)
-    logging.info("Wrote mutations to %s", args.output)
+    logger.info("Wrote mutations to %s", args.output)
 
 
 def main(argv: list[str] | None = None) -> None:

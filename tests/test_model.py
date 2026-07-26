@@ -2,7 +2,7 @@
 
 import pytest
 
-from cancer_mutation_atlas.model import Interval, CoverageIndex, Sample
+from cancer_mutation_atlas.model import CoverageIndex, Interval, Sample
 
 
 def make_itc() -> CoverageIndex:

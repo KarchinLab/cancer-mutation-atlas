@@ -15,7 +15,6 @@ from cancer_mutation_atlas.germline import (
 )
 from cancer_mutation_atlas.model import OutputRow
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -352,7 +351,7 @@ def test_classify_stats_total_removed_property() -> None:
     oc = {}
     oc.update(_make_oc(("chr1", 100, "A", "G"), gnomad4=0.002))
     oc.update(_make_oc(("chr1", 200, "C", "T"), thousandgenomes=0.0001))
-    retained, stats = classify_variants(rows, oc_data=oc, hotspots=frozenset(),
+    _retained, stats = classify_variants(rows, oc_data=oc, hotspots=frozenset(),
                                         pon_gdc=frozenset(), pon_gatk=frozenset())
     assert stats.total_input == 3
     assert stats.total_retained == 1
@@ -363,8 +362,8 @@ def test_classify_af_exactly_at_threshold_is_kept() -> None:
     """AF == threshold is not strictly > threshold, so should be retained."""
     row = _row("chr1", 400, "A", "C")
     oc = _make_oc(("chr1", 400, "A", "C"), gnomad4=0.0004)
-    retained, stats = classify_variants([row], oc_data=oc, hotspots=frozenset(),
-                                        pon_gdc=frozenset(), pon_gatk=frozenset())
+    retained, _stats = classify_variants([row], oc_data=oc, hotspots=frozenset(),
+                                         pon_gdc=frozenset(), pon_gatk=frozenset())
     assert len(retained) == 1
 
 

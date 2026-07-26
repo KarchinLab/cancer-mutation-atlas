@@ -254,12 +254,12 @@ def _top_variants_figure(entries: list[TopVariantEntry], title: str) -> go.Figur
         x=xs,
         y=labels,
         mode="markers",
-        error_x=dict(
-            type="data", symmetric=False,
-            array=err_plus, arrayminus=err_minus,
-            thickness=1.5, width=4,
-        ),
-        marker=dict(size=7, color=_BLUE),
+        error_x={
+            "type": "data", "symmetric": False,
+            "array": err_plus, "arrayminus": err_minus,
+            "thickness": 1.5, "width": 4,
+        },
+        marker={"size": 7, "color": _BLUE},
         hovertemplate=(
             "<b>%{y}</b><br>"
             "Fraction: %{x:.4f}<br>"
@@ -270,13 +270,13 @@ def _top_variants_figure(entries: list[TopVariantEntry], title: str) -> go.Figur
     ))
     fig.update_layout(
         **_base_layout(
-            title=dict(text=title, font=dict(size=13)),
+            title={"text": title, "font": {"size": 13}},
             xaxis_title="Fraction of samples with coverage at this site",
-            xaxis=dict(range=[0, None], showgrid=True, gridcolor=_GRID),
-            yaxis=dict(showgrid=False),
+            xaxis={"range": [0, None], "showgrid": True, "gridcolor": _GRID},
+            yaxis={"showgrid": False},
             width=580,
             height=max(350, 20 * len(ordered) + 80),
-            margin=dict(l=220, r=60, t=50, b=60),
+            margin={"l": 220, "r": 60, "t": 50, "b": 60},
         )
     )
     return fig
@@ -292,7 +292,7 @@ def _top_variants_count_figure(entries: list[TopVariantEntry], title: str) -> go
         x=xs,
         y=labels,
         mode="markers",
-        marker=dict(size=7, color="#16a34a"),
+        marker={"size": 7, "color": "#16a34a"},
         hovertemplate=(
             "<b>%{y}</b><br>"
             "Carriers: %{x:,}<br>"
@@ -303,13 +303,13 @@ def _top_variants_count_figure(entries: list[TopVariantEntry], title: str) -> go
     ))
     fig.update_layout(
         **_base_layout(
-            title=dict(text=title, font=dict(size=13)),
+            title={"text": title, "font": {"size": 13}},
             xaxis_title="Carrier count",
-            xaxis=dict(range=[0, None], showgrid=True, gridcolor=_GRID),
-            yaxis=dict(showgrid=False),
+            xaxis={"range": [0, None], "showgrid": True, "gridcolor": _GRID},
+            yaxis={"showgrid": False},
             width=580,
             height=max(350, 20 * len(ordered) + 80),
-            margin=dict(l=220, r=60, t=50, b=60),
+            margin={"l": 220, "r": 60, "t": 50, "b": 60},
         )
     )
     return fig
@@ -841,8 +841,8 @@ def generate_report(
         width=460,
         height=420,
         showlegend=True,
-        legend=dict(orientation="h", xanchor="center", x=0.5, y=-0.08),
-        margin=dict(l=20, r=20, t=60, b=70),
+        legend={"orientation": "h", "xanchor": "center", "x": 0.5, "y": -0.08},
+        margin={"l": 20, "r": 20, "t": 60, "b": 70},
     ))
 
     # Ti/Tv by study — from atlas (post-filter)
@@ -878,7 +878,7 @@ def generate_report(
             title="Samples by Oncotree Type (top 25)",
             xaxis_title="Samples",
             height=max(400, 22 * len(top_onco) + 100),
-            margin=dict(l=130, r=40, t=50, b=60),
+            margin={"l": 130, "r": 40, "t": 50, "b": 60},
         )
     )
     fig_onco.update_xaxes(showgrid=True, gridcolor=_GRID)

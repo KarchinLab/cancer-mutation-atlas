@@ -7,7 +7,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
-      - run: uv venv && uv pip install -e "." pytest pytest-cov ruff pyright pandas pyfaidx "plotly>=6.7.0"
-      - run: uv run ruff check src/ tests/
-      - run: uv run pyright src/ tests/
-      - run: uv run pytest
+      # --locked fails the build if uv.lock has drifted from pyproject.toml,
+      # so CI runs the exact versions the lockfile pins. Dependabot proposes
+      # upgrades as their own PRs rather than breaking unrelated branches.
+      - run: uv sync --locked --extra test
+      # --no-sync keeps each step from re-resolving and dropping the extra.
+      - run: uv run --no-sync ruff check src/ tests/
+      - run: uv run --no-sync pyright src/ tests/
+      - run: uv run --no-sync pytest

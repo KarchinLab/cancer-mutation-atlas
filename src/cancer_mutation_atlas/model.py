@@ -343,7 +343,7 @@ class _CoverageIndex:
     (begin, end) coordinates — common in GENIE panel data.
     """
 
-    __slots__ = ("_bp", "_agg", "_groups")
+    __slots__ = ("_agg", "_bp", "_groups")
 
     def __init__(
         self,
@@ -367,7 +367,7 @@ class _CoverageIndex:
     @classmethod
     def build(
         cls, intervals: list[tuple[int, int, dict[str, int], dict[str, int], int]]
-    ) -> "_CoverageIndex":
+    ) -> _CoverageIndex:
         """Build from (start, end, oncotree_counts, study_counts, group_id) tuples."""
         events: list[tuple[int, int, dict[str, int], dict[str, int], int]] = []
         for start, end, oc, sc, gid in intervals:

@@ -6,11 +6,9 @@ import csv
 import gzip
 import logging
 from pathlib import Path
-from typing import IO
+from typing import IO, Literal
 
-from typing import Literal
-
-from cancer_mutation_atlas.model import VcfFilterCounts, Variant
+from cancer_mutation_atlas.model import Variant, VcfFilterCounts
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +173,9 @@ def parse_mutect2_vcf(
 
                     variants.append((Variant(chrom, pos, ref, alt), alt_depth, total_depth))
 
-            except Exception:
+            # Deliberately broad: any record this parser cannot make sense of is
+            # counted as malformed and skipped rather than aborting the whole file.
+            except Exception:  # noqa: BLE001
                 n_malformed += 1
                 continue
 

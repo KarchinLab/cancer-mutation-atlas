@@ -192,7 +192,7 @@ def _run_snakemake(work: Path, *targets: str) -> subprocess.CompletedProcess[str
         "--rerun-incomplete",
         *targets,
     ]
-    return subprocess.run(cmd, text=True, cwd=work)
+    return subprocess.run(cmd, text=True, cwd=work, check=False)
 
 
 # ---------------------------------------------------------------------------
