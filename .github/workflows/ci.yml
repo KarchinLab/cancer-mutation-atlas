@@ -5,7 +5,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
       # --locked fails the build if uv.lock has drifted from pyproject.toml,
       # so CI runs the exact versions the lockfile pins. Dependabot proposes
