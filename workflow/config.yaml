@@ -3,9 +3,9 @@
 # Override with: snakemake --config base_dir=/absolute/path
 base_dir: "../../.."
 
-# Studies to build (subset of [AACR_genie, REBC, TCGA]).  Default: all.
+# Studies to build (subset of [AACR_genie, REBC, TCGA, CPTAC_open, ALCHEMIST]).  Default: all.
 # Override per-run: snakemake --config studies='["TCGA"]'
-# studies: ["AACR_genie", "REBC", "TCGA"]
+# studies: ["AACR_genie", "REBC", "TCGA", "CPTAC_open", "ALCHEMIST"]
 
 # UCSC liftOver tool and chain file for hg19 → hg38.
 # Relative to base_dir.
@@ -36,6 +36,22 @@ tcga_seqcap_bait_pad: 50
 # Relative to base_dir.  Required for CPTAC_open -- if unset, its coverage
 # rule has no input and the study can't be built.
 cptac_open_capture_bed: "tools/nexterarapidcapture_exome_targetedregions_v1.2.bed"
+
+# ALCHEMIST WXS coverage BED: Nextera Rapid Capture Exome v1.2 design (catalog
+# FC-140-1003, confirmed from GDC WXS BAM read-group metadata), hg19.  No
+# redistributable BED for this kit is auto-fetchable at run time (unlike TCGA's
+# Agilent V2 / VCRome), so this is a MANUAL DOWNLOAD STEP: fetched by hand from
+# Illumina's support site and placed under tools/.  alchemist_capture_bed_hg19 /
+# alchemist_liftover_coverage lift it hg19 -> hg38.  Relative to base_dir.  Leave
+# unset (null) and the alchemist_capture_bed_hg19 rule will fail with a clear
+# error rather than silently dropping every ALCHEMIST sample.
+#
+# Note: this is the same physical kit/BED as cptac_open_capture_bed above --
+# both studies happen to have used Nextera Rapid Capture Exome v1.2. Kept as
+# a separate config key per study for now (independent rule chains), but if
+# you've already downloaded the file for one study, point this at the same
+# path rather than re-downloading.
+alchemist_capture_bed: "tools/nexterarapidcapture_exome_targetedregions_v1.2.bed"
 
 # ---------------------------------------------------------------------------
 # AACR-GENIE artifact filtering (pre-liftover MAF filtering)
@@ -115,7 +131,9 @@ germline_filter:
   # Population AF above which a variant is classified as germline candidate.
   af_threshold: 0.0004
 
-  # Minimum tumor alt-allele read depth to include a variant from MuTect2 VCFs.
+  # Minimum tumor alt-allele read depth to include a variant.  Applied at REBC
+  # VCF parsing and at ALCHEMIST MAF parsing (per-aliquot, before aliquots are
+  # merged per case -- see alchemist_mutations).
   min_tumor_ad: 5
 
   # Cancer Hotspots allele-level rescue.

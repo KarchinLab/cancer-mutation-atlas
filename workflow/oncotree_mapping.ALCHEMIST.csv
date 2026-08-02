@@ -1,0 +1,17 @@
+project_id,primary_diagnosis,oncotree_code
+ALCHEMIST-ALCH,"adenocarcinoma, nos",LUAD
+ALCHEMIST-ALCH,"adenocarcinoma with mixed subtypes",LUAD
+ALCHEMIST-ALCH,"acinar adenocarcinoma",LUAD
+ALCHEMIST-ALCH,"invasive mucinous adenocarcinoma",LUAD
+ALCHEMIST-ALCH,"mucinous adenocarcinoma",LUAD
+ALCHEMIST-ALCH,"mixed invasive mucinous and non-mucinous adenocarcinoma",LUAD
+ALCHEMIST-ALCH,"lepidic predominant adenocarcinoma",LUAD
+ALCHEMIST-ALCH,"adenocarcinoma in situ, nos",LAIS
+ALCHEMIST-ALCH,"squamous cell carcinoma, nos",LUSC
+ALCHEMIST-ALCH,"adenosquamous carcinoma",LUAS
+ALCHEMIST-ALCH,"large cell carcinoma, nos",LCLC
+ALCHEMIST-ALCH,"large cell neuroendocrine carcinoma",LUNE
+ALCHEMIST-ALCH,"pleomorphic carcinoma",LUPC
+ALCHEMIST-ALCH,"spindle cell carcinoma, nos",SPCC
+ALCHEMIST-ALCH,"non-small cell carcinoma",NSCLCPD
+ALCHEMIST-ALCH,"carcinoma, nos",NSCLCPD
