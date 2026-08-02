@@ -29,6 +29,14 @@ tcga_seqcap_bed: "tools/sorted-SeqCap_EZ_ExomeV3_Plus_UTR_hg38_liftover_capture_
 # coverage denominator; 0 disables (raw baits).
 tcga_seqcap_bait_pad: 50
 
+# Nextera Rapid Capture Exome v1.2 targeted-regions BED, for CPTAC_open's
+# single WXS coverage design (CPTAC used one capture kit consortium-wide,
+# unlike TCGA's per-kit system).  This is the hg19/GRCh37 manifest BED from
+# Illumina (manual download, free account required; see workflow/README.md).
+# Relative to base_dir.  Required for CPTAC_open -- if unset, its coverage
+# rule has no input and the study can't be built.
+cptac_open_capture_bed: "tools/nexterarapidcapture_exome_targetedregions_v1.2.bed"
+
 # ---------------------------------------------------------------------------
 # AACR-GENIE artifact filtering (pre-liftover MAF filtering)
 # ---------------------------------------------------------------------------
