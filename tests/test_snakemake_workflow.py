@@ -43,6 +43,7 @@ import os
 import shutil
 import subprocess
 import textwrap
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -81,6 +82,10 @@ def _have_rebc_fixtures() -> bool:
     return (FIXTURE_DIR / "Manifests" / "gdc_manifest.REBC.txt").exists()
 
 
+def _have_tcga_fixtures() -> bool:
+    return (FIXTURE_DIR / "Manifests" / "gdc_manifest.TCGA.txt").exists()
+
+
 def _skip_unless_ready() -> None:
     if not FIXTURE_DIR.exists():
         pytest.skip(
@@ -102,6 +107,15 @@ def _skip_unless_rebc() -> None:
         pytest.skip(
             "REBC fixtures not present — re-run generate_snakemake_test_fixtures.py "
             "after running: snakemake prepared/metadata/metadata.REBC.txt"
+        )
+
+
+def _skip_unless_tcga() -> None:
+    _skip_unless_ready()
+    if not _have_tcga_fixtures():
+        pytest.skip(
+            "TCGA fixtures not present -- re-run "
+            "scripts/generate_synthetic_fixtures.py --tools-dir ..."
         )
 
 
@@ -147,7 +161,20 @@ def workflow_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     # (GDC API, UCSC downloads, etc.).
     fixture_precomputed = FIXTURE_DIR / "precomputed"
     if fixture_precomputed.exists():
-        shutil.copytree(fixture_precomputed, work / "prepared", symlinks=True)
+        prepared = work / "prepared"
+        shutil.copytree(fixture_precomputed, prepared, symlinks=True)
+        # Normalize the mtimes of every pre-populated output to one common value.
+        # Some precomputed files are inputs to a rule whose output is ALSO
+        # precomputed: TCGA's capture_kits.TCGA.csv feeds tcga_capture_kit_beds,
+        # whose directory() output is committed under TCGA/capture_kits/.  Git does
+        # not preserve mtimes, so an arbitrary checkout (or copy) order can make the
+        # input look newer than the output and trigger a rebuild that needs network
+        # access.  A single shared mtime makes every "input newer than output"
+        # comparison false, so all precomputed outputs stay up to date.
+        stamp = time.time()
+        for p in prepared.rglob("*"):
+            os.utime(p, (stamp, stamp), follow_symlinks=False)
+        os.utime(prepared, (stamp, stamp))
 
     # Write config.yaml with injected tool paths
     config_text = textwrap.dedent(f"""\
@@ -424,6 +451,129 @@ def test_rebc_prep_stats(rebc_workflow_dir: Path) -> None:
     assert dropped.get("vcf_filter", 0) == 1, "expected 1 germline-FILTER drop"
     assert dropped.get("normal_not_ref", 0) == 1, "expected 1 normal-GT drop"
     assert dropped.get("low_alt_depth", 0) == 1, "expected 1 low-AD drop"
+
+
+# ---------------------------------------------------------------------------
+# TCGA
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def tcga_workflow_dir(workflow_dir: Path) -> Path:
+    """Skip TCGA tests when the TCGA fixtures were not generated."""
+    _skip_unless_tcga()
+    return workflow_dir
+
+
+@pytest.mark.snakemake_integration
+def test_tcga_mutations(tcga_workflow_dir: Path) -> None:
+    """TCGA ensemble MAFs -> multi-aliquot selection -> ref-validation -> mutations.tsv.
+
+    Case TCGA-AA-0001 has two aliquot MAFs (a Primary Tumor and a Metastatic);
+    tcga_mutations keeps exactly one MAF per case, preferring the Primary Tumor,
+    so the Primary's EGFR call reaches mutations.tsv and the Metastatic aliquot's
+    PTEN call does not.
+    """
+    result = _run_snakemake(tcga_workflow_dir, "prepared/TCGA/mutations.tsv")
+    assert result.returncode == 0, "Snakemake failed for TCGA mutations"
+
+    tsv = tcga_workflow_dir / "prepared" / "TCGA" / "mutations.tsv"
+    assert tsv.exists()
+
+    df = pd.read_csv(tsv, sep="\t", dtype={"contig": str})
+    assert {"contig", "start", "ref", "alt", "sample"}.issubset(df.columns)
+    assert not df.empty
+    assert df["contig"].str.startswith("chr").all(), "GDC MAF chroms should gain the chr prefix"
+    assert (df["start"] > 0).all(), "positions should be 1-based"
+
+    # Multi-aliquot selection: the Primary Tumor MAF (EGFR chr7:55,191,822) is
+    # kept; the Metastatic aliquot MAF (PTEN chr10:87,864,470) is dropped.
+    loci = set(zip(df["contig"], df["start"]))
+    assert ("chr7", 55_191_822) in loci, "Primary Tumor aliquot's EGFR call should survive"
+    assert ("chr10", 87_864_470) not in loci, (
+        "Metastatic aliquot's PTEN call must be excluded by MAF selection"
+    )
+    # The three kept cases each contribute one variant; TCGA-AA-0001 is one row.
+    assert set(df["sample"]) == {"TCGA-AA-0001", "TCGA-BB-0002", "TCGA-CC-0003"}
+    assert len(df) == 3
+
+    # The drop-count sidecar records the collapsed aliquot MAF.
+    with open(tcga_workflow_dir / "prepared" / "TCGA" / "mutations_drop_counts.json") as f:
+        drops = json.load(f)
+    assert drops["files_collapsed_multi_maf"] == 1, (
+        "one extra aliquot MAF (the Metastatic one) should be collapsed away"
+    )
+    assert drops["variants_output"] == 3
+
+
+@pytest.mark.snakemake_integration
+def test_tcga_coverage(tcga_workflow_dir: Path) -> None:
+    """TCGA per-design capture BEDs -> assembled BED4 coverage (tcga_coverage).
+
+    tcga_coverage reads the precomputed capture_kits.TCGA.csv to discover the
+    designs present, then stamps each design's BED with a 4th panel column.
+    """
+    result = _run_snakemake(tcga_workflow_dir, "prepared/TCGA/coverage.bed")
+    assert result.returncode == 0
+
+    cov = pd.read_csv(
+        tcga_workflow_dir / "prepared" / "TCGA" / "coverage.bed",
+        sep="\t", header=None, dtype={0: str},
+        names=["chrom", "start", "end", "panel"],
+    )
+    assert not cov.empty
+    # One panel per capture design, matching the sample panels.
+    assert set(cov["panel"]) == {"agilent_v2", "vcrome", "intersection"}
+    # Each design's interval covers its case's variant locus (so the variant is
+    # counted as covered at collation).
+    def _covers(panel: str, chrom: str, pos: int) -> bool:
+        rows = cov[(cov["panel"] == panel) & (cov["chrom"] == chrom)]
+        return bool(((rows["start"] < pos) & (pos <= rows["end"])).any())
+
+    assert _covers("agilent_v2", "chr7", 55_191_822)
+    assert _covers("vcrome", "chr17", 7_674_232)
+    assert _covers("intersection", "chr3", 41_266_086)
+
+
+@pytest.mark.snakemake_integration
+def test_tcga_samples(tcga_workflow_dir: Path) -> None:
+    """TCGA metadata + capture kits + coverage -> samples.tsv (one row per case)."""
+    result = _run_snakemake(tcga_workflow_dir, "prepared/TCGA/samples.tsv")
+    assert result.returncode == 0
+
+    samples = pd.read_csv(tcga_workflow_dir / "prepared" / "TCGA" / "samples.tsv", sep="\t")
+    assert not samples.empty
+    assert {"sample", "oncotree", "study", "panel"}.issubset(samples.columns)
+    assert (samples["study"] == "TCGA").all()
+    assert samples["sample"].str.startswith("TCGA-").all()
+    # One row per case (TCGA-AA-0001's two aliquots collapse to one sample), and
+    # every case's design has a BED so nothing is dropped.
+    assert set(samples["sample"]) == {"TCGA-AA-0001", "TCGA-BB-0002", "TCGA-CC-0003"}
+    assert set(samples["panel"]) == {"agilent_v2", "vcrome", "intersection"}
+
+    with open(tcga_workflow_dir / "prepared" / "TCGA" / "samples_dropout_stats.json") as f:
+        stats = json.load(f)
+    assert stats["input_samples"] == 3
+    assert stats["output_samples"] == 3
+    assert stats["dropped_uncovered_kit"] == 0
+
+
+@pytest.mark.snakemake_integration
+def test_tcga_prep_stats(tcga_workflow_dir: Path) -> None:
+    """TCGA prep_stats.json reflects the multi-aliquot collapse and clean refs."""
+    result = _run_snakemake(tcga_workflow_dir, "prepared/TCGA/prep_stats.json")
+    assert result.returncode == 0
+
+    with open(tcga_workflow_dir / "prepared" / "TCGA" / "prep_stats.json") as f:
+        stats = json.load(f)
+    assert stats["study"] == "TCGA"
+    # Three variants read (one per kept aliquot MAF), all with hg38-matching refs.
+    assert stats["input_mutation_records"] == 3
+    assert stats["output_mutation_records"] == 3
+    assert stats["input_samples"] == 3
+    assert stats["output_samples"] == 3
+    assert isinstance(stats.get("dropped_mutation_records"), dict)
+    assert isinstance(stats.get("dropped_samples"), dict)
 
 
 # ---------------------------------------------------------------------------

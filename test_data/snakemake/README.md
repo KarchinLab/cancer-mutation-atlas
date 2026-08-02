@@ -106,6 +106,35 @@ the atlas.
 
 GDC-format manifest pointing at the two synthetic VCFs by UUID and filename.
 
+#### `data/TCGA/`
+
+Four synthetic GDC ensemble masked MAFs (hg38 native, WXS), gzipped, each in its
+own UUID subdirectory matching `Manifests/gdc_manifest.TCGA.txt`.  Chromosomes are
+written **without** the `chr` prefix (GDC convention); the `tcga_mutations` rule
+re-adds it.  Three cases, one of which has two aliquot MAFs to exercise the
+multi-aliquot MAF-selection logic:
+
+| Case | Aliquot MAF | Sample type | Variant | Design | Outcome |
+|---|---|---|---|---|---|
+| TCGA-AA-0001 | `...primary...` | Primary Tumor | EGFR chr7:55,191,822 T->G | agilent_v2 | **kept** -> atlas |
+| TCGA-AA-0001 | `...metastatic...` | Metastatic | PTEN chr10:87,864,470 A->C | agilent_v2 | **dropped** (lower-priority aliquot) |
+| TCGA-BB-0002 | `...primary...` | Primary Tumor | TP53 chr17:7,674,232 C->A | vcrome | kept -> atlas |
+| TCGA-CC-0003 | `...primary...` | Primary Tumor | CTNNB1 chr3:41,266,086 G->T | intersection | kept -> atlas |
+
+`tcga_mutations` keeps exactly one MAF per case, preferring the highest-priority
+tumor sample (Primary > New-Primary > Recurrent > Metastatic).  TCGA-AA-0001's
+Metastatic aliquot is therefore collapsed away (`files_collapsed_multi_maf == 1`),
+so its PTEN call never reaches `mutations.tsv`.  Net: **3 TCGA variants** in the
+atlas (they merge with the REBC/GENIE calls that share the EGFR and TP53 loci).
+
+All positions are hg38 (TCGA is not lifted over) and reuse loci already verified
+by the REBC/GENIE fixtures where possible; ref alleles are looked up from `hg38.fa`
+at generation time, so ref-validation passes with nothing dropped.
+
+#### `Manifests/gdc_manifest.TCGA.txt`
+
+GDC-format manifest pointing at the four synthetic MAFs by UUID and filename.
+
 ---
 
 ### `precomputed/` — pre-built Snakemake outputs
@@ -133,5 +162,9 @@ Contents:
 | `metadata/metadata.REBC.txt` | Live GDC API call that fetches case metadata |
 | `metadata/dropped.REBC.csv` | Companion output of the same GDC metadata rule |
 | `REBC/coverage.bed` | UCSC chrom.sizes + gap.txt.gz download; whole-chromosome intervals give REBC samples full WGS coverage so TMB is computable |
+| `metadata/metadata.TCGA.txt` | Live GDC API call + cBioPortal/oncotree_mapping OncoTree resolution (`tcga_metadata`) |
+| `metadata/dropped.TCGA.csv` | Companion output of the same TCGA metadata rule |
+| `metadata/capture_kits.TCGA.csv` | GDC BAM read-group query for per-case capture kit -> design (`tcga_capture_kits`) |
+| `TCGA/capture_kits/*.bed` | GitHub Agilent V2 / VCRome downloads + hg19->hg38 liftover + intersection (`tcga_capture_kit_beds`); one BED3 per design (`agilent_v2`, `vcrome`, `intersection`). `tcga_coverage` and `tcga_samples` then run for real against these. Includes a `.snakemake_timestamp` marker so the copied `directory()` output reads as complete. |
 | `resources/cancer_hotspots.tsv` | Excel-to-TSV conversion of the Cancer Hotspots v2 XLS; header only (no rows) so the germline filter rescues nothing |
 | `resources/gatk_pon.vcf.gz` | GATK best-practices PoN download (~1.9 GB); header only (no variants) so the PoN filter removes nothing |
