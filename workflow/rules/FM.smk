@@ -296,15 +296,27 @@ def _fm_panel_generation_bed(genomic_info, seq_assay_ids):
 rule fm_coverage_hg19:
     """Build the FM-AD coverage design in native hg19: the intersection of the
     three FoundationOne panel generations (T5a/T7/DX1) used across FM-AD's
-    collection period. See the module docstring at the top of this file for
-    the full rationale and the excluded SEQ_ASSAY_IDs."""
+    collection period, padded by COVERAGE_PAD_BP (config coverage_pad_bp,
+    default 15bp) per side and re-merged -- the same atlas-wide padding
+    genie_coverage_hg19 and tcga_coverage apply to their own designs.
+
+    The intersection itself is built from GENIE's exon-targeted panel
+    disclosures, so without padding it is tight to the coding exons.  Hybrid
+    capture reads routinely extend a short way past a bait/exon boundary into
+    flanking intron and are reliably called there (FoundationOne's own MAFs
+    include a meaningful fraction of GDC_FILTER=NonExonic calls right at exon
+    edges), so a small pad recovers those without weakening the
+    intersection's own conservative "tested regardless of generation" logic.
+
+    See the module docstring at the top of this file for the full
+    intersection rationale and the excluded SEQ_ASSAY_IDs."""
     group: "fm"
     input:
         f"{GENIE_DIR}/genomic_information.txt",
     output:
         temp(f"{OUT}/FM/coverage_hg19.bed"),
     run:
-        from cancer_mutation_atlas.intervals import intersect_all
+        from cancer_mutation_atlas.intervals import intersect_all, pad_intervals
 
         genomic_info = pd.read_csv(input[0], sep="\t", dtype=str)
 
@@ -318,6 +330,8 @@ rule fm_coverage_hg19:
                 "FM panel-generation intersection is empty — check "
                 "FM_PANEL_SEQ_ASSAY_IDS against genomic_information.txt SEQ_ASSAY_ID values"
             )
+        if COVERAGE_PAD_BP:
+            intersected = pad_intervals(intersected, COVERAGE_PAD_BP)
 
         pd.DataFrame(intersected, columns=["chrom", "start0", "end"]).to_csv(
             output[0], sep="\t", index=False, header=False,

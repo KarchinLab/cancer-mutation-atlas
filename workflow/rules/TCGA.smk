@@ -302,7 +302,15 @@ rule tcga_coverage:
 
     A design with no BED is omitted from coverage; tcga_samples then drops the
     samples on it (see its docstring).  A warning is printed for each omitted
-    design."""
+    design.
+
+    Each design's intervals are padded by COVERAGE_PAD_BP (config
+    coverage_pad_bp, default 15bp) per side and re-merged, per-design (via
+    pad_intervals_grouped, never merging two designs together) -- the same
+    atlas-wide padding genie_coverage_hg19/fm_coverage_hg19 apply.  This is on
+    top of, not instead of, seqcap_ez_v3's own tcga_seqcap_bait_pad (a
+    separate, narrower bait -> target correction applied upstream in
+    tcga_capture_kit_beds)."""
     group: "tcga"
     input:
         kits=f"{METADATA_DIR}/capture_kits.TCGA.csv",
@@ -311,6 +319,8 @@ rule tcga_coverage:
         f"{OUT}/TCGA/coverage.bed",
     run:
         import sys
+
+        from cancer_mutation_atlas.intervals import pad_intervals_grouped
 
         kit_df = pd.read_csv(input.kits)
         unique_kits = kit_df["kit_safe_name"].dropna().unique().tolist()
@@ -345,9 +355,15 @@ rule tcga_coverage:
                 "tcga_capture_kit_beds should have built them."
             )
 
-        pd.concat(chunks, ignore_index=True).to_csv(
-            output[0], sep="\t", index=False, header=False,
+        cov = pd.concat(chunks, ignore_index=True)
+        intervals = list(
+            cov.astype({"start": int, "end": int})[["chrom", "start", "end", "panel"]]
+            .itertuples(index=False, name=None)
         )
+        if COVERAGE_PAD_BP:
+            intervals = pad_intervals_grouped(intervals, COVERAGE_PAD_BP)
+
+        pd.DataFrame(intervals).to_csv(output[0], sep="\t", index=False, header=False)
 
 
 # --- Prep stats -----------------------------------------------------------

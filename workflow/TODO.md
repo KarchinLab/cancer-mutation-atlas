@@ -14,6 +14,19 @@
   `cases.diagnoses.oncotree_id` from GDC directly, with a fallback mapping
   CSV (`workflow/oncotree_mapping.REBC.csv`) for projects GDC hasn't annotated.
 
+## Methodology
+
+- [ ] **Systematize `coverage_pad_bp` across studies (CMA-57).** One flat
+  default (15bp) currently pads every panel-based study's coverage
+  (AACR_genie, TCGA, FM) — shipped bundled into FM-AD onboarding (CMA-15) as
+  an off-the-cuff estimate, not a reasoned number. Review whether padding
+  should vary by assay/capture chemistry (AACR_genie's panels, TCGA's WXS
+  designs, and FM's targeted panel are different capture chemistries),
+  where a defensible per-design value would come from, and whether the
+  mechanism (`pad_intervals`/`pad_intervals_grouped` in
+  `src/cancer_mutation_atlas/intervals.py`) is being used correctly at its
+  three call sites. See `workflow/README.md` → Coverage → "Intron padding".
+
 ## Future studies
 
 - [ ] Add studies 3-5 (additional rule sets + manifest entries)

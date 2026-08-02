@@ -9,6 +9,7 @@ half-open, matching the rest of the codebase's BED convention.
 from __future__ import annotations
 
 Interval = tuple[str, int, int]
+GroupedInterval = tuple[str, int, int, str]
 
 
 def merge_intervals(intervals: list[Interval]) -> list[Interval]:
@@ -59,3 +60,34 @@ def intersect_all(interval_sets: list[list[Interval]]) -> list[Interval]:
         if not acc:
             break
     return acc
+
+
+def pad_intervals(intervals: list[Interval], pad: int) -> list[Interval]:
+    """Extend each interval by `pad` bp per side, then merge overlaps this creates.
+
+    Closes gaps up to 2*pad between neighbouring intervals (and extends the
+    outer edges by pad); mirrors _pad_and_merge in
+    scripts/prepare_tcga_capture_kits.py (same rationale: hybrid-capture reads
+    routinely extend a short way past a bait/exon boundary into flanking
+    sequence, so a tight exon-only region under-covers what a real assay can
+    accurately call there)."""
+    padded = [(chrom, max(0, start - pad), end + pad) for chrom, start, end in intervals]
+    return merge_intervals(padded)
+
+
+def pad_intervals_grouped(intervals: list[GroupedInterval], pad: int) -> list[GroupedInterval]:
+    """Like pad_intervals, but grouped by a 4th column (e.g. panel/design name).
+
+    Padding and merging happen independently within each group — two
+    different panels' intervals must never be merged into one just because
+    padding makes them overlap.  Used for multi-panel coverage BED4s (GENIE,
+    TCGA); FM has a single coverage design and uses plain pad_intervals."""
+    by_group: dict[str, list[Interval]] = {}
+    for chrom, start, end, group in intervals:
+        by_group.setdefault(group, []).append((chrom, start, end))
+
+    result: list[GroupedInterval] = []
+    for group in sorted(by_group):
+        for chrom, start, end in pad_intervals(by_group[group], pad):
+            result.append((chrom, start, end, group))
+    return result
