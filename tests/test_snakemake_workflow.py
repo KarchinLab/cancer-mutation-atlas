@@ -86,6 +86,10 @@ def _have_tcga_fixtures() -> bool:
     return (FIXTURE_DIR / "Manifests" / "gdc_manifest.TCGA.txt").exists()
 
 
+def _have_fm_fixtures() -> bool:
+    return (FIXTURE_DIR / "Manifests" / "gdc_manifest.FM.txt").exists()
+
+
 def _skip_unless_ready() -> None:
     if not FIXTURE_DIR.exists():
         pytest.skip(
@@ -116,6 +120,14 @@ def _skip_unless_tcga() -> None:
         pytest.skip(
             "TCGA fixtures not present -- re-run "
             "scripts/generate_synthetic_fixtures.py --tools-dir ..."
+        )
+
+
+def _skip_unless_fm() -> None:
+    _skip_unless_ready()
+    if not _have_fm_fixtures():
+        pytest.skip(
+            "FM fixtures not present — re-run generate_synthetic_fixtures.py"
         )
 
 
@@ -183,6 +195,11 @@ def workflow_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
         liftover_chain: "tools/hg19ToHg38.over.chain.gz"
         reference_fasta: "tools/hg38.fa"
         oc_bin: "/dev/null"
+        # CPTAC_open has no committed fixture data (test_data/snakemake/data/
+        # CPTAC_open doesn't exist) -- restrict to the studies that do, so
+        # full-pipeline targets (atlas collation, atlas stats, qc report)
+        # don't require it.
+        studies: ["AACR_genie", "REBC", "TCGA", "FM"]
         genie_artifact_filter:
           # The synthetic GENIE panels are tiny (SYNPANEL_A=3, SYNPANEL_B=2) and
           # tumor-only, so every variant trivially exceeds the production
@@ -354,6 +371,8 @@ def oc_workflow_dir(rebc_workflow_dir: Path) -> Path:
         liftover_chain: "tools/hg19ToHg38.over.chain.gz"
         reference_fasta: "tools/hg38.fa"
         oc_bin: "OC/oc/bin/oc"
+        # CPTAC_open has no committed fixture data -- see the workflow_dir fixture.
+        studies: ["AACR_genie", "REBC", "TCGA", "FM"]
         germline_filter:
           af_threshold: 0.0004
           min_tumor_ad: 5
@@ -574,6 +593,133 @@ def test_tcga_prep_stats(tcga_workflow_dir: Path) -> None:
     assert stats["output_samples"] == 3
     assert isinstance(stats.get("dropped_mutation_records"), dict)
     assert isinstance(stats.get("dropped_samples"), dict)
+
+
+# ---------------------------------------------------------------------------
+# FM
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def fm_workflow_dir(workflow_dir: Path) -> Path:
+    """Skip FM tests when the FM fixtures were not generated."""
+    _skip_unless_fm()
+    return workflow_dir
+
+
+@pytest.mark.snakemake_integration
+def test_fm_mutations(fm_workflow_dir: Path) -> None:
+    """FM aggregated MAFs -> mutations.tsv (hg38-native, MAF '-' indel anchoring,
+    dedup, and FM's own gdc_pon/common_in_gnomAD germline-flag drop)."""
+    result = _run_snakemake(fm_workflow_dir, "prepared/FM/mutations.tsv")
+    assert result.returncode == 0
+
+    tsv = fm_workflow_dir / "prepared" / "FM" / "mutations.tsv"
+    assert tsv.exists()
+    df = pd.read_csv(tsv, sep="\t")
+    assert {"contig", "start", "ref", "alt", "sample"}.issubset(df.columns)
+    assert not df.empty
+    assert df["contig"].str.startswith("chr").all()
+    assert (df["start"] > 0).all()
+    # Case 1: indel + SNV1 + NonExonic-flagged SNV survive (3), gdc_pon-flagged
+    # SNV dropped. Case 2: SNV2 deduped to 1, common_in_gnomAD-flagged SNV
+    # dropped. Net: 4 unique (contig, start, ref, alt, sample) rows.
+    assert len(df) == 4
+
+    # The MAF '-'-encoded insertion should be anchored + survive as VCF-style
+    # ref/alt, never as a literal '-' allele.
+    assert not (df["ref"] == "-").any() and not (df["alt"] == "-").any()
+    indels = df[df["ref"].str.len() != df["alt"].str.len()]
+    assert len(indels) >= 1, "the MAF '-' insertion fixture should survive the pipeline"
+
+    # FM's own germline/PoN assessment is trusted at prep time: the
+    # gdc_pon-flagged (chr15:89,857,671) and common_in_gnomAD-flagged
+    # (chr5:1,295,184) variants must not appear at all.
+    dropped_positions = {(15, 89_857_671), (5, 1_295_184)}
+    present_positions = {
+        (int(c.removeprefix("chr")), s) for c, s in zip(df["contig"], df["start"])
+    }
+    assert not (dropped_positions & present_positions), (
+        "FM-flagged germline/PoN variants should be dropped, not survive to mutations.tsv"
+    )
+    # The NonExonic-only-flagged SNV (chr13:32,953,886) is not a germline flag
+    # and should survive.
+    assert (13, 32_953_886) in present_positions
+
+    # Sample IDs come from metadata.FM.txt's submitter_id, not the MAF's own
+    # (unused) Tumor_Sample_Barcode column.
+    assert set(df["sample"]) == {"SYN-FM-0001", "SYN-FM-0002"}
+
+
+@pytest.mark.snakemake_integration
+def test_fm_samples(fm_workflow_dir: Path) -> None:
+    """FM metadata -> samples.tsv; SYN-FM-0003 (no aggregated MAF) is dropped."""
+    result = _run_snakemake(fm_workflow_dir, "prepared/FM/samples.tsv")
+    assert result.returncode == 0
+
+    samples = pd.read_csv(fm_workflow_dir / "prepared" / "FM" / "samples.tsv", sep="\t")
+    assert {"sample", "oncotree", "study"}.issubset(samples.columns)
+    assert (samples["study"] == "FM").all()
+    assert set(samples["sample"]) == {"SYN-FM-0001", "SYN-FM-0002"}, (
+        "SYN-FM-0003 has no Aggregated Somatic Mutation MAF and should be dropped"
+    )
+
+
+@pytest.mark.snakemake_integration
+def test_fm_prep_stats(fm_workflow_dir: Path) -> None:
+    """FM prep_stats.json reflects the engineered germline-flag/dedup/missing-MAF attrition."""
+    result = _run_snakemake(fm_workflow_dir, "prepared/FM/prep_stats.json")
+    assert result.returncode == 0
+
+    with open(fm_workflow_dir / "prepared" / "FM" / "prep_stats.json") as f:
+        stats = json.load(f)
+    assert stats["study"] == "FM"
+    assert stats["input_samples"] == 3
+    assert stats["output_samples"] == 2
+
+    dropped_samples = stats.get("dropped_samples", {})
+    assert dropped_samples.get("no_aggregated_maf", 0) == 1
+
+    dropped_mutations = stats.get("dropped_mutation_records", {})
+    assert dropped_mutations.get("fm_flagged_gdc_pon", 0) == 1
+    assert dropped_mutations.get("fm_flagged_common_in_gnomad", 0) == 1
+    assert dropped_mutations.get("duplicate_variant_in_maf", 0) == 1
+
+
+@pytest.mark.snakemake_integration
+def test_fm_coverage(fm_workflow_dir: Path) -> None:
+    """fm_coverage_hg19 (union-then-intersect over synthetic FMI panels, then
+    padded +/-15bp per side and re-merged) + liftover.
+
+    The 3-way intersection is exactly chr7:55,150,000-55,170,000 (hg19, 20,001
+    bp) — see FM_PANEL_INTERVALS in generate_synthetic_fixtures.py. The default
+    coverage_pad_bp=15 extends that by 15bp per side to 20,031 bp before
+    liftover."""
+    result = _run_snakemake(fm_workflow_dir, "prepared/FM/coverage.bed")
+    assert result.returncode == 0
+
+    bed = pd.read_csv(
+        fm_workflow_dir / "prepared" / "FM" / "coverage.bed",
+        sep="\t", header=None, names=["chrom", "start", "end"],
+    )
+    assert not bed.empty, "the 3-way panel-generation intersection should be non-empty"
+    assert (bed["chrom"] == "chr7").all(), "liftOver should keep this on chr7"
+    total_bp = int((bed["end"] - bed["start"]).sum())
+    # Exactly 20,031 bp pre-liftover (20,001 + 2*15 padding); allow a little
+    # liftOver fragmentation/trimming rather than asserting equality.
+    assert 19_500 <= total_bp <= 20_031, f"unexpected coverage span: {total_bp} bp"
+
+
+@pytest.mark.snakemake_integration
+def test_fm_liftover_stats(fm_workflow_dir: Path) -> None:
+    """FM coverage liftover stats JSON has expected structure."""
+    result = _run_snakemake(fm_workflow_dir, "prepared/FM/liftover_stats.json")
+    assert result.returncode == 0
+
+    with open(fm_workflow_dir / "prepared" / "FM" / "liftover_stats.json") as f:
+        stats = json.load(f)
+    assert stats["study"] == "FM"
+    assert stats["total_bp_before"] >= stats["total_bp_after"] >= 0
 
 
 # ---------------------------------------------------------------------------

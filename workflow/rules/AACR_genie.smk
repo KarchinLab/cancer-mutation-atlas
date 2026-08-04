@@ -294,21 +294,35 @@ rule genie_validate_refs:
 
 rule genie_coverage_hg19:
     """Convert GENIE genomic_information.txt to BED4 (chrom, start0, end,
-    panel) filtered to includeInPanel == True."""
+    panel) filtered to includeInPanel == True, then pad each panel's
+    intervals by COVERAGE_PAD_BP (config coverage_pad_bp, default 15bp) per
+    side and re-merge -- exon-targeted panel designs under-cover the flanking
+    intron a hybrid-capture assay still calls accurately; padding is per-panel
+    (via pad_intervals_grouped) so two different panels' regions are never
+    merged together even if padding makes them overlap."""
     group: "genie"
     input:
         f"{GENIE_DIR}/genomic_information.txt",
     output:
         temp(f"{OUT}/AACR_genie/coverage_hg19.bed"),
     run:
+        from cancer_mutation_atlas.intervals import pad_intervals_grouped
+
         df = pd.read_csv(input[0], sep="\t", dtype=str)
         df = df[df["includeInPanel"].str.strip().str.lower() == "true"]
         # Convert to BED 0-based coordinates
         df["start0"] = df["Start_Position"].astype(int) - 1
         df["chrom"] = "chr" + df["Chromosome"].astype(str)
-        df[["chrom", "start0", "End_Position", "SEQ_ASSAY_ID"]].to_csv(
-            output[0], sep="\t", index=False, header=False,
+
+        intervals = list(
+            df[["chrom", "start0", "End_Position", "SEQ_ASSAY_ID"]]
+            .astype({"End_Position": int})
+            .itertuples(index=False, name=None)
         )
+        if COVERAGE_PAD_BP:
+            intervals = pad_intervals_grouped(intervals, COVERAGE_PAD_BP)
+
+        pd.DataFrame(intervals).to_csv(output[0], sep="\t", index=False, header=False)
 
 
 rule genie_liftover_coverage:

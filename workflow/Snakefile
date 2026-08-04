@@ -5,6 +5,15 @@ Studies:
   1. AACR-GENIE  (MAF + panel coverage + clinical samples, hg19 → hg38 liftover)
   2. REBC         (GDC MuTect2 VCFs + metadata API, hg38 native, WGS)
   3. TCGA         (GDC ensemble masked MAFs, hg38 native, WXS)
+  4. FM           (GDC FM-AD aggregated MAFs, hg38 native mutations; targeted
+                    panel coverage reconstructed from AACR GENIE bait
+                    disclosures, hg19 → hg38 liftover)
+  5. CPTAC_open   (GDC ensemble masked MAFs, hg38 native, WXS; single
+                    consortium-wide capture kit, hg19 → hg38 liftover)
+  6. ALCHEMIST    (GDC open-access ensemble masked MAFs, hg38 native mutations,
+                    WXS; merges all of a case's aliquot MAFs rather than
+                    picking one; Nextera Rapid Capture Exome v1.2 coverage,
+                    hg19 → hg38 liftover)
 
 Usage (from the repo root):
   snakemake --snakefile workflow/Snakefile -n                # dry run
@@ -31,6 +40,7 @@ OC_BIN           = f"{BASE}/{config['oc_bin']}"
 GENIE_DIR           = f"{BASE}/data/AACR_genie"
 REBC_DATA_DIR       = f"{BASE}/data/REBC"
 TCGA_DATA_DIR       = f"{BASE}/data/TCGA"
+FM_DATA_DIR         = f"{BASE}/data/FM"
 CPTAC_OPEN_DATA_DIR = f"{BASE}/data/CPTAC_open"
 ALCHEMIST_DATA_DIR  = f"{BASE}/data/ALCHEMIST"
 MANIFEST_DIR        = f"{BASE}/Manifests"
@@ -45,6 +55,12 @@ TCGA_KIT_DIR   = f"{OUT}/TCGA/capture_kits"
 # hg38-lifted SeqCap EZ Exome V3+UTR BED (Synapse syn63181687, manual download).
 _TCGA_SEQCAP = config.get("tcga_seqcap_bed")
 TCGA_SEQCAP_BED = f"{BASE}/{_TCGA_SEQCAP}" if _TCGA_SEQCAP else None
+
+# Padding applied to every panel-based coverage design (AACR_genie, TCGA, FM)
+# so nearby intronic variants aren't dropped as "outside panel" -- see
+# genie_coverage_hg19, tcga_coverage, fm_coverage_hg19.  Not applied to REBC
+# (whole-genome coverage has no target-boundary concept).
+COVERAGE_PAD_BP = int(config.get("coverage_pad_bp", 15))
 
 # CPTAC_open coverage: manual Nextera Rapid Capture Exome v1.2 BED (hg19),
 # lifted to hg38 by cptac_open_liftover_coverage. Unlike TCGA's per-kit
@@ -119,7 +135,7 @@ _OC_MODULES    = GF.get("oc_modules", {})
 # selects a subset; deselected studies' rules are pruned by Snakemake once
 # nothing requests their outputs.
 #     snakemake --snakefile workflow/Snakefile --config studies='["TCGA"]' -jN
-ALL_STUDIES = ["AACR_genie", "REBC", "TCGA", "CPTAC_open", "ALCHEMIST"]
+ALL_STUDIES = ["AACR_genie", "REBC", "TCGA", "FM", "CPTAC_open", "ALCHEMIST"]
 STUDIES = config.get("studies", ALL_STUDIES)
 if isinstance(STUDIES, str):                 # tolerate "TCGA" or "TCGA,REBC"
     STUDIES = [s.strip() for s in STUDIES.split(",") if s.strip()]
@@ -137,6 +153,8 @@ STUDY_SPEC = {
                    "manifest_extra": {"coverage_panel_col": 3, "sample_panel_col": "panel"},
                    "has_liftover": False,
                    "extra_manifest_inputs": [f"{METADATA_DIR}/capture_kits.TCGA.csv"]},
+    "FM":         {"dir": "FM", "manifest_extra": {},
+                   "has_liftover": True,  "extra_manifest_inputs": []},
     "CPTAC_open": {"dir": "CPTAC_open", "manifest_extra": {},
                    "has_liftover": False, "extra_manifest_inputs": []},
     "ALCHEMIST":  {"dir": "ALCHEMIST",
