@@ -24,11 +24,12 @@
 # fm_coverage_hg19 therefore depends on data/AACR_genie/genomic_information.txt
 # even when AACR_genie is not among the selected studies — real cross-study
 # data coupling, not just a build-graph artifact.
-FM_PANEL_SEQ_ASSAY_IDS = {
-    "T5A": ["DUKE-F1-T5A", "VICC-01-T5A", "WAKE-CLINICAL-T5A"],
-    "T7":  ["DUKE-F1-T7", "VICC-01-T7", "WAKE-CLINICAL-T7"],
-    "DX1": ["DUKE-F1-DX1", "VICC-01-DX1", "WAKE-CLINICAL-DX1"],
-}
+# The generation -> SEQ_ASSAY_ID mapping itself lives in
+# cancer_mutation_atlas.panels so the standalone CMA-66 duplicate-detection
+# scripts can import it (.smk files run in the Snakefile namespace and can't
+# be imported).  The rationale for the mapping and its exclusions stays here;
+# panels.py cross-references it rather than restating it.
+from cancer_mutation_atlas.panels import FM_PANEL_SEQ_ASSAY_IDS
 
 
 # --- Metadata: query GDC API, annotate oncotree codes ---------------------
