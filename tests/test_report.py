@@ -86,6 +86,46 @@ def test_generate_report_with_prep_stats(tmp_path: Path) -> None:
     assert "no vcf" in html
 
 
+def test_prep_stats_sample_warnings_render_apart_from_drops(tmp_path: Path) -> None:
+    """Samples kept-but-dataless are reported as warnings, not as drops.
+
+    Regression for the contradiction where a study showed "In 1,148 -> Out
+    1,148 (0 dropped)" alongside an "unreadable maf 5" row in the drop table.
+    """
+    out = tmp_path / "report.html"
+    ps = StudyPrepStats(
+        study="Study1",
+        input_mutation_records=500,
+        output_mutation_records=500,
+        dropped_mutation_records={},
+        input_samples=20,
+        output_samples=20,
+        dropped_samples={},
+        sample_warnings={"maf_missing_from_disk": 5},
+    )
+    generate_report(*_make_stats(), out, prep_stats=[ps])
+    html = out.read_text()
+    assert "maf missing from disk" in html
+    assert "Kept, but no usable mutation data" in html
+    # The drop table stays empty, agreeing with the 0-dropped In/Out line.
+    assert "No drops recorded." in html
+
+
+def test_prep_stats_omits_warning_block_when_empty(tmp_path: Path) -> None:
+    out = tmp_path / "report.html"
+    ps = StudyPrepStats(
+        study="Study1",
+        input_mutation_records=500,
+        output_mutation_records=450,
+        dropped_mutation_records={"liftover_unmapped": 50},
+        input_samples=20,
+        output_samples=18,
+        dropped_samples={"no_vcf": 2},
+    )
+    generate_report(*_make_stats(), out, prep_stats=[ps])
+    assert "Kept, but no usable mutation data" not in out.read_text()
+
+
 def test_generate_report_includes_plotly_cdn(tmp_path: Path) -> None:
     out = tmp_path / "report.html"
     generate_report(*_make_stats(), out)

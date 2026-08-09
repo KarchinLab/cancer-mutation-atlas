@@ -319,6 +319,13 @@ class StudyPrepStats:
     Covers the period from raw downloaded files through to the mutations.tsv
     and samples.tsv consumed by collation.  Counts are in *mutation records*
     (variant × sample pairs), not unique genomic variants.
+
+    ``dropped_samples`` means *removed from samples.tsv* — a reason listed there
+    must account for part of ``input_samples - output_samples``.  A per-file
+    problem that leaves the sample in the cohort with degraded or absent
+    mutation data belongs in ``sample_warnings`` instead: those samples still
+    count toward the prevalence denominator, so listing them as "dropped" both
+    overstates attrition and contradicts the In/Out totals.
     """
 
     study: str
@@ -328,6 +335,10 @@ class StudyPrepStats:
     input_samples: int
     output_samples: int
     dropped_samples: dict[str, int]            # reason -> count (open-ended)
+    # Samples KEPT in samples.tsv whose mutation data is absent or degraded
+    # (missing/corrupt/empty source file).  Not attrition — a data-quality
+    # signal that the denominator includes samples the numerator cannot.
+    sample_warnings: dict[str, int] = field(default_factory=dict)
 
 
 class _CoverageIndex:

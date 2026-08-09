@@ -20,6 +20,17 @@
 # cptac_open_metadata (REBC's shape), not a TCGA-style samples -> mutations
 # chain -- there is no dropout to gate mutations parsing on.
 
+# --- Study-owned config -----------------------------------------------------
+# Read from the Snakefile's namespace (config, BASE, OUT are already set by the
+# time this include runs).  Lives here rather than in the shared preamble so
+# that onboarding a study touches no file another study branch also edits.
+# CPTAC_open coverage: manual Nextera Rapid Capture Exome v1.2 BED (hg19),
+# lifted to hg38 by cptac_open_liftover_coverage. Unlike TCGA's per-kit
+# designs, CPTAC used one capture kit consortium-wide, so this is the study's
+# only coverage source -- required, not optional.
+_CPTAC_OPEN_CAPTURE = config.get("cptac_open_capture_bed")
+CPTAC_OPEN_CAPTURE_BED = f"{BASE}/{_CPTAC_OPEN_CAPTURE}" if _CPTAC_OPEN_CAPTURE else None
+
 # --- Metadata: query GDC API, annotate oncotree codes ---------------------
 
 rule cptac_open_metadata:
@@ -66,9 +77,13 @@ rule cptac_open_mutations:
     output:
         tsv=temp(f"{OUT}/CPTAC_open/mutations_unvalidated.tsv"),
         drop_counts=f"{OUT}/CPTAC_open/mutations_drop_counts.json",
+    params:
+        min_tumor_ad=_MIN_TUMOR_AD,
     run:
         import json
         import sys
+
+        from cancer_mutation_atlas.artifact_filter import min_alt_depth_mask
 
         df_meta = pd.read_csv(input.metadata)
 
@@ -88,6 +103,8 @@ rule cptac_open_mutations:
         n_missing = 0
         n_error = 0
         n_empty = 0
+        n_total_raw = 0
+        n_low_depth = 0
 
         # Deterministic read order so that if the same variant is called in
         # more than one of a case's MAFs, the depth values kept by the dedup
@@ -113,6 +130,16 @@ rule cptac_open_mutations:
                 n_empty += 1
                 continue
             chunk["sample"] = row.submitter_id
+
+            # Atlas-wide low-confidence-call floor (germline_filter.min_tumor_ad),
+            # applied per aliquot BEFORE a case's MAFs are merged below -- same
+            # ordering as alchemist_mutations, so a shallow call in one aliquot
+            # can't be rescued by deduplicating against a passing call in another.
+            n_total_raw += len(chunk)
+            keep = min_alt_depth_mask(chunk["t_alt_count"], params.min_tumor_ad)
+            n_low_depth += int((~keep).sum())
+            chunk = chunk[keep]
+
             chunks.append(chunk)
 
         if not chunks:
@@ -155,6 +182,8 @@ rule cptac_open_mutations:
             "files_missing": n_missing,
             "files_error": n_error,
             "files_empty": n_empty,
+            "variants_total_raw": n_total_raw,
+            "dropped_low_depth": n_low_depth,
             "variants_before_dedup": n_before_dedup,
             "variants_deduped": n_dedup,
             "variants_output": len(df),
@@ -203,7 +232,15 @@ rule cptac_open_samples:
 # --- Coverage: single hg38 WXS BED, lifted from the manual Nextera BED ----
 
 rule cptac_open_coverage_hg19:
-    """Clean the manual Illumina Nextera manifest BED to a plain hg19 BED3.
+    """Clean the manual Illumina Nextera manifest BED to a plain hg19 BED3,
+    padded by COVERAGE_PAD_BP (config coverage_pad_bp, default 15bp) per side
+    and re-merged -- the same atlas-wide padding genie_coverage_hg19,
+    tcga_coverage, fm_coverage_hg19 and alchemist_capture_bed_hg19 apply.
+
+    The Nextera manifest lists exon-tight *targeted regions*, so without
+    padding the denominator under-covers the flanking intron a hybrid-capture
+    assay still calls accurately.  Single coverage design for the whole study,
+    so plain pad_intervals (not the grouped variant) is correct.
 
     The Illumina manifest file may carry a header/comment line and extra
     columns (probe name, strand, ...); strip to chrom/start/end only so
@@ -214,6 +251,8 @@ rule cptac_open_coverage_hg19:
     output:
         temp(f"{OUT}/CPTAC_open/coverage_hg19.bed"),
     run:
+        from cancer_mutation_atlas.intervals import pad_intervals
+
         df = pd.read_csv(
             input[0], sep="\t", header=None, comment="#", dtype=str,
             usecols=[0, 1, 2], names=["chrom", "start", "end"],
@@ -221,7 +260,15 @@ rule cptac_open_coverage_hg19:
         # Drop a possible header row ("chromosome\tstart\tend\t...") that
         # slipped past comment="#", identified by a non-numeric start.
         df = df[pd.to_numeric(df["start"], errors="coerce").notna()]
-        df.to_csv(output[0], sep="\t", index=False, header=False)
+
+        intervals = list(
+            df.astype({"start": int, "end": int})[["chrom", "start", "end"]]
+            .itertuples(index=False, name=None)
+        )
+        if COVERAGE_PAD_BP:
+            intervals = pad_intervals(intervals, COVERAGE_PAD_BP)
+
+        pd.DataFrame(intervals).to_csv(output[0], sep="\t", index=False, header=False)
 
 
 rule cptac_open_liftover_coverage:
@@ -268,23 +315,34 @@ rule cptac_open_prep_stats:
             ref_dropped = json.load(f).get("dropped", 0)
 
         dropped_mutation_records = {}
+        if drops.get("dropped_low_depth", 0):
+            dropped_mutation_records["low_alt_depth"] = drops["dropped_low_depth"]
         if drops.get("variants_deduped", 0):
             dropped_mutation_records["duplicate_variant_across_case_mafs"] = drops["variants_deduped"]
         if ref_dropped:
             dropped_mutation_records["ref_allele_mismatch"] = ref_dropped
 
-        dropped_samples = {}
+        # cptac_open_samples keeps every case in the metadata, so an unreadable
+        # MAF doesn't drop its sample -- it stays in the denominator with zero
+        # mutations.  Warnings, not drops (see alchemist_prep_stats for the full
+        # rationale and why the three conditions are reported separately).
+        # Note these are FILE counts: a case with several aliquot MAFs can have
+        # one fail while its other files still contribute.
+        sample_warnings = {}
         if drops.get("files_missing", 0):
-            dropped_samples["maf_missing"] = drops["files_missing"]
+            sample_warnings["maf_missing_from_disk"] = drops["files_missing"]
         if drops.get("files_error", 0):
-            dropped_samples["maf_read_error"] = drops["files_error"]
+            sample_warnings["maf_read_error"] = drops["files_error"]
+        if drops.get("files_empty", 0):
+            sample_warnings["maf_empty_no_calls"] = drops["files_empty"]
 
         write_prep_stats(output[0], StudyPrepStats(
             study="CPTAC_open",
-            input_mutation_records=drops["variants_before_dedup"],
+            input_mutation_records=drops["variants_total_raw"],
             output_mutation_records=len(mutations_df),
             dropped_mutation_records=dropped_mutation_records,
             input_samples=metadata_df["submitter_id"].nunique(),
             output_samples=len(samples_df),
-            dropped_samples=dropped_samples,
+            dropped_samples={},
+            sample_warnings=sample_warnings,
         ))

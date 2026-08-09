@@ -2,6 +2,17 @@
 # Study 1: AACR-GENIE (hg19 input — requires liftover)
 # ===========================================================================
 
+# --- Study-owned config -----------------------------------------------------
+# Read from the Snakefile's namespace (config, BASE, OUT are already set by the
+# time this include runs).  Lives here rather than in the shared preamble so
+# that onboarding a study touches no file another study branch also edits.
+_GAF = config.get("genie_artifact_filter", {})
+GENIE_BLACKLIST = f"{workflow.basedir}/{_GAF.get('panel_blacklist', 'resources/genie_panel_blacklist.tsv')}"
+_GAF_PANEL_DROPOUT = _GAF.get("panel_dropout", {}) or {}
+GENIE_PANEL_DROPOUT_MIN_SAMPLES = int(_GAF_PANEL_DROPOUT.get("min_samples", 50))
+GENIE_PANEL_DROPOUT_MAX_ARTIFACT_RATIO = float(_GAF_PANEL_DROPOUT.get("max_artifact_ratio", 0.01))
+GENIE_SITE_BLACKLIST_FREQ_THRESHOLD = float(_GAF.get("site_blacklist_freq_threshold", 0.05))
+
 # --- Mutations: extract from MAF, liftover hg19 → hg38 --------------------
 
 rule genie_panel_freq_stats:

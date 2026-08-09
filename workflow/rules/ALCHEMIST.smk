@@ -14,6 +14,18 @@
 # Unlike the mutation calls, the WXS capture-design BED (Nextera Rapid Capture
 # Exome v1.2) is hg19 -- see alchemist_capture_bed_hg19 / alchemist_liftover_coverage.
 
+# --- Study-owned config -----------------------------------------------------
+# Read from the Snakefile's namespace (config, BASE, OUT are already set by the
+# time this include runs).  Lives here rather than in the shared preamble so
+# that onboarding a study touches no file another study branch also edits.
+# ALCHEMIST WXS uses a single capture design (Nextera Rapid Capture Exome).
+# No redistributable hg38 BED is auto-fetchable for this kit (unlike TCGA's
+# Agilent V2 / VCRome), so it's a manual download like tcga_seqcap_bed -- see
+# workflow/README.md.
+ALCHEMIST_PANEL = "nextera_rapid_capture_exome"
+_ALCHEMIST_CAPTURE_BED = config.get("alchemist_capture_bed")
+ALCHEMIST_CAPTURE_BED = f"{BASE}/{_ALCHEMIST_CAPTURE_BED}" if _ALCHEMIST_CAPTURE_BED else None
+
 # --- Metadata: query GDC API, annotate oncotree codes ---------------------
 
 rule alchemist_metadata:
@@ -74,6 +86,8 @@ rule alchemist_mutations:
         import json
         import sys
 
+        from cancer_mutation_atlas.artifact_filter import min_alt_depth_mask
+
         df_meta = pd.read_csv(input.metadata).drop_duplicates(subset="file_id")
 
         MAF_COLS = [
@@ -84,7 +98,7 @@ rule alchemist_mutations:
         n_missing = 0
         n_error = 0
         n_empty = 0
-        n_input_records = 0
+        n_total_raw = 0
         n_low_depth = 0
         chunks = []
 
@@ -119,13 +133,13 @@ rule alchemist_mutations:
             chunk["total_depth"] = pd.to_numeric(chunk["total_depth"], errors="coerce")
             chunk["sample"] = row.submitter_id
 
-            n_input_records += len(chunk)
+            n_total_raw += len(chunk)
             # Pass 1: per-aliquot depth filter, applied before any merging across
             # a case's aliquots (a low-depth call in aliquot A must not survive by
             # deduplicating against a passing call in aliquot B).
-            low_depth = chunk["alt_depth"] < params.min_tumor_ad
-            n_low_depth += int(low_depth.sum())
-            chunk = chunk[~low_depth]
+            keep = min_alt_depth_mask(chunk["alt_depth"], params.min_tumor_ad)
+            n_low_depth += int((~keep).sum())
+            chunk = chunk[keep]
 
             chunks.append(chunk)
 
@@ -156,8 +170,9 @@ rule alchemist_mutations:
             "files_missing": n_missing,
             "files_error": n_error,
             "files_empty": n_empty,
-            "variants_before_dedup": n_input_records,
+            "variants_total_raw": n_total_raw,
             "dropped_low_depth": n_low_depth,
+            "variants_before_dedup": n_total_raw - n_low_depth,
             "variants_deduped_across_aliquots": n_case_dedup,
             "variants_output": len(df),
         }
@@ -217,7 +232,14 @@ def _alchemist_capture_bed_input(wildcards):
 
 rule alchemist_capture_bed_hg19:
     """Build BED4 (chrom, start, end, panel) from the manually-downloaded Nextera
-    Rapid Capture Exome v1.2 design BED.
+    Rapid Capture Exome v1.2 design BED, padded by COVERAGE_PAD_BP (config
+    coverage_pad_bp, default 15bp) per side and re-merged -- the same atlas-wide
+    padding genie_coverage_hg19, tcga_coverage, fm_coverage_hg19 and
+    cptac_open_coverage_hg19 apply to their own designs.  The Nextera manifest
+    lists exon-tight targeted regions, so without padding the denominator
+    under-covers the flanking intron a hybrid-capture assay still calls
+    accurately.  Padding is via pad_intervals_grouped for consistency with the
+    other BED4 designs, though this study has only the one panel.
 
     MANUAL DOWNLOAD STEP, like TCGA's seqcap_ez_v3 SeqCap EZ BED: GDC/Illumina
     don't offer this kit's target-region BED anywhere it can be auto-fetched at
@@ -235,6 +257,8 @@ rule alchemist_capture_bed_hg19:
     output:
         temp(f"{OUT}/ALCHEMIST/coverage_hg19.bed"),
     run:
+        from cancer_mutation_atlas.intervals import pad_intervals_grouped
+
         if not ALCHEMIST_CAPTURE_BED:
             raise FileNotFoundError(
                 "config['alchemist_capture_bed'] is unset -- set it to the manually "
@@ -246,8 +270,20 @@ rule alchemist_capture_bed_hg19:
             input.bed[0], sep="\t", header=None, comment="#",
             usecols=[0, 1, 2], names=["chrom", "start", "end"], dtype=str,
         )
+        # Drop a possible header row that slipped past comment="#", identified
+        # by a non-numeric start (same guard as cptac_open_coverage_hg19 --
+        # both studies read the same Illumina manifest BED).
+        bed = bed[pd.to_numeric(bed["start"], errors="coerce").notna()]
         bed["panel"] = ALCHEMIST_PANEL
-        bed.to_csv(output[0], sep="\t", index=False, header=False)
+
+        intervals = list(
+            bed.astype({"start": int, "end": int})[["chrom", "start", "end", "panel"]]
+            .itertuples(index=False, name=None)
+        )
+        if COVERAGE_PAD_BP:
+            intervals = pad_intervals_grouped(intervals, COVERAGE_PAD_BP)
+
+        pd.DataFrame(intervals).to_csv(output[0], sep="\t", index=False, header=False)
 
 
 rule alchemist_liftover_coverage:
@@ -301,17 +337,29 @@ rule alchemist_prep_stats:
         if ref_dropped:
             dropped_mutation_records["ref_allele_mismatch"] = ref_dropped
 
-        dropped_samples = {}
-        n_file_errors = drops.get("files_missing", 0) + drops.get("files_error", 0) + drops.get("files_empty", 0)
-        if n_file_errors:
-            dropped_samples["unreadable_maf"] = n_file_errors
+        # alchemist_samples builds samples.tsv from the metadata alone, so a case
+        # whose MAF couldn't be read is NOT dropped -- it stays in the cohort
+        # contributing zero mutations.  These are warnings, not drops; folding
+        # them into dropped_samples used to contradict the In/Out totals (In ==
+        # Out, yet "unreadable maf 5" listed as dropped).  The three conditions
+        # are also reported apart because they mean different things: missing =
+        # incomplete download, read error = corrupt file, empty = the MAF parsed
+        # fine and the sample genuinely has no calls (a real result, not a fault).
+        sample_warnings = {}
+        if drops.get("files_missing", 0):
+            sample_warnings["maf_missing_from_disk"] = drops["files_missing"]
+        if drops.get("files_error", 0):
+            sample_warnings["maf_read_error"] = drops["files_error"]
+        if drops.get("files_empty", 0):
+            sample_warnings["maf_empty_no_calls"] = drops["files_empty"]
 
         write_prep_stats(output[0], StudyPrepStats(
             study="ALCHEMIST",
-            input_mutation_records=drops["variants_before_dedup"],
+            input_mutation_records=drops["variants_total_raw"],
             output_mutation_records=len(mutations_df),
             dropped_mutation_records=dropped_mutation_records,
             input_samples=meta_df["submitter_id"].nunique(),
             output_samples=len(samples_df),
-            dropped_samples=dropped_samples,
+            dropped_samples={},
+            sample_warnings=sample_warnings,
         ))

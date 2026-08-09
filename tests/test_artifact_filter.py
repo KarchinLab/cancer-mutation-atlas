@@ -11,6 +11,7 @@ from cancer_mutation_atlas.artifact_filter import (
     apply_gdc_wgs_artifact_filters,
     compute_panel_freq_stats,
     load_repeat_intervals,
+    min_alt_depth_mask,
     mismapping_filter,
     panel_blacklist_filter,
     panel_dropout_mask,
@@ -818,6 +819,35 @@ class TestLoadRepeatIntervals:
             repeat_intervals=load_repeat_intervals(bed),
         )
         assert keep.tolist() == [False, True]
+
+
+class TestMinAltDepthMask:
+    """The atlas-wide min_tumor_ad floor shared by every MAF-based study."""
+
+    def test_drops_below_threshold_keeps_at_threshold(self):
+        keep = min_alt_depth_mask(pd.Series([0, 4, 5, 6, 100]), 5)
+        assert keep.tolist() == [False, False, True, True, True]
+
+    def test_missing_depth_is_kept(self):
+        # Matches the VCF path: a record with no AD field is kept, because the
+        # threshold only removes calls it can positively judge as shallow.
+        keep = min_alt_depth_mask(pd.Series([None, float("nan"), 2]), 5)
+        assert keep.tolist() == [True, True, False]
+
+    def test_string_depths_from_dtype_str_maf_read(self):
+        # The MAF rules read with dtype=str, so the column arrives as strings.
+        keep = min_alt_depth_mask(pd.Series(["3", "5", "", "."]), 5)
+        assert keep.tolist() == [False, True, True, True]
+
+    def test_zero_threshold_keeps_everything(self):
+        keep = min_alt_depth_mask(pd.Series([0, 1, 2]), 0)
+        assert keep.all()
+
+    def test_preserves_index_for_boolean_indexing(self):
+        # The rules use `chunk[keep]`, so the mask must align with the frame.
+        s = pd.Series([1, 9], index=[7, 42])
+        keep = min_alt_depth_mask(s, 5)
+        assert keep.index.tolist() == [7, 42]
 
 
 def test_gdc_wgs_mutation_columns_match_apply_signature():

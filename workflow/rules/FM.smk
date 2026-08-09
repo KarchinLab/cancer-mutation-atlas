@@ -80,9 +80,13 @@ rule fm_mutations:
     output:
         tsv=temp(f"{OUT}/FM/mutations_unvalidated.tsv"),
         drop_counts=f"{OUT}/FM/mutations_drop_counts.json",
+    params:
+        min_tumor_ad=_MIN_TUMOR_AD,
     run:
         import json
         import sys
+
+        from cancer_mutation_atlas.artifact_filter import min_alt_depth_mask
 
         df_meta = pd.read_csv(input.metadata)
         df_meta = df_meta[df_meta["data_type"] == "Aggregated Somatic Mutation"]
@@ -136,6 +140,29 @@ rule fm_mutations:
         n_total_raw = len(df)
 
         flags = df["GDC_FILTER"].fillna("").apply(lambda s: set(s.split(";")))
+
+        # Census of every GDC_FILTER flag present, before any of them are acted
+        # on.  GERMLINE_FLAGS is a hand-picked pair; without this the flags we
+        # do NOT filter on are invisible, so a value that ought to be dropped
+        # (or one that has silently disappeared from the source data) can't be
+        # noticed from the pipeline's own output.  Row counts per flag, so a row
+        # with 'NonExonic;common_in_gnomAD' is counted under both.
+        flag_census = {}
+        for flag_set in flags:
+            for flag in flag_set:
+                if flag:                      # '' from an empty GDC_FILTER cell
+                    flag_census[flag] = flag_census.get(flag, 0) + 1
+        flag_census = dict(sorted(flag_census.items(), key=lambda kv: -kv[1]))
+        unhandled = sorted(set(flag_census) - set(GERMLINE_FLAGS))
+        if unhandled:
+            print(
+                f"INFO [fm_mutations]: GDC_FILTER flags present but not filtered "
+                f"on: {', '.join(f'{f}={flag_census[f]:,}' for f in unhandled)}. "
+                f"Filtered flags: {', '.join(GERMLINE_FLAGS)}.  Full census in "
+                f"{output.drop_counts}.",
+                file=sys.stderr,
+            )
+
         germline_reason = flags.apply(
             lambda s: next((f for f in GERMLINE_FLAGS if f in s), None)
         )
@@ -152,6 +179,14 @@ rule fm_mutations:
             "t_depth": "total_depth",
         })[["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"]]
 
+        # Atlas-wide low-confidence-call floor (germline_filter.min_tumor_ad),
+        # the same threshold REBC applies at VCF parsing and the GDC masked-MAF
+        # studies apply to theirs.  Applied after FM's own germline flags above,
+        # so a row that is both flagged and shallow is charged to the flag.
+        keep = min_alt_depth_mask(df["alt_depth"], params.min_tumor_ad)
+        n_low_depth = int((~keep).sum())
+        df = df[keep]
+
         # Safety net: a single MAF shouldn't list a variant twice, but dedup
         # (contig, start, ref, alt, sample) in case it does.
         n_before_dedup = len(df)
@@ -165,8 +200,14 @@ rule fm_mutations:
             "files_error": n_error,
             "files_empty": n_empty,
             "variants_total_raw": n_total_raw,
+            # Every GDC_FILTER flag seen and how many rows carried it, whether
+            # or not fm_mutations filters on it -- the audit trail for the
+            # GERMLINE_FLAGS choice.  Rows with multiple flags count once per flag.
+            "gdc_filter_flag_census": flag_census,
+            "gdc_filter_flags_filtered_on": GERMLINE_FLAGS,
             "fm_flagged_gdc_pon": n_gdc_pon,
             "fm_flagged_common_in_gnomad": n_common_in_gnomad,
+            "dropped_low_depth": n_low_depth,
             "variants_before_dedup": n_before_dedup,
             "variants_deduped": n_dedup,
             "variants_output": len(df),
@@ -253,16 +294,28 @@ rule fm_prep_stats:
             dropped_mutation_records["fm_flagged_gdc_pon"] = drops["fm_flagged_gdc_pon"]
         if drops.get("fm_flagged_common_in_gnomad", 0):
             dropped_mutation_records["fm_flagged_common_in_gnomad"] = drops["fm_flagged_common_in_gnomad"]
+        if drops.get("dropped_low_depth", 0):
+            dropped_mutation_records["low_alt_depth"] = drops["dropped_low_depth"]
         if drops.get("variants_deduped", 0):
             dropped_mutation_records["duplicate_variant_in_maf"] = drops["variants_deduped"]
         if ref_dropped:
             dropped_mutation_records["ref_allele_mismatch"] = ref_dropped
 
+        # A case with no Aggregated MAF is genuinely removed by fm_samples, so
+        # it is a real drop.  A case whose MAF exists in the metadata but could
+        # not be read is NOT removed -- it stays in the denominator with zero
+        # mutations, so it is a warning (see alchemist_prep_stats).
         dropped_samples = {}
         if excluded_samples:
             dropped_samples["no_aggregated_maf"] = excluded_samples
+
+        sample_warnings = {}
         if drops.get("files_missing", 0):
-            dropped_samples["file_missing"] = drops["files_missing"]
+            sample_warnings["maf_missing_from_disk"] = drops["files_missing"]
+        if drops.get("files_error", 0):
+            sample_warnings["maf_read_error"] = drops["files_error"]
+        if drops.get("files_empty", 0):
+            sample_warnings["maf_empty_no_calls"] = drops["files_empty"]
 
         write_prep_stats(output[0], StudyPrepStats(
             study="FM",
@@ -272,6 +325,7 @@ rule fm_prep_stats:
             input_samples=input_samples,
             output_samples=len(samples_df),
             dropped_samples=dropped_samples,
+            sample_warnings=sample_warnings,
         ))
 
 

@@ -243,7 +243,12 @@ rule rebc_prep_stats:
         # accounting.  The samples whose only files were non-MuTect2 are tracked
         # under dropped_samples instead.
         output_records = len(mutations_df)
-        vcf_dropped_total = sum(vcf_drops.values())
+        # vcf_parse_error counts FILES, not variant records -- a whole VCF that
+        # couldn't be opened, whose record count is unknowable.  Summing it into
+        # the record totals (or listing it as a mutation-drop reason) mixes two
+        # different units; it is reported under sample_warnings instead.
+        vcf_record_drops = {k: v for k, v in vcf_drops.items() if k != "vcf_parse_error"}
+        vcf_dropped_total = sum(vcf_record_drops.values())
         input_records = (
             output_records + vcf_dropped_total + ref_dropped + artifact_dropped_total
         )
@@ -254,17 +259,23 @@ rule rebc_prep_stats:
             ~all_df["submitter_id"].isin(mutect2_df["submitter_id"])
         ]["submitter_id"].nunique()
 
-        dropped_mutation_records = {k: v for k, v in vcf_drops.items() if v > 0}
+        dropped_mutation_records = {k: v for k, v in vcf_record_drops.items() if v > 0}
         if ref_dropped:
             dropped_mutation_records["ref_allele_mismatch"] = ref_dropped
         for reason, n in artifact_drops.items():
             if n:
                 dropped_mutation_records[reason] = n
+        # Submitters whose only files are from other callers are genuinely
+        # removed by rebc_samples -- a real drop.  A VCF that failed to parse is
+        # not: rebc_samples is built from the metadata, so that sample stays in
+        # the denominator contributing zero mutations (see alchemist_prep_stats).
         dropped_samples = {}
         if excluded_samples:
             dropped_samples["not_mutect2_data_type"] = excluded_samples
+
+        sample_warnings = {}
         if vcf_drops.get("vcf_parse_error", 0):
-            dropped_samples["vcf_parse_error"] = vcf_drops["vcf_parse_error"]
+            sample_warnings["vcf_parse_error"] = vcf_drops["vcf_parse_error"]
 
         write_prep_stats(output[0], StudyPrepStats(
             study="REBC",
@@ -274,6 +285,7 @@ rule rebc_prep_stats:
             input_samples=input_samples,
             output_samples=len(samples_df),
             dropped_samples=dropped_samples,
+            sample_warnings=sample_warnings,
         ))
 
 

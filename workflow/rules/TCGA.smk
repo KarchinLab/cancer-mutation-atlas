@@ -2,6 +2,17 @@
 # Study 3: TCGA (hg38 native, WXS ensemble masked MAFs)
 # ===========================================================================
 
+# --- Study-owned config -----------------------------------------------------
+# Read from the Snakefile's namespace (config, BASE, OUT are already set by the
+# time this include runs).  Lives here rather than in the shared preamble so
+# that onboarding a study touches no file another study branch also edits.
+# TCGA capture-kit BEDs are built by the tcga_capture_kit_beds rule into the
+# prepared/ output tree (one <design>.bed per kit design, plus intersection.bed).
+TCGA_KIT_DIR   = f"{OUT}/TCGA/capture_kits"
+# hg38-lifted SeqCap EZ Exome V3+UTR BED (Synapse syn63181687, manual download).
+_TCGA_SEQCAP = config.get("tcga_seqcap_bed")
+TCGA_SEQCAP_BED = f"{BASE}/{_TCGA_SEQCAP}" if _TCGA_SEQCAP else None
+
 # --- Metadata: query GDC API, annotate oncotree codes ---------------------
 
 rule tcga_metadata:
@@ -52,9 +63,13 @@ rule tcga_mutations:
     output:
         tsv=temp(f"{OUT}/TCGA/mutations_unvalidated.tsv"),
         drop_counts=f"{OUT}/TCGA/mutations_drop_counts.json",
+    params:
+        min_tumor_ad=_MIN_TUMOR_AD,
     run:
         import json
         import sys
+
+        from cancer_mutation_atlas.artifact_filter import min_alt_depth_mask
 
         df_meta = pd.read_csv(input.metadata)
 
@@ -138,6 +153,15 @@ rule tcga_mutations:
             "t_depth": "total_depth",
         })[["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"]]
 
+        # Atlas-wide low-confidence-call floor (germline_filter.min_tumor_ad),
+        # the same threshold REBC applies at VCF parsing and ALCHEMIST/CPTAC_open
+        # apply to their MAFs.  Exactly one MAF per case is selected above, so
+        # there is no cross-aliquot merge for it to precede here.
+        n_total_raw = len(df)
+        keep = min_alt_depth_mask(df["alt_depth"], params.min_tumor_ad)
+        n_low_depth = int((~keep).sum())
+        df = df[keep]
+
         # Safety net: a single MAF shouldn't list a variant twice, but dedup
         # (contig, start, ref, alt, sample) in case it does.
         n_before_dedup = len(df)
@@ -151,6 +175,8 @@ rule tcga_mutations:
             "files_missing": n_missing,
             "files_error": n_error,
             "files_empty": n_empty,
+            "variants_total_raw": n_total_raw,
+            "dropped_low_depth": n_low_depth,
             "variants_before_dedup": n_before_dedup,
             "variants_deduped": n_dedup,
             "variants_output": len(df),
@@ -395,6 +421,8 @@ rule tcga_prep_stats:
             ref_dropped = json.load(f).get("dropped", 0)
 
         dropped_mutation_records = {}
+        if drops.get("dropped_low_depth", 0):
+            dropped_mutation_records["low_alt_depth"] = drops["dropped_low_depth"]
         if drops.get("variants_deduped", 0):
             # one MAF per case is selected upstream, so this is just the
             # safety-net dedup of a variant listed twice within one MAF.
@@ -403,18 +431,33 @@ rule tcga_prep_stats:
             # variants whose ref allele didn't match hg38 (dropped by validate-refs).
             dropped_mutation_records["ref_allele_mismatch"] = ref_dropped
 
-        # Samples dropped because their capture kit has no hg38 BED.
+        # Samples dropped because their capture kit has no hg38 BED.  This is
+        # the only real sample-level attrition for TCGA: tcga_samples runs
+        # BEFORE tcga_mutations (it gates which MAFs are opened), so it cannot
+        # know which of those files later turned out to be unreadable.
         dropped_samples = {
             f"no_bed_for_kit:{kit}": count
             for kit, count in samples_dropout.get("dropped_by_kit", {}).items()
         }
 
+        # Cases kept by tcga_samples whose selected MAF then failed to yield
+        # data -- still in the denominator, contributing zero mutations (see
+        # alchemist_prep_stats for why these are warnings rather than drops).
+        sample_warnings = {}
+        if drops.get("files_missing", 0):
+            sample_warnings["maf_missing_from_disk"] = drops["files_missing"]
+        if drops.get("files_error", 0):
+            sample_warnings["maf_read_error"] = drops["files_error"]
+        if drops.get("files_empty", 0):
+            sample_warnings["maf_empty_no_calls"] = drops["files_empty"]
+
         write_prep_stats(output[0], StudyPrepStats(
             study="TCGA",
-            input_mutation_records=drops["variants_before_dedup"],
+            input_mutation_records=drops["variants_total_raw"],
             output_mutation_records=len(mutations_df),
             dropped_mutation_records=dropped_mutation_records,
             input_samples=samples_dropout["input_samples"],
             output_samples=len(samples_df),
             dropped_samples=dropped_samples,
+            sample_warnings=sample_warnings,
         ))

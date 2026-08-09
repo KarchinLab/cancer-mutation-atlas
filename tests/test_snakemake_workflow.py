@@ -131,6 +131,43 @@ def _skip_unless_fm() -> None:
         )
 
 
+def _assert_prep_stats_reconcile(stats: dict) -> None:
+    """Every prep_stats.json must add up, for any study.
+
+    Two independent ledgers, both of which have been wrong in practice:
+
+    * mutation records — the listed drop reasons must fully account for
+      In - Out.  A filter that drops rows without recording a reason (or records
+      one it didn't apply) shows up as a mismatch here.
+    * samples — ``dropped_samples`` means *removed from samples.tsv*, so its
+      reasons must account for In - Out exactly.  Per-file problems that leave
+      the sample in the cohort belong in ``sample_warnings``, which must NOT
+      participate in the sample arithmetic.  This is the regression guard for
+      the report that showed "In 1,148 -> Out 1,148 (0 dropped)" next to an
+      "unreadable maf 5" drop row.
+    """
+    study = stats["study"]
+
+    mut_delta = stats["input_mutation_records"] - stats["output_mutation_records"]
+    mut_reasons = sum(stats.get("dropped_mutation_records", {}).values())
+    assert mut_delta == mut_reasons, (
+        f"{study}: mutation records In - Out = {mut_delta:,} but the drop reasons "
+        f"sum to {mut_reasons:,} -- {stats.get('dropped_mutation_records')}"
+    )
+
+    sample_delta = stats["input_samples"] - stats["output_samples"]
+    sample_reasons = sum(stats.get("dropped_samples", {}).values())
+    assert sample_delta == sample_reasons, (
+        f"{study}: samples In - Out = {sample_delta:,} but dropped_samples sums to "
+        f"{sample_reasons:,} -- {stats.get('dropped_samples')}.  A per-file problem "
+        "that doesn't remove the sample belongs in sample_warnings."
+    )
+
+    assert mut_delta >= 0 and sample_delta >= 0, f"{study}: negative attrition"
+    for reason, count in stats.get("sample_warnings", {}).items():
+        assert count > 0, f"{study}: zero-valued sample_warning {reason!r} should be omitted"
+
+
 def _skip_unless_oc() -> None:
     _skip_unless_rebc()
     if _oc_dir() is None:
@@ -314,6 +351,7 @@ def test_genie_prep_stats(workflow_dir: Path) -> None:
     # 5 clinical samples in, 5 samples out (prep doesn't filter by oncotree)
     assert stats["input_samples"] == 5
     assert stats["output_samples"] == 5
+    _assert_prep_stats_reconcile(stats)
     # dropped_mutation_records is the prep-stage attrition breakdown (panel/site
     # blacklist + liftover_unmapped).  The synthetic fixture's coordinates all
     # lift cleanly and the artifact filters are neutralized in the test config,
@@ -470,6 +508,7 @@ def test_rebc_prep_stats(rebc_workflow_dir: Path) -> None:
     assert dropped.get("vcf_filter", 0) == 1, "expected 1 germline-FILTER drop"
     assert dropped.get("normal_not_ref", 0) == 1, "expected 1 normal-GT drop"
     assert dropped.get("low_alt_depth", 0) == 1, "expected 1 low-AD drop"
+    _assert_prep_stats_reconcile(stats)
 
 
 # ---------------------------------------------------------------------------
@@ -593,6 +632,7 @@ def test_tcga_prep_stats(tcga_workflow_dir: Path) -> None:
     assert stats["output_samples"] == 3
     assert isinstance(stats.get("dropped_mutation_records"), dict)
     assert isinstance(stats.get("dropped_samples"), dict)
+    _assert_prep_stats_reconcile(stats)
 
 
 # ---------------------------------------------------------------------------
@@ -684,6 +724,34 @@ def test_fm_prep_stats(fm_workflow_dir: Path) -> None:
     assert dropped_mutations.get("fm_flagged_gdc_pon", 0) == 1
     assert dropped_mutations.get("fm_flagged_common_in_gnomad", 0) == 1
     assert dropped_mutations.get("duplicate_variant_in_maf", 0) == 1
+    _assert_prep_stats_reconcile(stats)
+
+
+@pytest.mark.snakemake_integration
+def test_fm_gdc_filter_flag_census(fm_workflow_dir: Path) -> None:
+    """Every GDC_FILTER flag is counted, including ones FM doesn't filter on.
+
+    Without this census the flags outside GERMLINE_FLAGS are invisible in the
+    pipeline's own output, so there is no way to notice a flag that ought to be
+    dropped (or one that has vanished from the source data).
+    """
+    result = _run_snakemake(fm_workflow_dir, "prepared/FM/mutations.tsv")
+    assert result.returncode == 0
+
+    with open(fm_workflow_dir / "prepared" / "FM" / "mutations_drop_counts.json") as f:
+        drops = json.load(f)
+
+    census = drops["gdc_filter_flag_census"]
+    # NonExonic is present in the fixtures and deliberately NOT filtered on --
+    # it must still be counted.
+    assert census["NonExonic"] == 2
+    assert census["gdc_pon"] == 1
+    assert census["common_in_gnomAD"] == 1
+    # No empty-string key from splitting an empty GDC_FILTER cell.
+    assert "" not in census
+    # The flags actually acted on are recorded alongside, so the census can be
+    # read as "handled vs unhandled" without consulting the rule source.
+    assert drops["gdc_filter_flags_filtered_on"] == ["gdc_pon", "common_in_gnomAD"]
 
 
 @pytest.mark.snakemake_integration
