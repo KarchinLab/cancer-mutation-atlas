@@ -152,21 +152,25 @@ is what makes the wider Tier-3 scan nearly free.
 
 ## Step 0 results (run 2026-08-07)
 
-Four of five checks pass; **(b) has not been run** (the `--genie-clinical` path
-was omitted) and remains the one outstanding kill check.
+**All five checks pass — the audit is feasible.** Build it.
 
 | Check | Verdict |
 |---|---|
-| (a) panel dropout | **PASS.** 86 of 167 panels blacklisted, but 8 of 9 Tier-1 survive. The one drop, `WAKE-CLINICAL-T5A`, is the 3,236 bp disclosure — no loss. |
-| (b) positive set | **NOT RUN.** Needs `--genie-clinical`. |
+| (a) panel dropout | **PASS.** 86 of 167 panels blacklisted, 8 of 9 Tier-1 survive. The drop, `WAKE-CLINICAL-T5A`, went as `small_no_normal+high_artifact_ratio` and is the 3,236 bp disclosure — no loss. |
+| (b) positive set | **PASS, thin.** 158 same-`PATIENT_ID` Tier-1 pairs (146 patients). Enough to calibrate, but sensitivity carries ≈±8% at mid-range. |
 | (c) VAF | **PASS.** FM 100%, GENIE 98.6%, all Tier-1 panels 100%. The discordance penalty is computable as designed; the presence-only fallback is not needed. |
-| (d) variant budget | FM median 4 / mean 6.28; Tier-1 GENIE median 6 / mean 8.35. 447 FM samples carry no covered variant. |
-| (e) footprints | **PASS with three exclusions.** FM = 961,957 bp. Six Tier-1 panels share 92.7–100.0%; the three WAKE panels share 0.3–13.1% and are unusable. |
+| (d) variant budget | FM median 4 / mean 6.28; Tier-1 GENIE median 6 / mean 8.35. 447 FM samples carry no covered variant and can never match. |
+| (e) footprints | **PASS with three exclusions.** FM = 961,957 bp. Six Tier-1 panels share 92.7–100.0%; `WAKE-CLINICAL-DX1`/`T7`/`T5A` share 13.1/2.4/0.3% and are unusable. |
 
 **Cohorts.** FM 18,004 (17,557 with ≥1 covered variant). GENIE 266,615 retained
-— Tier 1 8,408, Tier 2 5,996, Tier 3 252,051. **Effective Tier 1 = 6,369**
-samples, on the six DUKE/VICC panels that share ≥80% of FM; the remaining 2,039
-sit on WAKE panels with no usable shared footprint.
+— Tier 1 8,408, Tier 2 6,913, Tier 3 249,338, heme-excluded 1,956. **Effective
+Tier 1 = 6,369** samples, on the six DUKE/VICC panels sharing ≥80% of FM; the
+remaining 2,039 sit on WAKE panels with no usable shared footprint.
+
+**Open, and needed before calibration:** how many of the 158 positive pairs fall
+on the six *usable* panels rather than the three WAKE ones. That subset, not
+158, is what bounds the sensitivity estimate. Step 0 should report it split by
+usable/unusable panel.
 
 **Tiering defects found and fixed.** Both were mistiering real samples:
 
@@ -183,6 +187,15 @@ Two of the F1-branded panels (`PROV-FOUNDATIONONELIQUIDCDX`, `UMIAMI-FD-F1L`)
 are **liquid biopsy**. A tissue FM-AD case and a ctDNA GENIE sample from one
 patient is a genuine patient duplicate, but concordance will be far lower than
 tissue-to-tissue. Report them as their own stratum rather than pooling.
+
+**Step 8 already answers itself, and the number is large.** GENIE carries
+266,615 samples over 222,891 patients: **26,841 patients (12.0%) have more than
+one sample**, up to 24, giving 93,137 same-patient pairs. That is ~20% inflation
+of the sample count relative to patients, present in the atlas today, measured
+from labels with no genomics. Distribution: 196,050 patients with 1 sample,
+19,610 with 2, 4,049 with 3, 1,327 with 4, 578 with 5, 353 with 6, and a tail to
+24. **Within-study duplication is the larger and better-evidenced problem**; the
+cross-study genomics below addresses the part labels cannot reach.
 
 **Germline asymmetry: real but smaller than argued.** `germline_filter` removes
 7.69% of GENIE rows against 4.20% of FM rows — roughly 1.8×, not the
@@ -201,8 +214,19 @@ docstring, TSV + JSON outputs, run by hand against a production base dir.
 
 **Step 0 — feasibility diagnostics (`scripts/duplicate_audit_feasibility.py`).**
 A separate, small script that prints aggregate counts only, written and run
-before the audit script exists. Any of these four can kill or reshape the
-approach:
+before the audit script exists.
+
+The `(a)`–`(e)` labels are local to this plan and the script — they are not
+GENIE or CMA terminology. Each names one precondition the audit needs, and each
+can kill or reshape the approach on its own:
+
+| | Question | Killed if |
+|---|---|---|
+| (a) | Did the GENIE prep already discard the FoundationOne panels? | they're blacklisted → nothing to compare FM against |
+| (b) | How many GENIE patients have two samples? | too few → no ground truth to measure sensitivity |
+| (c) | Is VAF populated? | absent → the discordance penalty can't be computed |
+| (d) | How many variants does a typical sample carry? | too few → no pair can reach threshold |
+| (e) | How much of FM's footprint does each panel overlap? | too little → no shared loci to match on |
 
 - **(a) Panel dropout.** `workflow/resources/genie_panel_blacklist.tsv` is
   header-only, so panel dropout is entirely data-driven via
@@ -310,21 +334,40 @@ Keeps the scan linear instead of all-pairs.
 (FM sample *a*, GENIE sample *b* on panel *p*), score over `F_p` only:
 
 - `+ w_v` for each variant shared by *a* and *b* inside `F_p`.
-- `− penalty` for each high-VAF (clonal) variant present in one sample and
-  absent in the other **where the other sample's panel covers that locus** —
-  a determination that requires `F_p`, not a union footprint. The penalty
-  matters: without it, hypermutated samples float to the top by collision alone.
-  If Step 0(c) shows VAF is unavailable for the panels in scope, substitute a
-  presence-only asymmetry term and say so in the writeup.
-- **Normalize** by the informative-variant capacity of `F_p` (e.g. expected
-  shared-variant count under the null for that pair's footprint and per-sample
-  budgets). Raw sums are not comparable across pairs with 3–4× different
-  footprints, and Step 6 needs one comparable statistic.
+- **The discordance penalty is implemented but off by default.** Both earlier
+  revisions of this plan required it. Testing against a fixture with planted
+  duplicates showed it is wrong as specified: under the null the two samples
+  share almost nothing, so `n_discordant ≈ n_a + n_b`, while under the duplicate
+  hypothesis it is `n_a + n_b − 2·n_shared`. The term therefore differs between
+  hypotheses almost entirely through `n_shared`, which the reward already
+  counts — it double-counts the signal and otherwise subtracts a TMB-dependent
+  constant. Concretely, a planted *different-specimen* duplicate with 3 shared
+  variants scored **−3.6** with the penalty on and **+13.2** with it off,
+  because 14 discordant calls — ordinary tumour heterogeneity, not assay
+  dropout — outweighed real evidence. The stated motivation (stop hypermutators
+  floating up on collisions) is already served by the rarity weighting, since a
+  collision on a common variant earns ~0 nats. Enable via `--dropout-prob` only
+  if the real-data positive set shows the scores need it.
+- Footprint restriction still applies to both terms: a variant outside `F_p`
+  can neither earn nor cost, because the partner's panel never targeted it.
+- **Normalization is deferred.** Per-class thresholds (Step 6) already handle
+  most of the cross-footprint incomparability, and an unvalidated normalizer
+  would be another unmeasured knob. Revisit if the Tier-3 sweep, where
+  footprints vary far more, needs it.
 
 **Step 6 — calibration from the test distribution.** Three distributions, with
 the null taken from the right place:
 
-- **Primary null — the FM×GENIE bulk itself.** Even under materially bad
+- **Primary null — a location/scale fit to the FM×GENIE *bulk*, not a raw upper
+  quantile of it.** A raw quantile fails twice: the true positives sit in the
+  tail being used as the cutoff, so they inflate the very threshold meant to
+  catch them; and it degenerates at small n (with 59 candidates at FDR 0.01 the
+  index lands on the maximum, reporting exactly one hit whatever the data says
+  — observed in testing). Fit median and MAD-derived σ to the lower 95% of
+  scores, take a normal deviate at the Bonferroni level over the **full** pair
+  space, and floor the result at `ln(n_pairs)` — the plan's ~18.6-nat bound for
+  Tier 1, which keeps the answer sane if the fitted scale collapses. The
+  summary records which of the two is binding. Even under materially bad
   overlap, ≥99.99% of FM×GENIE pairs are non-duplicates, so the bulk of the
   test distribution *is* the null, and it carries the cross-study batch effect
   for free. Set the threshold from its tail (empirical-null / BH-FDR framing
@@ -387,7 +430,16 @@ notes format: what reconciles, what's open, recommended follow-ups.
 - **Done:** `tests/test_panels.py` — locks the tiering decisions, including that
   the heme exclusion is checked *before* the `VICC-` prefix rule.
 - **Done:** `scripts/duplicate_audit_feasibility.py` (Step 0, aggregate output)
-- **New:** `scripts/duplicate_patient_audit.py` (Steps 1–8)
+- **Done:** `scripts/duplicate_patient_audit.py` (Steps 1–7). Rarity comes from
+  `atlas.study.parquet`, whose per-variant `variant_count` / `sample_count` are
+  already the carrier and covering-sample counts Step 3 needs — no
+  `CoverageIndex` rebuild. Verified end-to-end on a fixture with two planted
+  duplicates (same-specimen and different-specimen) plus a positive set: both
+  plants and all 10 positives detected, no false positives.
+- **Done:** `tests/test_duplicate_audit.py` — footprint algebra, score
+  monotonicity, the penalty firing only on clonal variants, that a variant
+  outside the shared footprint neither earns nor costs, and the two threshold
+  regressions above.
 - **New:** findings note (companion to this plan)
 - **Reused unchanged:** `intervals.intersect_all`, `intervals.merge_intervals`,
   `model.CoverageIndex`, `prepared/atlas.per_sample.parquet`.
