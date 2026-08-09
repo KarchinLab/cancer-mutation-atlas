@@ -81,35 +81,39 @@ multiplicity 1.45**. Nearly every variant is private.
 
 ### What a shared variant is actually worth
 
-The first draft claimed ~11–12 nats per shared private variant and concluded
-that two shared variants clear threshold. Both numbers were optimistic.
+Numbers below are from the Step 0 run of 2026-08-07 (see results section).
 
-- A variant carried by one sample in an 18,004-sample denominator is worth
-  `-ln(1/18,004)` = **9.8 nats**, not 11–12. Widening the denominator to
-  FM + GENIE-F1 (~21k) moves it to 9.95. There is no arithmetic that reaches 12
-  without a denominator the data doesn't have.
-- Bonferroni over Tier-1 pairs (18,004 × ~3k F1 samples ≈ 5.4×10⁷) is
-  **~17.8 nats**. Two shared singletons give ~19.6. That is a **2-nat margin**,
-  which any discordance penalty erases. The honest operating point is
-  **three shared private variants**, and the plan should be read as such.
-- The draft's "~4×10¹⁰ pairs against all of GENIE" was ~13× too large:
-  18,004 × ~170k ≈ 3×10⁹, i.e. ~21.8 nats. The corrected figure matters for the
-  cohort decision below.
+A shared private variant is worth `-ln(p_v)`, where `p_v` is estimated over the
+samples **covering that locus**, atlas-wide — not over FM alone. FM's footprint
+is exonic and is covered by essentially all of GENIE (218,156 samples carrying
+variants) plus the exome studies, so a singleton is worth **~11.5–12.5 nats**.
+
+Bonferroni over the *effective* Tier-1 pair count (18,004 FM × 6,369 samples on
+the six usable Tier-1 panels = 1.15×10⁸) is **18.56 nats**. Two shared
+singletons give 23–25, so **two shared private variants clear threshold with
+5–6 nats of headroom** — enough to absorb a discordance penalty.
+
+An intermediate revision of this plan asserted 9.8 nats per variant and a
+three-variant operating point. That used an FM-only 18,004 denominator, which
+is not what Step 3 computes. **The original estimate of 11–12 nats and a
+two-variant operating point was correct**, and the difference matters: with
+~4 FM variants and imperfect re-detection, `P(≥2 shared)` is far larger than
+`P(≥3 shared)`, so expected sensitivity is materially better than that revision
+implied.
 
 ### The variant budget is smaller than 8/sample
 
 8.0 is a *raw record* count. `cma collate` emits a per-sample row only when the
 variant falls inside that sample's own coverage (`collate.py:371`,
 `is_covered_from_groups`), so the per-sample parquet — the audit's input — is
-already coverage-filtered. FM's QC run dropped 23,120 of 97,632 unique variants
-as outside-panel, and reports TMB mean 7.07 / median 4.67 muts/Mb. On a
-~1.1 Mb footprint that is **mean ≈ 8, median ≈ 5 usable variants per sample**.
+already coverage-filtered. Measured: **FM median 4, mean 6.28**; Tier-1 GENIE
+**median 6, mean 8.35**. Also, 447 of 18,004 FM samples carry no covered
+variant at all and can never be matched.
 
 The median is the number that governs detection: duplicate pairs are drawn
 uniformly over samples, not weighted toward the hypermutators that pull the mean
-up. Plan for ~5 informative variants on the FM side of a typical pair, before
-intersecting footprints and before re-detection loss. (Those QC figures predate
-the `coverage_pad_bp` change and must be re-pulled — Step 0 check (d).)
+up. Plan for ~4 informative variants on the FM side of a typical pair, before
+intersecting footprints and before re-detection loss.
 
 ### Why not restrict to F1 panels — the corrected cohort argument
 
@@ -130,14 +134,63 @@ sensitivity per panel**, not to exclude those panels from the scan — an
 undetected duplicate class is indistinguishable from an absent one, and
 excluding it up front guarantees the audit cannot tell them apart.
 
-Note also that the draft's stated nesting premise was false regardless.
-`_fm_panel_generation_bed` (`FM.smk:280`) **unions** across institutions within
-a generation before `intersect_all` across generations, and `workflow/README.md`
-records gene counts varying 3–4× across DUKE/VICC/WAKE for the same nominal
-panel. FM's footprint is a subset of the union, **not** of `DUKE-F1-T5A` alone.
-So even in Tier 1, footprints must be computed per panel — which is exactly what
-makes the wider scan nearly free, since the per-panel machinery is needed
-either way.
+Footprints must still be computed per panel, but the measured reason is
+sharper than the one an intermediate revision gave. That revision argued FM
+could not be nested in any single institution's panel, since
+`_fm_panel_generation_bed` (`FM.smk:280`) **unions** across institutions before
+`intersect_all` across generations, and `workflow/README.md` records gene counts
+varying 3–4×. On real data FM **is** fully nested in `VICC-01-T5A` and
+`VICC-01-T7` (100.00%) and in `VICC-01-DX1` / `DUKE-F1-DX1` (99.99%), and nearly
+so in `DUKE-F1-T5A` (92.7%) and `DUKE-F1-T7` (93.5%).
+
+The real problem is WAKE, and it is not a 3–4× spread but up to **300×**:
+`WAKE-CLINICAL-T5A` discloses 3,236 bp against `VICC-01-T5A`'s 1,256,480 bp.
+The three WAKE Tier-1 panels share 0.3% / 2.4% / 13.1% of FM's footprint and
+cannot be scored against it. So per-panel footprints are required — to *exclude*
+three panels, not to correct a general spread — and the machinery that does it
+is what makes the wider Tier-3 scan nearly free.
+
+## Step 0 results (run 2026-08-07)
+
+Four of five checks pass; **(b) has not been run** (the `--genie-clinical` path
+was omitted) and remains the one outstanding kill check.
+
+| Check | Verdict |
+|---|---|
+| (a) panel dropout | **PASS.** 86 of 167 panels blacklisted, but 8 of 9 Tier-1 survive. The one drop, `WAKE-CLINICAL-T5A`, is the 3,236 bp disclosure — no loss. |
+| (b) positive set | **NOT RUN.** Needs `--genie-clinical`. |
+| (c) VAF | **PASS.** FM 100%, GENIE 98.6%, all Tier-1 panels 100%. The discordance penalty is computable as designed; the presence-only fallback is not needed. |
+| (d) variant budget | FM median 4 / mean 6.28; Tier-1 GENIE median 6 / mean 8.35. 447 FM samples carry no covered variant. |
+| (e) footprints | **PASS with three exclusions.** FM = 961,957 bp. Six Tier-1 panels share 92.7–100.0%; the three WAKE panels share 0.3–13.1% and are unusable. |
+
+**Cohorts.** FM 18,004 (17,557 with ≥1 covered variant). GENIE 266,615 retained
+— Tier 1 8,408, Tier 2 5,996, Tier 3 252,051. **Effective Tier 1 = 6,369**
+samples, on the six DUKE/VICC panels that share ≥80% of FM; the remaining 2,039
+sit on WAKE panels with no usable shared footprint.
+
+**Tiering defects found and fixed.** Both were mistiering real samples:
+
+- FoundationOne is **not confined to DUKE/VICC/WAKE**. `DFCI-F1-AB1`,
+  `DFCI-F1-CF3` and `PROV-FOUNDATIONONELIQUIDCDX` are retained in the cohort,
+  and `DFCI-F1-CF2` plus `UMIAMI-FD-F1{CDX,H,L}` are among the blacklisted
+  panels — all FoundationOne, all demoted to Tier 3 by an institution-prefix
+  rule. `panels.py` now also matches FoundationOne branding in the name.
+- `VICC-01-MYELOID` (1,238 samples) was Tier 2 on its `VICC-` prefix. It is a
+  blood-cancer assay and FM-AD has no leukemia/lymphoma cases, so it is now
+  heme-excluded.
+
+Two of the F1-branded panels (`PROV-FOUNDATIONONELIQUIDCDX`, `UMIAMI-FD-F1L`)
+are **liquid biopsy**. A tissue FM-AD case and a ctDNA GENIE sample from one
+patient is a genuine patient duplicate, but concordance will be far lower than
+tissue-to-tissue. Report them as their own stratum rather than pooling.
+
+**Germline asymmetry: real but smaller than argued.** `germline_filter` removes
+7.69% of GENIE rows against 4.20% of FM rows — roughly 1.8×, not the
+GENIE-only asymmetry the Step 3 rationale claimed. FM does carry germline
+leakage past its own `gdc_pon`/`common_in_gnomAD` flags; the FM QC note's 0.6%
+is unique variants post-coverage, which is not comparable to a per-sample row
+share. **The Step 3 decision is unchanged** — the filtered table removes a real
+3.5-point asymmetry for free — but the effect being corrected is modest.
 
 ## Method
 

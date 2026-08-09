@@ -31,15 +31,25 @@ SEQ_ASSAY_ID names.  No sample IDs, patient IDs, oncotree codes or variant
 keys are emitted, so the JSON is safe to carry out of a restricted-access
 environment.  --self-check asserts that contract rather than trusting review.
 
+Two different roots are involved, which is easy to get wrong:
+
+  <out>   the workflow's OUT tree, i.e. <cwd>/prepared where <cwd> is the
+          directory the pipeline was run from (workflow/, per AGENTS.md).
+  <base>  config.yaml's base_dir, holding data/ and Manifests/.  It defaults
+          to ../../.. RELATIVE TO workflow/, so it is normally *outside* the
+          repo and is not a parent of the prepared/ tree.
+
+Only --genie-clinical comes from <base>; everything else comes from <out>.
+
 Usage:
     uv run python scripts/duplicate_audit_feasibility.py \\
         --genie-clinical    <base>/data/AACR_genie/data_clinical_sample.txt \\
-        --genie-samples     <base>/prepared/AACR_genie/samples.tsv \\
-        --fm-samples        <base>/prepared/FM/samples.tsv \\
-        --panel-dropout     <base>/prepared/AACR_genie/panel_dropout_list.tsv \\
-        --per-sample        <base>/prepared/atlas.per_sample.parquet \\
-        --genie-coverage    <base>/prepared/AACR_genie/coverage.bed \\
-        --fm-coverage       <base>/prepared/FM/coverage.bed \\
+        --genie-samples     <out>/AACR_genie/samples.tsv \\
+        --fm-samples        <out>/FM/samples.tsv \\
+        --panel-dropout     <out>/AACR_genie/panel_dropout_list.tsv \\
+        --per-sample        <out>/atlas.per_sample.parquet \\
+        --genie-coverage    <out>/AACR_genie/coverage.bed \\
+        --fm-coverage       <out>/FM/coverage.bed \\
         --out               duplicate_audit_feasibility.json
 
 Optional, and worth including — it measures the germline asymmetry that made
@@ -47,7 +57,7 @@ the first draft of the plan reach for the wrong input table (FM strips
 gdc_pon/common_in_gnomAD at prep time in fm_mutations, GENIE does not, so the
 pre-filter table is germline-bearing on one side only):
 
-        --per-sample-unfiltered <base>/prepared/atlas.germline_unfiltered.per_sample.parquet
+        --per-sample-unfiltered <out>/atlas.germline_unfiltered.per_sample.parquet
 
 Every argument except --out is optional; checks whose inputs are absent are
 reported as "skipped" so a partial run still returns something useful.
@@ -105,6 +115,9 @@ def parse_args() -> argparse.Namespace:
                    help="prepared/FM/coverage.bed (BED3)")
     p.add_argument("--min-positive-pairs", type=int, default=30,
                    help="Tier-1 same-patient pairs below which check (b) fails (default 30)")
+    p.add_argument("--min-usable-footprint-frac", type=float, default=0.5,
+                   help="Tier-1 panels sharing less than this fraction of FM's footprint "
+                        "are reported as unusable in check (e) (default 0.5)")
     p.add_argument("--out", required=True, type=Path, help="Output JSON (aggregate-only)")
     p.add_argument("--self-check", action="store_true", default=True,
                    help="Assert the output carries no identifiers (default on)")
@@ -200,6 +213,14 @@ def check_panel_dropout(dropout_path: Path | None, genie_samples: Path | None) -
 
     dropped = pd.read_csv(dropout_path, sep="\t", dtype=str)
     dropped_panels = set(dropped["panel"].dropna())
+    # select_blacklisted_panels records WHY each panel went (small_no_normal /
+    # high_artifact_ratio / both).  Without it a dropped F1 panel is
+    # uninterpretable: "too few samples to QC" is a very different signal from
+    # "this panel's calls look platform-driven".
+    reasons = (
+        dict(zip(dropped["panel"], dropped["reason"]))
+        if "reason" in dropped.columns else {}
+    )
 
     retained_panels: set[str] = set()
     if genie_samples is not None and genie_samples.exists():
@@ -228,7 +249,7 @@ def check_panel_dropout(dropout_path: Path | None, genie_samples: Path | None) -
             t: {
                 "n_dropped": len(v["dropped"]),
                 "n_retained": len(v["retained"]),
-                "dropped": v["dropped"],
+                "dropped": {p: reasons.get(p, "") for p in v["dropped"]},
                 "retained": v["retained"],
             }
             for t, v in by_tier.items()
@@ -415,7 +436,8 @@ def compare_germline_asymmetry(filtered: dict, unfiltered: dict) -> dict:
 
 # --- check (e): footprint bp ---------------------------------------------
 
-def check_footprints(fm_coverage: Path | None, genie_coverage: Path | None) -> dict:
+def check_footprints(fm_coverage: Path | None, genie_coverage: Path | None,
+                     min_frac: float = 0.5) -> dict:
     if fm_coverage is None or not fm_coverage.exists():
         return {"status": "skipped", "reason": "no --fm-coverage"}
     if genie_coverage is None or not genie_coverage.exists():
@@ -444,19 +466,40 @@ def check_footprints(fm_coverage: Path | None, genie_coverage: Path | None) -> d
             "frac_of_panel": round(shared / panel_bp, 4) if panel_bp else None,
         }
 
-    tier1 = [v["frac_of_fm"] for v in per_panel.values()
-             if v["tier"] == TIER_1 and v["frac_of_fm"] is not None]
+    # Verdict on the USABLE subset, not on the range.  A min-max range reads as
+    # a pass whenever any one panel is nested, which hides the case that
+    # actually occurs: a few institutions disclosing near-complete bait sets
+    # while others disclose a token fraction of one.  Panels below the
+    # threshold cannot be scored against FM at all and must be named.
+    tier1 = {p: v["frac_of_fm"] for p, v in per_panel.items()
+             if v["tier"] == TIER_1 and v["frac_of_fm"] is not None}
+    usable = sorted(p for p, f in tier1.items() if f >= min_frac)
+    unusable = sorted((p, tier1[p]) for p in tier1 if tier1[p] < min_frac)
+
+    if not tier1:
+        verdict = "no Tier-1 panels present"
+    elif usable:
+        verdict = (
+            f"PASS: {len(usable)}/{len(tier1)} Tier-1 panels share >={min_frac:.0%} "
+            f"of FM's {fm_bp:,} bp"
+            + (f"; UNUSABLE: {', '.join(f'{p} ({tier1[p]:.1%})' for p, _ in unusable)}"
+               if unusable else "")
+        )
+    else:
+        verdict = (
+            f"FAIL: no Tier-1 panel shares even {min_frac:.0%} of FM's footprint; "
+            "per-pair power is well below the plan's estimate"
+        )
+
     return {
         "status": "ok",
         "fm_bp": fm_bp,
         "n_panels": len(per_panel),
+        "min_usable_frac": min_frac,
+        "tier1_usable_panels": usable,
+        "tier1_unusable_panels": {p: f for p, f in unusable},
         "per_panel": dict(sorted(per_panel.items())),
-        "verdict": (
-            f"PASS: Tier-1 shared footprint covers {min(tier1):.0%}-{max(tier1):.0%} of FM"
-            if tier1 and max(tier1) >= 0.5
-            else "DEGRADED: no Tier-1 panel shares even half of FM's footprint; "
-                 "per-pair power is well below the plan's estimate"
-        ) if tier1 else "no Tier-1 panels present",
+        "verdict": verdict,
     }
 
 
@@ -524,7 +567,9 @@ def main() -> None:
         "cd_per_sample_filtered": filtered,
         "cd_per_sample_unfiltered": unfiltered,
         "germline_asymmetry": compare_germline_asymmetry(filtered, unfiltered),
-        "e_footprints": check_footprints(args.fm_coverage, args.genie_coverage),
+        "e_footprints": check_footprints(
+            args.fm_coverage, args.genie_coverage, args.min_usable_footprint_frac
+        ),
     }
 
     if args.self_check:
