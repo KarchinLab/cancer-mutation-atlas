@@ -205,6 +205,133 @@ is unique variants post-coverage, which is not comparable to a per-sample row
 share. **The Step 3 decision is unchanged** — the filtered table removes a real
 3.5-point asymmetry for free — but the effect being corrected is modest.
 
+## Audit results (run 2026-08-09, Tier 1 + Tier 2)
+
+43,684 candidate pairs over 10 scoreable panels; threshold **19.03 nats**, which
+was the `ln(n_pairs)` floor rather than the fitted null (15.07). 401 pairs
+cleared it. Sensitivity **72.9%** (423/580 same-`PATIENT_ID` positives).
+
+![Per-panel score distributions against the null](2026-08-09-duplicate-null-by-panel.png)
+
+**The signal is confined to the two T5a panels.** Expected false positives are
+extrapolated from the null's own decay and scaled to each panel's candidate
+count — which is what makes the comparison fair, since a panel with 14,404
+candidates earns ~29 chance hits for free:
+
+| panel | found | expected by chance | excess |
+|---|---:|---:|---:|
+| `DUKE-F1-T5A` | 59 | 0.7 | **84×** |
+| `VICC-01-T5A` | 245 | 3.6 | **68×** |
+| `VICC-01-T7` | 29 | 13.3 | 2.2× |
+| `DFCI-F1-AB1` | 21 | 15.4 | 1.4× |
+| `DUKE-F1-DX1` | 30 | 28.6 | 1.05× |
+| `DUKE-F1-T7` | 7 | 8.0 | 0.9× |
+| `VICC-02-XTV4` / `PROV-…LIQUIDCDX` / `VICC-01-DX1` | 5 / 4 / 1 | 7.8 / 6.5 / 1.6 | below noise |
+| `VICC-02-XTV3` | 0 | 1.1 | — |
+
+Everything outside T5a is consistent with chance. `DUKE-F1-DX1`'s 30 hits sit
+*exactly* at its noise floor, and four panels fall below theirs. `VICC-01-T7` at
+2.2× is the only non-T5a case worth a second look.
+
+**Why this is not a panel-specific artifact.** The null is identical on every
+row — median 8.4–8.7 nats, 99.9th percentile 14–19 — so no panel has a shifted
+or inflated null. A shared-vendor-pipeline artifact would also have to hit DX1
+and T7, which run the same FoundationOne pipeline and sit at noise. Two further
+signals point the same way: the matching is near-bijective (350 of 372 FM
+samples pair with exactly one GENIE sample, where artifact-driven false
+positives give many-to-many clusters), and T5a hits are *stronger* as well as
+more numerous (median 39.2 nats vs 20.4).
+
+**Interpretation.** T5a is the oldest FoundationOne generation, matching FM-AD's
+collection era, so the Duke/Vanderbilt patients tested on T5a are exactly those
+whose results would have reached FMI and then FM-AD. In absolute terms ~62% of
+`VICC-01-T5A` and ~74% of `DUKE-F1-T5A` samples match an FM case.
+
+**Impact, stable across thresholds** — raw count halves but the corrected
+estimate barely moves, because sensitivity falls in step:
+
+| cut | FM samples | raw | sensitivity | corrected |
+|---:|---:|---:|---:|---:|
+| 19.0 | 372 | 2.07% | 72.9% | 2.83% |
+| 24 | 254 | 1.41% | 65.9% | 2.14% |
+| 35 | 173 | 0.96% | 53.1% | 1.81% |
+
+**~2% of FM-AD is duplicated in GENIE**, dominated by T5a (92–98% of hits at the
+stricter cuts). Confidence stratifies: ≥35 nats (176 pairs, ~2 expected false)
+is certain; 24–35 (87 pairs, ~13) is high; 19–24 (138 pairs, ~72) is roughly
+half noise.
+
+### Conclusion: exclude both T5a panels
+
+Counting distinct GENIE samples matched, `VICC-01-T5A` is 242/392 (62%) and
+`DUKE-F1-T5A` 59/80 (74%) — combined **301/472, 64% observed**. Dividing by the
+measured 72.9% sensitivity gives 85%, **101%**, and 87% respectively; Duke
+exceeding 100% means the correction has run out of headroom, which is what
+appears if essentially the whole panel is already in FM-AD.
+
+The observed figure is a floor, for the reason the method predicts: T5a samples
+carry a median of 5 covered variants, a pair needs roughly two shared *rare*
+variants to reach 19 nats, so any sample with 0–1 covered variants — or whose
+variants are all common drivers earning ~0 nats — is undetectable however
+genuine the duplicate. Two caveats pull opposite ways: the denominator counts
+only samples with ≥1 covered variant, so the fraction of the full panel is
+slightly lower; while the 72.9% sensitivity was measured on different-specimen
+pairs and is itself a lower bound for the same-specimen case, so the corrected
+figures likely overshoot.
+
+Anywhere in 64–90% is far past the point where the panels are salvageable.
+**Recommendation: drop `DUKE-F1-T5A` and `VICC-01-T5A` from the atlas cohort**
+— the policy exclusion this plan anticipated, rather than a detector tuned until
+it looks clean. Drop the *GENIE* side: it is 472 samples against FM-AD's 18,004,
+those patients remain represented through their sites' other panels, and FM's
+coverage design reads `genomic_information.txt` rather than GENIE samples, so
+the reconstruction is unaffected.
+
+## Remaining steps, revised
+
+Excluding whole panels rather than individual pairs **retires most of the
+outstanding validation**: per-hit precision stops mattering once the unit of
+action is a panel, so the marginal 19–24 nat band no longer needs resolving.
+
+1. **Implement the exclusion** — **done, PR #43 / CMA-55.** An earlier draft of this step named
+   `workflow/resources/genie_panel_blacklist.tsv`; that was wrong. Despite its
+   name that file is the *site*-level blacklist (`panel, chrom, pos, ref, alt,
+   reason`) and blacklists individual variants. No curated whole-panel
+   mechanism existed — `genie_panel_dropout_list` was purely data-driven — so
+   one was added: `genie_artifact_filter.panel_dropout.curated` in
+   `config.yaml` (panel → reason), unioned into the dropout list by
+   `add_curated_panel_dropouts`. Curated panels keep their QC stats in
+   `panel_dropout_list.tsv` and are tagged `curated:<reason>`; a panel already
+   caught by a data-driven rule gets the tag appended rather than replacing its
+   reason. Unknown panel names are warned about, since a typo'd exclusion would
+   silently leave in the atlas exactly the samples it was meant to remove.
+2. **Decide `VICC-01-T7`** (2.2× excess, 29 found vs 13.3 expected) — the only
+   non-T5a panel above noise, and the only case where the leftover validation
+   still earns its keep. OncoTree concordance on its 29 hits settles it cheaply.
+3. **Re-run the atlas and quantify the delta** — per-OncoTree denominators and
+   the largest single-variant prevalence shift, before and after. The ~2%
+   cohort-level figure understates what happens in small leaves, which is the
+   whole reason this audit exists.
+4. **Tier 3 as a bound, not a hunt.** The per-panel expected-false comparison
+   makes this cheap: run the sweep, report observed vs chance for each of the 62
+   retained panels, and publish the bound. Do not chase individual Tier-3 hits —
+   at cross-assay footprints the marginal band is mostly noise.
+5. **Split out within-study duplication.** 26,841 GENIE patients (12.0%) carry
+   more than one sample, 93,137 same-patient pairs, ~20% sample-count inflation.
+   That is **larger than the cross-study problem this ticket set out to measure**,
+   needs no genomics, and deserves its own ticket and its own policy decision
+   (collapse to one sample per patient, or weight).
+6. **Findings note** — **done:** `notes/2026-08-09-duplicate-patient-findings.md`,
+   written to stand alone. This file remains the design record and keeps the
+   reasoning, including the parts that turned out to be wrong; the findings note
+   is what someone should read to learn the result.
+
+Descoped, with reasons: **per-panel thresholds** (the implementation uses one
+global cut; the per-panel expected-false comparison achieved the same end),
+**a permutation null** (would firm up the expected-false column, but no decision
+now hangs on it), and **OncoTree/age concordance** as general validators (kept
+only for step 2).
+
 ## Method
 
 New standalone scripts following the `scripts/fm_germline_filter_audit.py` /
