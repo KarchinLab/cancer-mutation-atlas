@@ -12,6 +12,6 @@ jobs:
       # upgrades as their own PRs rather than breaking unrelated branches.
       - run: uv sync --locked --extra test
       # --no-sync keeps each step from re-resolving and dropping the extra.
-      - run: uv run --no-sync ruff check src/ tests/
-      - run: uv run --no-sync pyright src/ tests/
+      - run: uv run --no-sync ruff check src/ tests/ scripts/
+      - run: uv run --no-sync pyright src/ tests/ scripts/
       - run: uv run --no-sync pytest

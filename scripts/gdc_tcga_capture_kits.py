@@ -30,6 +30,7 @@ names themselves never become panels.
 
 import re
 import sys
+from typing import cast
 
 import pandas as pd
 import requests
@@ -175,7 +176,6 @@ def fetch_kit_by_case(case_ids: list[str]) -> dict[str, tuple[str, str]]:
                         break
 
         n_done = min(i + CASE_BATCH, len(case_ids))
-        n_found = sum(1 for sid in batch if sid in kit_by_case)
         print(
             f"  {n_done}/{len(case_ids)} cases queried, {len(kit_by_case)} kits found so far",
             file=sys.stderr,
@@ -231,24 +231,27 @@ def main() -> None:
     # real designs (built by prepare_tcga_capture_kits.py).  The intersection is
     # the conservative denominator: regions covered by every kit, so a variant
     # there is assayable regardless of which kit the case actually used.
-    n_fallback = int(df["kit_safe_name"].isna().sum())
+    n_fallback = int(cast(pd.Series, df["kit_safe_name"].isna()).sum())
     df["kit_safe_name"] = df["kit_safe_name"].fillna(FALLBACK_DESIGN)
 
     df.to_csv(output_path, index=False)
 
     # Summary: how each raw kit string resolved to a design.
     print(f"\nRaw kit -> design ({len(df)} cases):", file=sys.stderr)
-    summary = (
+    summary = cast(
+        pd.Series,
         df.assign(kit_name=df["kit_name"].fillna("(no kit info in GDC)"))
-        .groupby(["kit_name", "kit_safe_name"]).size()
-        .sort_values(ascending=False)
-    )
-    for (kit, design), count in summary.items():
+        .groupby(["kit_name", "kit_safe_name"]).size(),
+    ).sort_values(ascending=False)
+    # A two-column groupby yields a MultiIndex, so each key is a (kit, design)
+    # pair -- the stubs only promise Hashable.
+    for key, count in summary.items():
+        kit, design = cast(tuple[str, str], key)
         print(f"  {count:6d}  {kit:60s} -> {design}", file=sys.stderr)
 
-    print(f"\nDesigns needed (built by tcga_capture_kit_beds, hg38):", file=sys.stderr)
+    print("\nDesigns needed (built by tcga_capture_kit_beds, hg38):", file=sys.stderr)
     for d in sorted(df["kit_safe_name"].unique()):
-        n = int((df["kit_safe_name"] == d).sum())
+        n = int(cast(pd.Series, df["kit_safe_name"] == d).sum())
         note = "  (intersection of the other designs)" if d == FALLBACK_DESIGN else ""
         print(f"  {d}.bed   ({n} cases){note}", file=sys.stderr)
     print(f"\nAll {len(df)} cases mapped ({n_fallback} via the "

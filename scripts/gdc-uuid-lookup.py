@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 import sys
-import requests
+
 import pandas as pd
+import requests
 
 file_ids = pd.read_csv(sys.argv[1], sep="\t")["id"].tolist()
 
