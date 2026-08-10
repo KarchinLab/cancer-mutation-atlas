@@ -120,10 +120,11 @@ class TestDepthFloorInvariant:
     def test_skipping_the_floor_requires_an_argued_exemption(self, study):
         p = STUDY_REGISTRY[study].policy
         if p.has_depth_data and not p.min_tumor_ad:
-            assert (p.min_tumor_ad_exemption or "").strip(), (
+            exemption = p.min_tumor_ad_exemption or ""
+            assert exemption.strip(), (
                 f"{study} has depth data but skips min_tumor_ad with no exemption"
             )
-            assert len(p.min_tumor_ad_exemption.split()) >= 10, (
+            assert len(exemption.split()) >= 10, (
                 f"{study}: min_tumor_ad_exemption must actually argue the case"
             )
 
