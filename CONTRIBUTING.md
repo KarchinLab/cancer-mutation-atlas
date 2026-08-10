@@ -54,8 +54,9 @@ git config core.hooksPath .githooks
 ## Running Checks
 
 ```bash
-uv run ruff check src/ tests/   # linting
-uv run pytest                   # tests with coverage summary
+uv run ruff check src/ tests/ scripts/   # linting
+uv run pyright src/ tests/ scripts/      # type checking
+uv run pytest                            # tests with coverage summary
 ```
 
 All checks must pass before a pull request can be merged.

@@ -25,7 +25,9 @@ To build the optional tracks locally (not fetchable in restricted envs):
     wget -O sr.txt.gz https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/simpleRepeat.txt.gz
     zcat sr.txt.gz | cut -f2,3,4 | sort -k1,1 -k2,2n > grch38_simpleRepeat.bed
 """
-import argparse, gzip, sys
+import argparse
+import gzip
+import sys
 from collections import defaultdict
 
 ACEN = {  # hg38 cytoBand 'acen' (centromere) merged intervals
@@ -95,12 +97,16 @@ def main():
     # read MAF (skip # comments, use header row)
     op = gzip.open if a.maf.endswith(".gz") else open
     with op(a.maf, "rt") as f:
-        hdr = None; recs = []
+        hdr = None; idx = {}; recs = []
         for line in f:
             if line.startswith("#"): continue
             cols = line.rstrip("\n").split("\t")
             if hdr is None: hdr = cols; idx = {h: i for i, h in enumerate(hdr)}; continue
             recs.append(cols)
+    # An all-comment or empty MAF never reaches the header branch; say so rather
+    # than failing later on an unbound index.
+    if hdr is None:
+        sys.exit(f"error: no header row found in {a.maf} (file is empty or all comments)")
 
     def g(cols, name, default=""):
         i = idx.get(name); return cols[i] if i is not None and i < len(cols) else default
@@ -110,36 +116,36 @@ def main():
     for cols in recs:
         bychrom[g(cols, "Chromosome")].append(int(g(cols, "Start_Position", "0") or 0))
 
-    out = open(a.out, "w")
-    out.write("\t".join(["Chromosome","Start_Position","Ref","Alt","blacklist",
-                         "segdup","simplerepeat","cen_dist_Mb","allele_ctx",
-                         "clustered","VAF","ffpe_orientation","FLAG"]) + "\n")
-    for cols in recs:
-        c = g(cols, "Chromosome"); pos = int(g(cols, "Start_Position", "0") or 0)
-        ref = g(cols, "Reference_Allele"); alt = g(cols, "Tumor_Seq_Allele2") or g(cols, "Tumor_Seq_Allele1")
-        blk = hit(bl, c, pos); sdh = hit(sd, c, pos) if sd else None
-        srh = hit(sr, c, pos) if sr else None
-        cd = cen_dist(c, pos); cdm = "" if cd is None else f"{cd/1e6:.2f}"
-        ctx = allele_ctx(ref, alt)
-        clu = any(q != pos and abs(q - pos) < a.cluster_window for q in bychrom[c])
-        try:
-            ta = float(g(cols, "t_alt_count", "")); td = float(g(cols, "t_depth", ""))
-            vaf = f"{ta/td:.3f}" if td else ""
-        except ValueError:
-            vaf = ""
-        ff = ffpe_flag(ref, alt)
-        reasons = []
-        if blk: reasons.append(f"blacklist:{blk}")
-        if sdh: reasons.append("segdup")
-        if srh: reasons.append("simplerepeat")
-        if cd == 0: reasons.append("in_centromere")
-        elif cd is not None and cd < 1_000_000: reasons.append("pericentromeric")
-        if clu: reasons.append("clustered")
-        if ctx.startswith("indel:"): reasons.append(ctx)
-        out.write("\t".join([c, str(pos), ref, alt, blk or "", sdh or "", srh or "",
-                             cdm, ctx, "Y" if clu else "", vaf, "Y" if ff else "",
-                             ";".join(reasons) or "PASS"]) + "\n")
-    out.close()
+    with open(a.out, "w") as out:
+        out.write("\t".join(["Chromosome","Start_Position","Ref","Alt","blacklist",
+                             "segdup","simplerepeat","cen_dist_Mb","allele_ctx",
+                             "clustered","VAF","ffpe_orientation","FLAG"]) + "\n")
+        for cols in recs:
+            c = g(cols, "Chromosome"); pos = int(g(cols, "Start_Position", "0") or 0)
+            ref = g(cols, "Reference_Allele")
+            alt = g(cols, "Tumor_Seq_Allele2") or g(cols, "Tumor_Seq_Allele1")
+            blk = hit(bl, c, pos); sdh = hit(sd, c, pos) if sd else None
+            srh = hit(sr, c, pos) if sr else None
+            cd = cen_dist(c, pos); cdm = "" if cd is None else f"{cd/1e6:.2f}"
+            ctx = allele_ctx(ref, alt)
+            clu = any(q != pos and abs(q - pos) < a.cluster_window for q in bychrom[c])
+            try:
+                ta = float(g(cols, "t_alt_count", "")); td = float(g(cols, "t_depth", ""))
+                vaf = f"{ta/td:.3f}" if td else ""
+            except ValueError:
+                vaf = ""
+            ff = ffpe_flag(ref, alt)
+            reasons = []
+            if blk: reasons.append(f"blacklist:{blk}")
+            if sdh: reasons.append("segdup")
+            if srh: reasons.append("simplerepeat")
+            if cd == 0: reasons.append("in_centromere")
+            elif cd is not None and cd < 1_000_000: reasons.append("pericentromeric")
+            if clu: reasons.append("clustered")
+            if ctx.startswith("indel:"): reasons.append(ctx)
+            out.write("\t".join([c, str(pos), ref, alt, blk or "", sdh or "", srh or "",
+                                 cdm, ctx, "Y" if clu else "", vaf, "Y" if ff else "",
+                                 ";".join(reasons) or "PASS"]) + "\n")
     sys.stderr.write(f"wrote {a.out}\n")
 
 if __name__ == "__main__":

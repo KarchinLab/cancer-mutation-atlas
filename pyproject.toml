@@ -20,10 +20,13 @@ workflow = [
 ]
 # Everything CI needs to lint, type-check, and run the test suite. Deliberately
 # excludes the heavy half of [workflow] (snakemake, jupyter, nbconvert,
-# matplotlib, xlrd), which nothing under src/ or tests/ imports.
+# matplotlib, xlrd), which nothing under src/, tests/, or scripts/ imports.
+# requests and types-requests are here for scripts/ only (the GDC and cBioPortal
+# clients); nothing under src/ or tests/ needs them.
 test = [
     "pytest", "pytest-cov", "ruff>=0.16.0", "pyright",
     "pandas", "pyfaidx", "plotly>=6.7.0",
+    "requests", "types-requests",
 ]
 dev = [
     "cancer-mutation-atlas[workflow,test]",
@@ -59,3 +62,17 @@ venv = ".venv"
 
 [tool.ruff]
 line-length = 100
+
+# scripts/ holds one-off audit and fixture-generation tools, not library code.
+# Two default rules argue against the style that reads best there, so they are
+# switched off for that tree only (src/ and tests/ still enforce both):
+#   C408   dict(k=v) -> {"k": v}.  The hotspot-site and panel-interval records in
+#          generate_synthetic_fixtures.py are written as keyword calls so each
+#          field lines up with its comment.  (_TCGA_FILES is the exception: it is
+#          a brace literal because it is checked against the _TcgaFile TypedDict,
+#          which pyright cannot apply to a dict() call.)
+#   FLY002 ",".join([...]) -> one string.  The GDC/cBioPortal API field lists are
+#          kept one-field-per-line for readability; collapsing them produces
+#          200-character literals.
+[tool.ruff.lint.per-file-ignores]
+"scripts/*" = ["C408", "FLY002"]

@@ -115,9 +115,21 @@ def rmsk_hit(rmsk, chrom, pos0):
 # --- VCF parsing ---------------------------------------------------------
 
 class SiteAgg:
-    __slots__ = ("n_called", "n_carriers", "alt_f1r2", "alt_f2r1",
-                 "alt_fwd", "alt_rev", "alt_reads", "filt",
-                 "vaf_sum", "vaf_n", "vaf_het", "vaf_max", "vaf_clonal_n")
+    __slots__ = (
+        "alt_f1r2",
+        "alt_f2r1",
+        "alt_fwd",
+        "alt_reads",
+        "alt_rev",
+        "filt",
+        "n_called",
+        "n_carriers",
+        "vaf_clonal_n",
+        "vaf_het",
+        "vaf_max",
+        "vaf_n",
+        "vaf_sum",
+    )
 
     def __init__(self):
         self.n_called = 0          # samples where the site appeared at all
@@ -175,7 +187,9 @@ def parse_vcf(path, sites, min_tumor_ad, seen=None, vaf_clonal=0.20):
                 if tcol is None or ncol is None:        # positional fallback
                     tcol, ncol = len(cols) - 1, len(cols) - 2
                 continue
-            if tcol is None:
+            # Both are set together by the #CHROM branch above (the fallback
+            # assigns each), so this only fires on a VCF with no #CHROM line.
+            if tcol is None or ncol is None:
                 continue
             fields = line.split("\t")
             try:
@@ -241,8 +255,7 @@ def parse_vcf(path, sites, min_tumor_ad, seen=None, vaf_clonal=0.20):
                         site.vaf_n += 1
                         if 0.40 <= vaf <= 0.60:
                             site.vaf_het += 1
-                        if vaf > site.vaf_max:
-                            site.vaf_max = vaf
+                        site.vaf_max = max(site.vaf_max, vaf)
                         if vaf > vaf_clonal:
                             site.vaf_clonal_n += 1
                 if tf1 is not None and a1 < len(tf1):
@@ -398,8 +411,9 @@ def main():
     if not vcfs:
         sys.exit("no VCFs to process")
 
-    rmsk = load_rmsk(a.rmsk) if a.rmsk else None
+    rmsk = None
     if a.rmsk:
+        rmsk = load_rmsk(a.rmsk)
         sys.stderr.write(f"loaded RepeatMasker: {sum(len(v[1]) for v in rmsk.values())} intervals\n")
 
     sites: dict = defaultdict(SiteAgg)
@@ -481,9 +495,8 @@ def main():
             "mean_vaf", "het_frac", "max_vaf", f"n_vaf_gt{a.vaf_clonal:g}"]
     with open(a.out, "w") as out:
         out.write("\t".join(cols) + "\n")
-        for r in rows:
-            out.write("\t".join(
-                f"{x:.4f}" if isinstance(x, float) else str(x) for x in r) + "\n")
+        out.writelines("\t".join(
+                f"{x:.4f}" if isinstance(x, float) else str(x) for x in r) + "\n" for r in rows)
 
     # --- Ti/Tv impact (informative only; NOT a target for this DSB cohort) ---
     all_keys = [(r[0], r[1], r[2], r[3]) for r in rows]
@@ -560,7 +573,7 @@ def main():
         print(f"  BRAF V600E control: max_vaf={maxv(braf):.2f} "
               f"-> {'KEPT' if maxv(braf) > X else 'REMOVED (bad!)'}")
     if hf_pass:
-        print(f"  high-freq sites that SURVIVE (inspect — real or fluke?):")
+        print("  high-freq sites that SURVIVE (inspect — real or fluke?):")
         for r in hf_pass[:20]:
             print(f"    {r[0]}:{r[1]} {r[2]}>{r[3]}  freq={r[7]:.1%} "
                   f"max_vaf={maxv(r):.2f} n>{X:.0%}={r[18]}  {r[14]}")

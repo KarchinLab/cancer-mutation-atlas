@@ -27,9 +27,10 @@ Each --mapping CSV's schema is auto-detected from its columns:
 
 import argparse
 import sys
+from typing import cast
 
-import requests
 import pandas as pd
+import requests
 
 
 def parse_args():
@@ -112,12 +113,16 @@ def apply_mapping(df, mask, mapping_path):
         m["primary_diagnosis"] = (
             m["primary_diagnosis"].fillna("").astype(str).str.strip().str.lower()
         )
+        spec = m[cast(pd.Series, m["primary_diagnosis"] != "")]
         specific = {
-            (r.project_id, r.primary_diagnosis): r.oncotree_code
-            for r in m[m["primary_diagnosis"] != ""].itertuples()
+            (project_id, diagnosis): code
+            for project_id, diagnosis, code in zip(
+                spec["project_id"], spec["primary_diagnosis"], spec["oncotree_code"]
+            )
         }
         default = (
-            m[m["primary_diagnosis"] == ""].set_index("project_id")["oncotree_code"].to_dict()
+            m[cast(pd.Series, m["primary_diagnosis"] == "")]
+            .set_index("project_id")["oncotree_code"].to_dict()
         )
 
         def resolve(row):
@@ -148,25 +153,25 @@ def main():
     dropped = []
 
     # Drop files with no case/diagnosis metadata in GDC
-    no_diag = df["primary_diagnosis"].isna() & df["primary_site"].isna()
+    no_diag = cast(pd.Series, df["primary_diagnosis"].isna() & df["primary_site"].isna())
     if no_diag.any():
         print(f"WARNING: dropping {no_diag.sum()} file(s) with no diagnosis metadata in GDC", file=sys.stderr)
         dropped.append(df.loc[no_diag].assign(reason="no_diagnosis_metadata"))
-        df = df[~no_diag]
+        df = cast(pd.DataFrame, df[~no_diag])
 
     # Drop files with no submitter_id (would produce anonymous samples downstream)
-    no_id = df["submitter_id"].isna()
+    no_id = cast(pd.Series, df["submitter_id"].isna())
     if no_id.any():
         print(f"WARNING: dropping {no_id.sum()} file(s) with no submitter_id in GDC", file=sys.stderr)
         dropped.append(df.loc[no_id].assign(reason="no_submitter_id"))
-        df = df[~no_id]
+        df = cast(pd.DataFrame, df[~no_id])
 
     if args.dropped:
         log = pd.concat(dropped) if dropped else pd.DataFrame(columns=[*df.columns, "reason"])
         log.to_csv(args.dropped, index=False)
 
     # Fallback 1: GDC cases API for case_ids still missing oncotree_id
-    missing = df["oncotree_code"].isna()
+    missing = cast(pd.Series, df["oncotree_code"].isna())
     if missing.any():
         case_ids = df.loc[missing, "case_id"].unique().tolist()
         case_oncotree = {}
@@ -184,7 +189,7 @@ def main():
 
     # Fallback 2: each --mapping CSV in order, applied to remaining unresolved cases.
     for mapping_path in args.mapping:
-        still_missing = df["oncotree_code"].isna()
+        still_missing = cast(pd.Series, df["oncotree_code"].isna())
         if not still_missing.any():
             break
         apply_mapping(df, still_missing, mapping_path)
@@ -193,7 +198,7 @@ def main():
 
     # Fail if any sample is still missing an oncotree code
     unresolved = (
-        df.loc[df["oncotree_code"].isna(),
+        df.loc[cast(pd.Series, df["oncotree_code"].isna()),
                ["project_id", "primary_diagnosis", "primary_site"]]
         .drop_duplicates()
     )

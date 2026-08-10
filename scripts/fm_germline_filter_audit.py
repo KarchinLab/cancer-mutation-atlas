@@ -45,6 +45,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
 
@@ -74,8 +75,8 @@ def load_fm_flagged_variants(metadata_path: Path, fm_data_dir: Path) -> pd.DataF
 
     chunks = []
     n_missing = n_error = 0
-    for row in meta.itertuples():
-        path = fm_data_dir / row.file_id / row.file_name
+    for file_id, file_name in zip(meta["file_id"], meta["file_name"]):
+        path = fm_data_dir / file_id / file_name
         if not path.exists():
             n_missing += 1
             continue
@@ -84,7 +85,7 @@ def load_fm_flagged_variants(metadata_path: Path, fm_data_dir: Path) -> pd.DataF
                 path, sep="\t", comment="#", compression="gzip",
                 usecols=MAF_COLS, dtype=str, low_memory=False,
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - one bad MAF shouldn't abort the audit
             print(f"WARNING: error reading {path}: {e}", file=sys.stderr)
             n_error += 1
             continue
@@ -138,7 +139,7 @@ def main() -> None:
     flagged["survived_to_final"] = [k in filtered_keys for k in flagged_keys]
 
     n_total = len(flagged)
-    n_unfiltered = int(flagged["survived_to_unfiltered"].sum())
+    n_unfiltered = int(cast(pd.Series, flagged["survived_to_unfiltered"]).sum())
     n_never_collated = n_total - n_unfiltered
     gap = flagged[flagged["survived_to_unfiltered"] & flagged["survived_to_final"]]
     caught = flagged[flagged["survived_to_unfiltered"] & ~flagged["survived_to_final"]]

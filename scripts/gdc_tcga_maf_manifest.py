@@ -11,7 +11,6 @@ Usage:
 Output defaults to stdout if no path is given.
 """
 
-import json
 import sys
 
 import requests
