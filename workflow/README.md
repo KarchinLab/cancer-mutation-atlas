@@ -7,7 +7,7 @@ per study under `rules/`:
 
 ```text
 workflow/
-├── Snakefile           # preamble + STUDY_SPEC registry, `rule all`, the shared
+├── Snakefile           # preamble, `rule all`, the shared
 │                       #   oncotree/collate/report/germline rules, and the
 │                       #   per-study include loop
 └── rules/
@@ -16,10 +16,12 @@ workflow/
     └── TCGA.smk         # all tcga_*  rules
 ```
 
-`STUDY_SPEC` at the top of the `Snakefile` is the single source of truth for
-which studies exist; the `Snakefile` then includes `rules/<STUDY>.smk` for every
-study listed in `ALL_STUDIES`. The `.smk` files are **not** standalone — they run
-in the `Snakefile`'s global namespace (config values, `STUDY_SPEC`, `pd`, …), so
+`STUDY_REGISTRY` in `src/cancer_mutation_atlas/studies/` is the single source
+of truth for which studies exist and what each one decided to do — one module
+per study, discovered at import, so onboarding never edits a shared list and
+parallel study branches merge without conflict; the `Snakefile` then includes `rules/<STUDY>.smk` for every
+discovered study. The `.smk` files are **not** standalone — they run
+in the `Snakefile`'s global namespace (config values, `STUDY_REGISTRY`, `pd`, …), so
 they must be included after the preamble. All studies are always included; study
 *selection* (`config["studies"]`) prunes unrequested outputs from the DAG rather
 than changing which rules are defined. See [Adding a new
@@ -356,7 +358,8 @@ counting).
 Coverage files define the genomic regions where a mutation would be confidently called
 if present. They form the denominator for prevalence calculations.
 
-**Intron padding.** Every panel-based study's coverage design (AACR_genie, TCGA, FM) is
+**Intron padding.** Every panel-based study's coverage design (AACR_genie, TCGA, FM,
+CPTAC_open, ALCHEMIST) is
 built from exon/target-only region disclosures, so raw it is tight to the coding exons.
 Hybrid capture reads routinely extend a short way — commonly cited up to ~15bp — past
 that boundary into flanking intron and are still reliably called there, so each design's
@@ -373,6 +376,8 @@ a separate, narrower bait→target correction for one design only (see the TCGA 
 | REBC | Whole-genome BED | hg38 autosomes + X/Y minus UCSC assembly gap regions; downloaded at pipeline run time from UCSC | No per-sample coverage dropout tracking; not padded (see above) | `rebc_coverage` |
 | TCGA | Per-design WXS BED4 | One hg38 BED per capture *design* at `prepared/TCGA/capture_kits/<design>.bed` (`agilent_v2`, `vcrome`, `seqcap_ez_v3`, `intersection`), built by `tcga_capture_kit_beds`, then padded (`coverage_pad_bp`) per design in `tcga_coverage`. `gdc_tcga_capture_kits.py` reads each case's kit from GDC WXS BAM read-group metadata and collapses TCGA's ~20 vendor kits onto these designs (see the kit→design table in [Setup](#setup)). BED4 col 4 = design; matched to `panel` in `samples.tsv` (GENIE-style). | GDC's own BED URLs in read-group metadata are largely dead (and hg19-only), so designs use public equivalents — Agilent SureSelect V2 (hg38, GitHub), VCRome 2.1 (hg19→liftover, GitHub) and SeqCap EZ Exome V3+UTR (hg19 baits, Synapse via `tcga_seqcap_bed`, lifted + `tcga_seqcap_bait_pad`-padded to targets — its own separate correction, upstream of and independent from `coverage_pad_bp`). Raw kit names are `\|`-delimited for multi-lane/multi-kit BAMs; the script splits them, ignores probe add-ons (HPV, `WO####` pooled probes), and resolves to one design. **Cases that span two designs, use an unknown kit, or have no kit info fall back to an `intersection` design** (= the regions common to all real designs — the conservative denominator), so they are kept rather than dropped. | `tcga_capture_kits` → `tcga_capture_kit_beds` → `tcga_coverage` → `tcga_samples` |
 | FM | Single hg38 BED, one design for the whole cohort | `data/AACR_genie/genomic_information.txt`, filtered to the FoundationOne-derived `SEQ_ASSAY_ID`s three GENIE institutions (DUKE/VICC/WAKE) submitted under three panel generations (T5a/T7/DX1); each generation = union of its institutions' disclosed regions, then the three generations are intersected, padded (`coverage_pad_bp`) and re-merged; hg19 → hg38 liftover | GDC has **no per-case panel/assay metadata for FM-AD at all** (no BAMs or read-groups are hosted, unlike TCGA), so which of Foundation Medicine's panel generations a given case used can't be recovered. No single GENIE institution disclosed a complete bait set for a given generation either (gene counts for the "same" nominal panel vary 3–4× across DUKE/VICC/WAKE), so each generation's footprint is first reconstructed as a union across institutions before the three generations are intersected — the conservative "tested regardless of generation" denominator (same logic as TCGA's `intersection` fallback). Excludes `VICC-01-D2`/`VICC-01-T6B` (HemeComplete/HemeOnc — the blood-cancer assay; none of FM-AD's oncotree codes are leukemia/lymphoma) and `VICC-01-T4B` plus the `WAKE-CLINICAL-AB*/CF*/R2D2` panels (institution-specific naming that doesn't map onto a T5a/T7/DX1 generation). One consequence: **building `FM` requires `data/AACR_genie/genomic_information.txt` to be present even when `AACR_genie` is not among the selected studies.** | `fm_coverage_hg19` → `fm_liftover_coverage` |
+| CPTAC_open | Single hg38 BED, one design for the whole cohort | Illumina Nextera Rapid Capture Exome v1.2 targeted-regions manifest BED (`cptac_open_capture_bed`, manual download); stripped to BED3, padded (`coverage_pad_bp`) and re-merged, then hg19 → hg38 liftover | CPTAC sequenced its WXS with **one capture kit consortium-wide**, so there is no per-kit design system and no `panel` column — this single BED is the denominator for every CPTAC_open sample. Required: with `cptac_open_capture_bed` unset the study can't be built. Same physical kit/BED as ALCHEMIST's. | `cptac_open_coverage_hg19` → `cptac_open_liftover_coverage` |
+| ALCHEMIST | Single hg38 BED4, one design for the whole cohort | Illumina Nextera Rapid Capture Exome v1.2 targeted-regions manifest BED (`alchemist_capture_bed`, manual download); BED4 with col 4 = `nextera_rapid_capture_exome`, padded (`coverage_pad_bp`) per design and re-merged, then hg19 → hg38 liftover | Kit confirmed from GDC WXS BAM read-group metadata (catalog FC-140-1003). **No per-case kit resolution exists yet** (unlike TCGA's `gdc_tcga_capture_kits.py`): a large fraction of cases report no `target_capture_kit_name`, and every case is provisionally assigned to this one panel. Revisit if a second design turns out to matter. Same physical kit/BED as CPTAC_open's, kept as a separate config key. | `alchemist_capture_bed_hg19` → `alchemist_liftover_coverage` |
 
 ### Sample Identification & OncoTree Mapping
 
@@ -463,7 +468,7 @@ will catch as common variants in cancer-tumour-derived sequencing.
 | `gatk_pon_url` | GATK 1000G PoN URL | GATK best-practices PoN VCF |
 | `gdc_pon_url` | `null` | Optional GDC PoN; set to a URL to enable |
 | `oc_modules.<source>` | various | OpenCravat module slug for each AF source; `<source>_af_field` names the AF column within the module |
-| `min_tumor_ad` | `5` | Minimum tumor alt depth — applied at REBC VCF parsing, not at germline filtering |
+| `min_tumor_ad` | `5` | Minimum tumor alt depth — an atlas-wide prep-stage floor, not part of germline filtering. Applied by REBC at VCF parsing and by TCGA/FM/CPTAC_open/ALCHEMIST at MAF parsing (`artifact_filter.min_alt_depth_mask`); for the studies that merge a case's several aliquot MAFs it runs per aliquot *before* the merge. Rows with missing depth are kept. AACR_genie is excluded — see the config comment |
 
 **Outputs**:
 
@@ -498,19 +503,46 @@ these files via an auto-generated `prepared/manifest.json`.
 ### Where the rules go
 
 Study rules live in `workflow/rules/<STUDY>.smk`, one file per study, keyed by the
-study's `STUDY_SPEC` name. To onboard a study:
+study's `STUDY_REGISTRY` name. To onboard a study:
 
-1. Add it to `ALL_STUDIES` and `STUDY_SPEC` in the top-level `Snakefile`.
+1. Create `src/cancer_mutation_atlas/studies/<study>.py` exporting a single
+   `SPEC = StudySpec(...)`. It is discovered automatically — there is no list to
+   append to. This is not just plumbing: the `StudyPolicy` you must fill in is the list of
+   prep-stage decisions every study has to make — whether the atlas-wide depth
+   floor applies, whether the coverage design is padded, how several source
+   files for one case are reconciled, which artifact regime runs, and *why*.
+   Importing the module validates the registry, so an unanswered or
+   self-inconsistent decision fails the run immediately rather than producing a
+   quietly wrong atlas. "No" is a legitimate answer to most fields, but a few
+   demand a written exemption instead of a bare `False`.
 2. Create `workflow/rules/<STUDY>.smk` with the rule chain that terminates in the
    three normalised files described below. The per-study `include:` loop picks the
    file up automatically — no other `Snakefile` edit is needed.
+3. Run `pytest tests/test_studies.py`. It checks the new entry against every
+   registry invariant without needing fixtures or a workflow run.
 
-The `.smk` file shares the `Snakefile`'s globals (config paths, `STUDY_SPEC`, `pd`,
-`Path`, …); reference those directly rather than redefining them. Rule names are
-conventionally prefixed with the study (`<study>_coverage`, `<study>_samples`, …).
+**Why the registry is declarative.** Study onboarding used to proceed by copying
+a neighbouring `.smk`, which meant silently inheriting whatever that neighbour
+happened to do: CPTAC_open was modelled on TCGA and missed coverage padding,
+ALCHEMIST was modelled partly on REBC and missed it too. The obligations now
+live in one place and are machine-checked, so the two invariants that were
+actually violated — a `panel` coverage design must be padded, and a study with
+depth data must either apply `min_tumor_ad` or argue its exemption — cannot
+regress silently.
+
+**Why one module per study.** Onboarding adds two new files and edits no shared
+line, so two studies developed in parallel worktrees merge without conflict.
+`ALL_STUDIES` is derived from discovery and sorted by name rather than declared,
+which removes the last shared list. That ordering is cosmetic (it sets the order
+of entries in `manifest.json` and of sections in the QC report); nothing keys off
+it.
+
+The `.smk` file shares the `Snakefile`'s globals (config paths, `STUDY_REGISTRY`,
+`pd`, `Path`, …); reference those directly rather than redefining them. Rule names
+are conventionally prefixed with the study (`<study>_coverage`, `<study>_samples`, …).
 `coverage`, `samples`, and `prep_stats` are genuinely study-specific and stay
 per-study, one rule each; only byte-identical families (e.g. `validate_refs`) are
-candidates for future templating off `STUDY_SPEC`.
+candidates for future templating off `STUDY_REGISTRY`.
 
 > Note: `workflow.source_path(...)` in a `.smk` resolves relative to that file's
 > own directory (`rules/`), so paths into `workflow/notebooks/` etc. need a `../`

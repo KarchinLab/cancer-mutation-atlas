@@ -37,53 +37,17 @@ LIFTOVER_CHAIN   = f"{BASE}/{config['liftover_chain']}"
 REFERENCE_FASTA  = f"{BASE}/{config['reference_fasta']}"
 OC_BIN           = f"{BASE}/{config['oc_bin']}"
 
-GENIE_DIR           = f"{BASE}/data/AACR_genie"
-REBC_DATA_DIR       = f"{BASE}/data/REBC"
-TCGA_DATA_DIR       = f"{BASE}/data/TCGA"
-FM_DATA_DIR         = f"{BASE}/data/FM"
-CPTAC_OPEN_DATA_DIR = f"{BASE}/data/CPTAC_open"
-ALCHEMIST_DATA_DIR  = f"{BASE}/data/ALCHEMIST"
 MANIFEST_DIR        = f"{BASE}/Manifests"
 
 OUT = "prepared"
 
 METADATA_DIR   = f"{OUT}/metadata"
 
-# TCGA capture-kit BEDs are built by the tcga_capture_kit_beds rule into the
-# prepared/ output tree (one <design>.bed per kit design, plus intersection.bed).
-TCGA_KIT_DIR   = f"{OUT}/TCGA/capture_kits"
-# hg38-lifted SeqCap EZ Exome V3+UTR BED (Synapse syn63181687, manual download).
-_TCGA_SEQCAP = config.get("tcga_seqcap_bed")
-TCGA_SEQCAP_BED = f"{BASE}/{_TCGA_SEQCAP}" if _TCGA_SEQCAP else None
-
 # Padding applied to every panel-based coverage design (AACR_genie, TCGA, FM)
 # so nearby intronic variants aren't dropped as "outside panel" -- see
 # genie_coverage_hg19, tcga_coverage, fm_coverage_hg19.  Not applied to REBC
 # (whole-genome coverage has no target-boundary concept).
 COVERAGE_PAD_BP = int(config.get("coverage_pad_bp", 15))
-
-# CPTAC_open coverage: manual Nextera Rapid Capture Exome v1.2 BED (hg19),
-# lifted to hg38 by cptac_open_liftover_coverage. Unlike TCGA's per-kit
-# designs, CPTAC used one capture kit consortium-wide, so this is the study's
-# only coverage source -- required, not optional.
-_CPTAC_OPEN_CAPTURE = config.get("cptac_open_capture_bed")
-CPTAC_OPEN_CAPTURE_BED = f"{BASE}/{_CPTAC_OPEN_CAPTURE}" if _CPTAC_OPEN_CAPTURE else None
-
-# ALCHEMIST WXS uses a single capture design (Nextera Rapid Capture Exome).
-# No redistributable hg38 BED is auto-fetchable for this kit (unlike TCGA's
-# Agilent V2 / VCRome), so it's a manual download like tcga_seqcap_bed -- see
-# workflow/README.md.
-ALCHEMIST_PANEL = "nextera_rapid_capture_exome"
-_ALCHEMIST_CAPTURE_BED = config.get("alchemist_capture_bed")
-ALCHEMIST_CAPTURE_BED = f"{BASE}/{_ALCHEMIST_CAPTURE_BED}" if _ALCHEMIST_CAPTURE_BED else None
-
-_GAF = config.get("genie_artifact_filter", {})
-GENIE_BLACKLIST = f"{workflow.basedir}/{_GAF.get('panel_blacklist', 'resources/genie_panel_blacklist.tsv')}"
-_GAF_PANEL_DROPOUT = _GAF.get("panel_dropout", {}) or {}
-GENIE_PANEL_DROPOUT_MIN_SAMPLES = int(_GAF_PANEL_DROPOUT.get("min_samples", 50))
-GENIE_PANEL_DROPOUT_MAX_ARTIFACT_RATIO = float(_GAF_PANEL_DROPOUT.get("max_artifact_ratio", 0.01))
-GENIE_PANEL_DROPOUT_CURATED = dict(_GAF_PANEL_DROPOUT.get("curated", {}) or {})
-GENIE_SITE_BLACKLIST_FREQ_THRESHOLD = float(_GAF.get("site_blacklist_freq_threshold", 0.05))
 
 
 # GDC WGS artifact filter (REBC today; reusable by other GDC studies).
@@ -129,14 +93,20 @@ _OC_MODULES    = GF.get("oc_modules", {})
 # ---------------------------------------------------------------------------
 # Study selection
 # ---------------------------------------------------------------------------
-# STUDY_SPEC is the authoritative per-study registry: every hardcoded per-study
-# fact the selection-aware rules (rule all, cma_manifest, report_main) need is
-# read from here, so a future modularization can extend this dict rather than
-# reintroduce a parallel source of truth.  `config["studies"]` (default: all)
-# selects a subset; deselected studies' rules are pruned by Snakemake once
-# nothing requests their outputs.
+# The authoritative per-study registry lives in
+# src/cancer_mutation_atlas/studies.py: every hardcoded per-study fact the
+# selection-aware rules (rule all, cma_manifest, report_main) need is read from
+# there, along with each study's declared prep-stage policy (depth floor,
+# coverage padding, aliquot handling, artifact regime).  Importing it runs
+# validate_registry(), so a study that skipped one of those decisions -- or
+# declared an inconsistent one, e.g. a panel design without coverage padding --
+# fails the run here rather than producing a quietly wrong atlas.
+#
+# `config["studies"]` (default: all) selects a subset; deselected studies' rules
+# are pruned by Snakemake once nothing requests their outputs.
 #     snakemake --snakefile workflow/Snakefile --config studies='["TCGA"]' -jN
-ALL_STUDIES = ["AACR_genie", "REBC", "TCGA", "FM", "CPTAC_open", "ALCHEMIST"]
+from cancer_mutation_atlas.studies import ALL_STUDIES, STUDY_REGISTRY
+
 STUDIES = config.get("studies", ALL_STUDIES)
 if isinstance(STUDIES, str):                 # tolerate "TCGA" or "TCGA,REBC"
     STUDIES = [s.strip() for s in STUDIES.split(",") if s.strip()]
@@ -144,24 +114,15 @@ _unknown = set(STUDIES) - set(ALL_STUDIES)
 assert STUDIES and not _unknown, \
     f"config['studies'] must be a non-empty subset of {ALL_STUDIES}; got {STUDIES}"
 STUDIES = [s for s in ALL_STUDIES if s in set(STUDIES)]   # canonical order, dedup
-STUDY_SPEC = {
-    "AACR_genie": {"dir": "AACR_genie",
-                   "manifest_extra": {"coverage_panel_col": 3, "sample_panel_col": "panel"},
-                   "has_liftover": True,  "extra_manifest_inputs": []},
-    "REBC":       {"dir": "REBC", "manifest_extra": {},
-                   "has_liftover": False, "extra_manifest_inputs": []},
-    "TCGA":       {"dir": "TCGA",
-                   "manifest_extra": {"coverage_panel_col": 3, "sample_panel_col": "panel"},
-                   "has_liftover": False,
-                   "extra_manifest_inputs": [f"{METADATA_DIR}/capture_kits.TCGA.csv"]},
-    "FM":         {"dir": "FM", "manifest_extra": {},
-                   "has_liftover": True,  "extra_manifest_inputs": []},
-    "CPTAC_open": {"dir": "CPTAC_open", "manifest_extra": {},
-                   "has_liftover": False, "extra_manifest_inputs": []},
-    "ALCHEMIST":  {"dir": "ALCHEMIST",
-                   "manifest_extra": {"coverage_panel_col": 3, "sample_panel_col": "panel"},
-                   "has_liftover": False, "extra_manifest_inputs": []},
-}
+
+# Per-study source-data directories, derived from the registry rather than
+# declared as a block of near-identical lines here -- that block was a guaranteed
+# conflict between two parallel study branches.  Each study's .smk refers to its
+# own name (TCGA_DATA_DIR, FM_DATA_DIR, ...); a new study gets one for free.
+for _name, _spec in STUDY_REGISTRY.items():
+    globals()[f"{_name.upper()}_DATA_DIR"] = _spec.data_dir(BASE)
+# Legacy alias: AACR_genie's rules say GENIE_DIR, not AACR_GENIE_DATA_DIR.
+GENIE_DIR = STUDY_REGISTRY["AACR_genie"].data_dir(BASE)
 
 # ---------------------------------------------------------------------------
 # Top-level target
@@ -211,15 +172,21 @@ rule oncotree:
 # Per-study rules
 # ===========================================================================
 # Each study's rule block lives in workflow/rules/<STUDY>.smk, keyed by its
-# STUDY_SPEC name.  These files are NOT standalone: they execute in this
+# STUDY_REGISTRY name.  These files are NOT standalone: they execute in this
 # Snakefile's global namespace (OUT, BASE, REFERENCE_FASTA, LIFTOVER_*, SCRIPTS,
-# STUDY_SPEC, pd, …), so they must be included *after* the preamble above.
+# STUDY_REGISTRY, pd, …), so they must be included *after* the preamble above.
 #
-# Every study in ALL_STUDIES is included regardless of config["studies"]; the
+# Every discovered study is included regardless of config["studies"]; the
 # defined rule set therefore stays constant, and study selection instead prunes
 # unrequested outputs from the DAG (see _all_targets / _cma_manifest_inputs /
-# report_main).  Onboarding a study = add it to ALL_STUDIES + STUDY_SPEC and
-# drop a workflow/rules/<STUDY>.smk file beside these.
+# report_main).
+#
+# Onboarding a study is TWO NEW FILES and no edit to any shared list:
+#   1. src/cancer_mutation_atlas/studies/<study>.py exporting SPEC = StudySpec(...)
+#      (which forces its prep-stage policy to be declared and validated), and
+#   2. workflow/rules/<STUDY>.smk beside these.
+# Both ALL_STUDIES and the include loop follow from discovery, so two studies
+# developed in parallel worktrees touch disjoint files and merge without conflict.
 for _study in ALL_STUDIES:
     include: f"rules/{_study}.smk"
 
@@ -231,14 +198,14 @@ for _study in ALL_STUDIES:
 def _cma_manifest_inputs():
     inputs = []
     for study in STUDIES:
-        spec = STUDY_SPEC[study]
-        d = spec["dir"]
+        spec = STUDY_REGISTRY[study]
+        d = spec.dir
         inputs += [
             f"{OUT}/{d}/mutations.tsv",
             f"{OUT}/{d}/coverage.bed",
             f"{OUT}/{d}/samples.tsv",
         ]
-        inputs += spec["extra_manifest_inputs"]
+        inputs += spec.extra_manifest_inputs(METADATA_DIR)
     return inputs
 
 
@@ -253,15 +220,15 @@ rule cma_manifest:
         import json
         studies = []
         for study in STUDIES:
-            spec = STUDY_SPEC[study]
-            d = spec["dir"]
+            spec = STUDY_REGISTRY[study]
+            d = spec.dir
             entry = {
                 "name": study,
                 "mutations": f"{d}/mutations.tsv",
                 "coverage": f"{d}/coverage.bed",
                 "samples": f"{d}/samples.tsv",
             }
-            entry.update(spec["manifest_extra"])
+            entry.update(spec.manifest_extra)
             studies.append(entry)
         manifest = {
             "name": "cancer-mutation-atlas",
@@ -334,7 +301,7 @@ rule report_atlas_stats:
 
 
 def _study_stat_inputs(filename, studies):
-    return [f"{OUT}/{STUDY_SPEC[s]['dir']}/{filename}" for s in studies]
+    return [f"{OUT}/{STUDY_REGISTRY[s].dir}/{filename}" for s in studies]
 
 
 rule report_main:
@@ -355,7 +322,7 @@ rule report_main:
         prep=_study_stat_inputs("prep_stats.json", STUDIES),
         liftover=_study_stat_inputs(
             "liftover_stats.json",
-            [s for s in STUDIES if STUDY_SPEC[s]["has_liftover"]],
+            [s for s in STUDIES if STUDY_REGISTRY[s].has_liftover],
         ),
     output:
         f"{OUT}/qc_report.html",

@@ -196,6 +196,8 @@ def read_prep_stats(path: Path) -> StudyPrepStats:
         input_samples=d["input_samples"],
         output_samples=d["output_samples"],
         dropped_samples=d["dropped_samples"],
+        # Absent in prep_stats.json written before sample_warnings existed.
+        sample_warnings=d.get("sample_warnings", {}),
     )
 
 

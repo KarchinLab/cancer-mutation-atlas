@@ -64,6 +64,25 @@ def _wilson_lower(k: float, n: float, z: float = 1.96) -> float:
     ) / (1 + z * z / n)
 
 
+def min_alt_depth_mask(alt_depth: pd.Series, min_tumor_ad: int) -> pd.Series:
+    """Boolean keep-mask for rows whose tumor alt depth meets ``min_tumor_ad``.
+
+    The atlas-wide low-confidence-call floor (``germline_filter.min_tumor_ad``),
+    shared by every study that reads per-variant alt depth: REBC applies it while
+    parsing MuTect2 VCFs (``vcf.parse_mutect2_vcf``), and the MAF-based studies
+    apply it here, per aliquot/file *before* any cross-aliquot merge, so a
+    low-depth call in one aliquot can't be rescued by deduplicating against a
+    passing call in another.
+
+    A row with a missing/unparseable ``alt_depth`` is KEPT, matching the VCF
+    path's behaviour when a record carries no AD field: the threshold only
+    removes calls it can positively judge as shallow, never calls whose depth is
+    simply unknown.
+    """
+    depth = cast(pd.Series, pd.to_numeric(alt_depth, errors="coerce"))
+    return ~(depth < min_tumor_ad)
+
+
 # ---------------------------------------------------------------------------
 # Result type
 # ---------------------------------------------------------------------------

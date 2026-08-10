@@ -775,6 +775,25 @@ def _prep_detail_section(prep_stats: list[StudyPrepStats]) -> str:
         if not sample_rows:
             sample_rows = "<tr><td colspan='2' class='na'>No drops recorded.</td></tr>"
 
+        # Samples kept in the cohort but with absent/degraded mutation data.
+        # Rendered separately from drops: these still count in the denominator,
+        # so folding them into the drop table would contradict the In/Out line.
+        warn_block = ""
+        if ps.sample_warnings:
+            warn_rows = ""
+            for reason, count in ps.sample_warnings.items():
+                pct = f" ({100*count/ps.input_samples:.1f}%)" if ps.input_samples else ""
+                warn_rows += f"<tr><td>{reason.replace('_',' ')}</td><td>{count:,}{pct}</td></tr>"
+            warn_block = (
+                "<p style='font-size:.8125rem;font-weight:600;margin:.75rem 0 .25rem'>"
+                "Kept, but no usable mutation data</p>"
+                "<p style='font-size:.75rem;color:#475569;margin:0 0 .5rem'>"
+                "Still counted in the prevalence denominator.</p>"
+                "<table style='min-width:260px'>"
+                "<thead><tr><th>Reason</th><th>Samples</th></tr></thead>"
+                f"<tbody>{warn_rows}</tbody></table>"
+            )
+
         parts.append(
             f"<h3>{ps.study}</h3>"
             '<div style="display:flex;gap:2rem;flex-wrap:wrap">'
@@ -795,6 +814,7 @@ def _prep_detail_section(prep_stats: list[StudyPrepStats]) -> str:
             "<table style='min-width:260px'>"
             "<thead><tr><th>Reason</th><th>Dropped</th></tr></thead>"
             f"<tbody>{sample_rows}</tbody></table>"
+            f"{warn_block}"
             "</div>"
             "</div>"
         )

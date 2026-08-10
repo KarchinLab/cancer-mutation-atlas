@@ -73,6 +73,33 @@ def test_write_read_prep_stats_roundtrip(tmp_path: Path) -> None:
     assert loaded == stats
 
 
+def test_prep_stats_roundtrip_with_sample_warnings(tmp_path: Path) -> None:
+    stats = StudyPrepStats(
+        study="TEST",
+        input_mutation_records=1000,
+        output_mutation_records=950,
+        dropped_mutation_records={"liftover_unmapped": 50},
+        input_samples=100,
+        output_samples=100,
+        dropped_samples={},
+        sample_warnings={"maf_missing_from_disk": 5, "maf_empty_no_calls": 2},
+    )
+    path = tmp_path / "prep_stats.json"
+    write_prep_stats(path, stats)
+    assert read_prep_stats(path) == stats
+
+
+def test_read_prep_stats_without_sample_warnings_key(tmp_path: Path) -> None:
+    # prep_stats.json written before sample_warnings existed must still load.
+    path = tmp_path / "prep_stats.json"
+    path.write_text(
+        '{"study": "OLD", "input_mutation_records": 10,'
+        ' "output_mutation_records": 9, "dropped_mutation_records": {},'
+        ' "input_samples": 3, "output_samples": 3, "dropped_samples": {}}'
+    )
+    assert read_prep_stats(path).sample_warnings == {}
+
+
 def test_write_oc_input_deduplicates(tmp_path: Path) -> None:
     atlas = tmp_path / "atlas.tsv"
     atlas.write_text(

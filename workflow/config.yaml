@@ -163,9 +163,20 @@ germline_filter:
   # Population AF above which a variant is classified as germline candidate.
   af_threshold: 0.0004
 
-  # Minimum tumor alt-allele read depth to include a variant.  Applied at REBC
-  # VCF parsing and at ALCHEMIST MAF parsing (per-aliquot, before aliquots are
-  # merged per case -- see alchemist_mutations).
+  # Minimum tumor alt-allele read depth to include a variant.  Atlas-wide floor,
+  # applied by EVERY study that reads per-variant alt depth: REBC at VCF parsing
+  # (vcf.parse_mutect2_vcf) and TCGA / FM / CPTAC_open / ALCHEMIST at MAF parsing
+  # (artifact_filter.min_alt_depth_mask).  For the studies that merge a case's
+  # several aliquot MAFs (CPTAC_open, ALCHEMIST) it is applied per aliquot BEFORE
+  # the merge, so a shallow call in one aliquot can't be rescued by deduplicating
+  # against a passing call in another.  A row with missing/unparseable depth is
+  # kept, not dropped.
+  #
+  # AACR_genie is deliberately excluded: it carries t_alt_count/t_depth through
+  # to mutations.tsv like the others, but its artifact regime is the panel/site
+  # blacklist above, and its contributors' depth reporting is uneven enough that
+  # a shared floor has not been validated against it.  Revisit once the GENIE
+  # t_alt_count completeness/depth distribution has been characterised.
   min_tumor_ad: 5
 
   # Cancer Hotspots allele-level rescue.
