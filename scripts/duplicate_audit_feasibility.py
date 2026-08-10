@@ -284,16 +284,19 @@ def check_positive_set(
     # The atlas denominator is the RETAINED cohort, so pairs are counted there,
     # not on the raw clinical file.  Raw counts are reported alongside only to
     # show how much panel dropout costs the positive set.
-    clinical = clinical[clinical["SAMPLE_ID"].isin(retained)].copy()
-    clinical["panel"] = clinical["SAMPLE_ID"].map(retained)
-    clinical["tier"] = clinical["panel"].map(panel_tier)
+    clinical = clinical.loc[clinical["SAMPLE_ID"].isin(retained)].copy()
+    # Built by comprehension rather than Series.map(dict): every SAMPLE_ID is a
+    # key of `retained` after the filter above, and the explicit form is what
+    # keeps pyright's pandas stubs from widening the frame to ndarray.
+    clinical["panel"] = [retained[s] for s in clinical["SAMPLE_ID"]]
+    clinical["tier"] = [panel_tier(p) for p in clinical["panel"]]
 
     result: dict = {"status": "ok"}
 
     # Within-tier pairs: both samples on panels of the same tier.  These are
     # the pairs usable as positives for that tier's threshold.
     for tier in TIERS:
-        sub = clinical[clinical["tier"] == tier]
+        sub = clinical.loc[clinical["tier"] == tier]
         per_patient = sub.groupby("PATIENT_ID")["SAMPLE_ID"].nunique()
         multi = per_patient[per_patient > 1]
         result[tier] = {
@@ -315,7 +318,7 @@ def check_positive_set(
         "n_patients": int(all_per_patient.size),
         "n_patients_multisample": int((all_per_patient > 1).sum()),
         "n_same_patient_pairs": int(sum(_pairs(int(n)) for n in all_per_patient[all_per_patient > 1])),
-        "samples_per_patient": _quantiles(all_per_patient.astype(float)),
+        "samples_per_patient": _quantiles(pd.Series(all_per_patient, dtype=float)),
         "samples_per_patient_histogram": {
             str(k): int(v) for k, v in sorted(Counter(all_per_patient).items())
         },
