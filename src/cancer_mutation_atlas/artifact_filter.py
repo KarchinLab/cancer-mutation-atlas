@@ -614,7 +614,8 @@ def add_curated_panel_dropouts(
         )
         row["reason"] = tag
         dropout = pd.concat(
-            [dropout, pd.DataFrame([row])[dropout.columns]], ignore_index=True
+            [dropout, pd.DataFrame([row], columns=list(dropout.columns))],
+            ignore_index=True,
         )
     return dropout, unknown
 
