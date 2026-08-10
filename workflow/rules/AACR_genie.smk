@@ -56,7 +56,10 @@ rule genie_panel_dropout_list:
     output:
         tsv=f"{OUT}/AACR_genie/panel_dropout_list.tsv",
     run:
-        from cancer_mutation_atlas.artifact_filter import select_blacklisted_panels
+        import sys
+        from cancer_mutation_atlas.artifact_filter import (
+            add_curated_panel_dropouts, select_blacklisted_panels,
+        )
 
         summary = pd.read_csv(input.summary, sep="\t")
         dropout = select_blacklisted_panels(
@@ -64,6 +67,19 @@ rule genie_panel_dropout_list:
             min_samples=GENIE_PANEL_DROPOUT_MIN_SAMPLES,
             max_artifact_ratio=GENIE_PANEL_DROPOUT_MAX_ARTIFACT_RATIO,
         )
+        dropout, unknown = add_curated_panel_dropouts(
+            dropout, summary, GENIE_PANEL_DROPOUT_CURATED
+        )
+        if unknown:
+            # A typo'd exclusion silently no-ops, leaving in the atlas exactly
+            # the samples it was meant to remove.  Same guard as the curated
+            # site blacklist in genie_filter_maf.
+            print(
+                f"WARNING [genie_panel_dropout_list]: curated panel_dropout "
+                f"references {len(unknown)} panel(s) not present in "
+                f"panel_freq_stats_summary.tsv: {sorted(unknown)}",
+                file=sys.stderr,
+            )
         dropout.to_csv(output.tsv, sep="\t", index=False)
 
 

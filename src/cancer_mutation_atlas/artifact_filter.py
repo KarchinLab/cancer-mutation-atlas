@@ -562,6 +562,64 @@ def select_blacklisted_panels(
     return df.loc[is_small | is_artifact_heavy, out_cols].reset_index(drop=True)
 
 
+def add_curated_panel_dropouts(
+    dropout: pd.DataFrame,
+    summary: pd.DataFrame,
+    curated: Mapping[str, str],
+) -> tuple[pd.DataFrame, list[str]]:
+    """Union hand-curated whole-panel exclusions into the data-driven list.
+
+    ``select_blacklisted_panels`` only drops panels that fail *cohort-internal*
+    QC — too small to assess, or artifact-heavy.  Some exclusions can't be
+    reached that way because the panel's own data looks fine: CMA-66 found that
+    `DUKE-F1-T5A` and `VICC-01-T5A` are ~62-74% duplicates of FM-AD cases, which
+    is a fact about a *different study*, invisible to any per-panel statistic.
+
+    A curated panel keeps its QC stats in the output so the file stays
+    informative; only ``reason`` changes.  A panel already dropped by a
+    data-driven rule has the curated reason appended with ``+`` rather than
+    replacing it, matching how the two data-driven rules combine.
+
+    Args:
+        dropout: output of ``select_blacklisted_panels``.
+        summary: the per-panel summary, for stats on curated-only panels.
+        curated: panel name → reason.
+
+    Returns:
+        ``(dropout, unknown)`` — the extended frame, and any curated panel names
+        absent from ``summary``.  Callers should surface ``unknown``: a typo in
+        a hand-edited exclusion would otherwise silently no-op, leaving
+        duplicated samples in the atlas.
+    """
+    if not curated:
+        return dropout, []
+
+    unknown = [p for p in curated if p not in set(summary["panel"])]
+    already = set(dropout["panel"])
+
+    dropout = dropout.copy()
+    for panel, reason in curated.items():
+        tag = f"curated:{reason}"
+        if panel in already:
+            mask = dropout["panel"] == panel
+            dropout.loc[mask, "reason"] = dropout.loc[mask, "reason"] + "+" + tag
+            continue
+        rows = summary.loc[summary["panel"] == panel]
+        if rows.empty:
+            continue  # reported via `unknown`; nothing to drop
+        row = rows.iloc[0].to_dict()
+        row["artifact_ratio"] = (
+            row["n_var_gt5pct"] / row["n_unique_variants"]
+            if row.get("n_unique_variants") else pd.NA
+        )
+        row["reason"] = tag
+        dropout = pd.concat(
+            [dropout, pd.DataFrame([row], columns=list(dropout.columns))],
+            ignore_index=True,
+        )
+    return dropout, unknown
+
+
 def panel_dropout_mask(
     panel_series: pd.Series,
     blacklist_panels: Iterable[str],
