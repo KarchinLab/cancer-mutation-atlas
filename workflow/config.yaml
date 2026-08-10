@@ -91,6 +91,24 @@ genie_artifact_filter:
     # >5%-carrier-frequency variants that the calls look platform-driven.
     max_artifact_ratio: 0.01
 
+    # Hand-curated whole-panel exclusions (panel -> reason), unioned with the
+    # two data-driven rules above.  For exclusions that per-panel QC cannot
+    # reach because they are facts about a *different* study.
+    #
+    # The two T5a panels below are 62-74% duplicates of FM-AD cases
+    # (scripts/duplicate_patient_audit.py; see
+    # notes/2026-08-07-duplicate-patient-detection-plan.md).  FoundationOne T5a
+    # is the generation matching FM-AD's collection era, and Duke/Vanderbilt
+    # submitted to GENIE the same assays whose results reached FMI.  Their own
+    # QC stats look fine, so no cohort-internal rule can see this.  The GENIE
+    # side is dropped rather than the FM side: 472 samples against FM-AD's
+    # 18,004, those patients remain represented through their sites' other
+    # panels, and FM's coverage design is built from genomic_information.txt
+    # rather than GENIE samples, so the reconstruction is unaffected.
+    curated:
+      DUKE-F1-T5A: "CMA-66 duplicate of FM-AD (~74% of samples)"
+      VICC-01-T5A: "CMA-66 duplicate of FM-AD (~62% of samples)"
+
   # Data-driven site-level blacklist: any variant observed at a carrier
   # frequency above this threshold in any one panel is flagged as a
   # likely platform artifact, and the call is removed from every panel

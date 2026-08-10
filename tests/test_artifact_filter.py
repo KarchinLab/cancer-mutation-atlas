@@ -8,6 +8,7 @@ import pandas as pd
 
 from cancer_mutation_atlas.artifact_filter import (
     GDC_WGS_MUTATION_COLUMNS,
+    add_curated_panel_dropouts,
     apply_gdc_wgs_artifact_filters,
     compute_panel_freq_stats,
     load_repeat_intervals,
@@ -857,3 +858,67 @@ def test_gdc_wgs_mutation_columns_match_apply_signature():
     params = inspect.signature(apply_gdc_wgs_artifact_filters).parameters
     for key in GDC_WGS_MUTATION_COLUMNS:
         assert key in params
+
+
+# --- curated whole-panel exclusions (CMA-66) ------------------------------
+
+def _summary(panels):
+    return pd.DataFrame([
+        {"panel": p, "n_samples": n, "n_samples_with_normal": nn,
+         "n_unique_variants": uv, "n_var_gt5pct": g5}
+        for p, n, nn, uv, g5 in panels
+    ])
+
+
+def test_curated_dropout_adds_a_panel_that_passes_qc():
+    """The CMA-66 case: the panel's own stats are clean, so no data-driven rule
+    can reach it — the reason is a fact about a different study."""
+    summary = _summary([("GOOD-1", 500, 500, 1000, 1), ("DUKE-F1-T5A", 500, 500, 1000, 1)])
+    dropout = select_blacklisted_panels(summary)
+    assert dropout.empty
+
+    out, unknown = add_curated_panel_dropouts(
+        dropout, summary, {"DUKE-F1-T5A": "duplicate of FM-AD"})
+    assert unknown == []
+    assert list(out["panel"]) == ["DUKE-F1-T5A"]
+    assert out.iloc[0]["reason"] == "curated:duplicate of FM-AD"
+    assert out.iloc[0]["n_samples"] == 500          # QC stats preserved
+    assert list(out.columns) == list(dropout.columns)
+
+
+def test_curated_dropout_appends_to_an_existing_data_driven_reason():
+    summary = _summary([("TINY", 10, 0, 100, 0)])
+    dropout = select_blacklisted_panels(summary)
+    assert dropout.iloc[0]["reason"] == "small_no_normal"
+
+    out, _ = add_curated_panel_dropouts(dropout, summary, {"TINY": "also a dup"})
+    assert len(out) == 1, "must not double-list the panel"
+    assert out.iloc[0]["reason"] == "small_no_normal+curated:also a dup"
+
+
+def test_curated_dropout_reports_unknown_panel_names():
+    """A typo'd exclusion silently no-ops, leaving in the atlas exactly the
+    samples it was meant to remove — so it must be surfaced."""
+    summary = _summary([("REAL", 500, 500, 1000, 1)])
+    out, unknown = add_curated_panel_dropouts(
+        select_blacklisted_panels(summary), summary, {"TYPOD-PANEL": "x"})
+    assert unknown == ["TYPOD-PANEL"]
+    assert out.empty
+
+
+def test_curated_dropout_empty_is_a_no_op():
+    summary = _summary([("TINY", 10, 0, 100, 0)])
+    dropout = select_blacklisted_panels(summary)
+    out, unknown = add_curated_panel_dropouts(dropout, summary, {})
+    assert unknown == []
+    assert out.equals(dropout)
+
+
+def test_curated_panels_actually_drop_samples_end_to_end():
+    """The output feeds panel_dropout_mask; confirm the round trip removes the
+    samples rather than merely listing the panel."""
+    summary = _summary([("KEEP", 500, 500, 1000, 1), ("VICC-01-T5A", 500, 500, 1000, 1)])
+    out, _ = add_curated_panel_dropouts(
+        select_blacklisted_panels(summary), summary, {"VICC-01-T5A": "dup"})
+    panels = pd.Series(["KEEP", "VICC-01-T5A", "KEEP"])
+    assert list(panel_dropout_mask(panels, out["panel"].tolist())) == [True, False, True]
