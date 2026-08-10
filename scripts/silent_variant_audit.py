@@ -149,7 +149,7 @@ class PanelCounts:
     are counted but excluded from the silent ratio.
     """
 
-    __slots__ = ("snv_class", "indel_keys")
+    __slots__ = ("indel_keys", "snv_class")
 
     def __init__(self) -> None:
         # SNV key -> native MAF Variant_Classification ("" when unknown, e.g. VCF)
@@ -598,7 +598,7 @@ def main() -> None:
                 exp = p0
                 v, pval = verdict_oc(coding, silent, p0, a.min_coding_snv,
                                      a.filter_frac, a.alpha)
-                binom_p = None if pval != pval else pval  # nan -> None
+                binom_p = None if pval != pval else pval  # noqa: PLR0124 - nan -> None
                 agree, comparable = c.concordance(oc)
                 if comparable:
                     concord = {"agree": agree, "comparable": comparable}

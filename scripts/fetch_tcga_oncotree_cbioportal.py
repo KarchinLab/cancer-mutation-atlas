@@ -94,7 +94,7 @@ def main():
     for patient, counts in by_patient.items():
         if len(counts) > 1:
             conflicts.append((patient, dict(counts)))
-        code = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+        code = min(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0]
         resolved[patient] = code
 
     rows = sorted(resolved.items())
@@ -114,7 +114,8 @@ def main():
     # Optional: validate every code exists in the vendored OncoTree taxonomy.
     if oncotree_path:
         import json
-        valid = {t["code"] for t in json.load(open(oncotree_path))}
+        with open(oncotree_path) as fh:
+            valid = {t["code"] for t in json.load(fh)}
         missing = sorted({c for c in resolved.values() if c not in valid})
         if missing:
             print(f"\nWARNING: {len(missing)} code(s) not in {oncotree_path}: {missing}",

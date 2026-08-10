@@ -117,6 +117,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import TypedDict
 
 # ---------------------------------------------------------------------------
 # Genomic constants — hg19 coordinates at well-characterised cancer hotspots
@@ -229,6 +230,23 @@ _TCGA_CC_VARIANTS = [
     ("chr3", 41_266_086, "G", "T"),    # CTNNB1 region (hg38) -- verified locus
 ]
 
+class _TcgaFile(TypedDict):
+    """One synthetic TCGA aliquot MAF and the metadata row that describes it."""
+
+    uuid: str
+    file_name: str
+    submitter_id: str
+    barcode: str
+    sample_type: str
+    project_id: str
+    disease_type: str
+    primary_site: str
+    primary_diagnosis: str
+    tissue: str
+    oncotree: str
+    variants: list[tuple[str, int, str, str]]
+
+
 # Synthetic deterministic UUIDs for the four TCGA MAF files.
 _TCGA_UUID_AA_PRIMARY = "c3d4e5f6-a7b8-9012-cdef-123456789abc"
 _TCGA_UUID_AA_MET = "d4e5f6a7-b8c9-0123-def0-23456789abcd"
@@ -238,39 +256,39 @@ _TCGA_UUID_CC = "f6a7b8c9-d0e1-2345-f012-456789abcdef"
 # One record per aliquot MAF file.  `barcode`/`sample_type` drive the
 # multi-aliquot selection in tcga_mutations; the remaining fields populate the
 # precomputed metadata.TCGA.txt (no commas anywhere -- it is a plain CSV).
-_TCGA_FILES = [
-    dict(uuid=_TCGA_UUID_AA_PRIMARY,
-         file_name="TCGA-AA-0001.primary.wxs.aliquot_ensemble_masked.maf.gz",
-         submitter_id="TCGA-AA-0001",
-         barcode="TCGA-AA-0001-01A-01D-A000-10", sample_type="Primary Tumor",
-         project_id="TCGA-COAD", disease_type="Colon Adenocarcinoma",
-         primary_site="Colon", primary_diagnosis="Adenocarcinoma NOS",
-         tissue="Colon NOS", oncotree="COAD",
-         variants=_TCGA_AA_PRIMARY_VARIANTS),
-    dict(uuid=_TCGA_UUID_AA_MET,
-         file_name="TCGA-AA-0001.metastatic.wxs.aliquot_ensemble_masked.maf.gz",
-         submitter_id="TCGA-AA-0001",
-         barcode="TCGA-AA-0001-06A-01D-A000-10", sample_type="Metastatic",
-         project_id="TCGA-COAD", disease_type="Colon Adenocarcinoma",
-         primary_site="Colon", primary_diagnosis="Adenocarcinoma NOS",
-         tissue="Colon NOS", oncotree="COAD",
-         variants=_TCGA_AA_MET_VARIANTS),
-    dict(uuid=_TCGA_UUID_BB,
-         file_name="TCGA-BB-0002.primary.wxs.aliquot_ensemble_masked.maf.gz",
-         submitter_id="TCGA-BB-0002",
-         barcode="TCGA-BB-0002-01A-01D-A000-10", sample_type="Primary Tumor",
-         project_id="TCGA-GBM", disease_type="Glioblastoma",
-         primary_site="Brain", primary_diagnosis="Glioblastoma",
-         tissue="Brain NOS", oncotree="GBM",
-         variants=_TCGA_BB_VARIANTS),
-    dict(uuid=_TCGA_UUID_CC,
-         file_name="TCGA-CC-0003.primary.wxs.aliquot_ensemble_masked.maf.gz",
-         submitter_id="TCGA-CC-0003",
-         barcode="TCGA-CC-0003-01A-01D-A000-10", sample_type="Primary Tumor",
-         project_id="TCGA-LUAD", disease_type="Lung Adenocarcinoma",
-         primary_site="Lung", primary_diagnosis="Adenocarcinoma NOS",
-         tissue="Lung NOS", oncotree="LUAD",
-         variants=_TCGA_CC_VARIANTS),
+_TCGA_FILES: list[_TcgaFile] = [
+    {"uuid": _TCGA_UUID_AA_PRIMARY,
+     "file_name": "TCGA-AA-0001.primary.wxs.aliquot_ensemble_masked.maf.gz",
+     "submitter_id": "TCGA-AA-0001",
+     "barcode": "TCGA-AA-0001-01A-01D-A000-10", "sample_type": "Primary Tumor",
+     "project_id": "TCGA-COAD", "disease_type": "Colon Adenocarcinoma",
+     "primary_site": "Colon", "primary_diagnosis": "Adenocarcinoma NOS",
+     "tissue": "Colon NOS", "oncotree": "COAD",
+     "variants": _TCGA_AA_PRIMARY_VARIANTS},
+    {"uuid": _TCGA_UUID_AA_MET,
+     "file_name": "TCGA-AA-0001.metastatic.wxs.aliquot_ensemble_masked.maf.gz",
+     "submitter_id": "TCGA-AA-0001",
+     "barcode": "TCGA-AA-0001-06A-01D-A000-10", "sample_type": "Metastatic",
+     "project_id": "TCGA-COAD", "disease_type": "Colon Adenocarcinoma",
+     "primary_site": "Colon", "primary_diagnosis": "Adenocarcinoma NOS",
+     "tissue": "Colon NOS", "oncotree": "COAD",
+     "variants": _TCGA_AA_MET_VARIANTS},
+    {"uuid": _TCGA_UUID_BB,
+     "file_name": "TCGA-BB-0002.primary.wxs.aliquot_ensemble_masked.maf.gz",
+     "submitter_id": "TCGA-BB-0002",
+     "barcode": "TCGA-BB-0002-01A-01D-A000-10", "sample_type": "Primary Tumor",
+     "project_id": "TCGA-GBM", "disease_type": "Glioblastoma",
+     "primary_site": "Brain", "primary_diagnosis": "Glioblastoma",
+     "tissue": "Brain NOS", "oncotree": "GBM",
+     "variants": _TCGA_BB_VARIANTS},
+    {"uuid": _TCGA_UUID_CC,
+     "file_name": "TCGA-CC-0003.primary.wxs.aliquot_ensemble_masked.maf.gz",
+     "submitter_id": "TCGA-CC-0003",
+     "barcode": "TCGA-CC-0003-01A-01D-A000-10", "sample_type": "Primary Tumor",
+     "project_id": "TCGA-LUAD", "disease_type": "Lung Adenocarcinoma",
+     "primary_site": "Lung", "primary_diagnosis": "Adenocarcinoma NOS",
+     "tissue": "Lung NOS", "oncotree": "LUAD",
+     "variants": _TCGA_CC_VARIANTS},
 ]
 
 # Capture-kit -> design assignment (precomputed capture_kits.TCGA.csv).  Bypasses
@@ -502,44 +520,42 @@ def _write_genie_maf(
     out = out_dir / "data" / "AACR_genie" / "data_mutations_extended.txt"
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    def ref(site: dict) -> str:
-        return hg38_refs.get(site["note"], site["ref_hg19"])
-
     # Use hg19 ref for MAF (the workflow lifts over coords and then validates
     # ref against hg38; we deliberately use hg19 ref in the MAF so that the
     # liftover + RC-fix path is exercised when hg38_refs are unavailable).
     # When hg38_refs ARE available we still write hg19 ref in the MAF input,
     # because that is what GENIE actually provides; the pipeline is expected to
-    # handle any ref mismatch via RC-fix.
+    # handle any ref mismatch via RC-fix.  Hence `hg38_refs` goes unread here —
+    # the parameter is kept so this writer matches the other _write_* helpers.
     def hg19_ref(site: dict) -> str:
         return site["ref_hg19"]
 
     rows = [
-        "Hugo_Symbol\tChromosome\tStart_Position\tReference_Allele\t"
-        "Tumor_Seq_Allele2\tTumor_Sample_Barcode\tt_alt_count\tt_depth\n",
+        ("Hugo_Symbol\tChromosome\tStart_Position\tReference_Allele\t"
+         "Tumor_Seq_Allele2\tTumor_Sample_Barcode\tt_alt_count\tt_depth\n"),
         # Covered in Panel A → appear in atlas
-        f"EGFR\t7\t{EGFR_1['pos']}\t{hg19_ref(EGFR_1)}\t{EGFR_1['alt']}\t"
-        f"SYN_GENIE_0001\t20\t100\n",
-        f"EGFR\t7\t{EGFR_2['pos']}\t{hg19_ref(EGFR_2)}\t{EGFR_2['alt']}\t"
-        f"SYN_GENIE_0002\t15\t80\n",
+        (f"EGFR\t7\t{EGFR_1['pos']}\t{hg19_ref(EGFR_1)}\t{EGFR_1['alt']}\t"
+         f"SYN_GENIE_0001\t20\t100\n"),
+        (f"EGFR\t7\t{EGFR_2['pos']}\t{hg19_ref(EGFR_2)}\t{EGFR_2['alt']}\t"
+         f"SYN_GENIE_0002\t15\t80\n"),
         # Same hotspot as EGFR_1, different sample
-        f"EGFR\t7\t{EGFR_1['pos']}\t{hg19_ref(EGFR_1)}\t{EGFR_1['alt']}\t"
-        f"SYN_GENIE_0003\t10\t50\n",
+        (f"EGFR\t7\t{EGFR_1['pos']}\t{hg19_ref(EGFR_1)}\t{EGFR_1['alt']}\t"
+         f"SYN_GENIE_0003\t10\t50\n"),
         # Covered in Panel B
-        f"TP53\t17\t{TP53_1['pos']}\t{hg19_ref(TP53_1)}\t{TP53_1['alt']}\t"
-        f"SYN_GENIE_0004\t8\t40\n",
+        (f"TP53\t17\t{TP53_1['pos']}\t{hg19_ref(TP53_1)}\t{TP53_1['alt']}\t"
+         f"SYN_GENIE_0004\t8\t40\n"),
         # Covered in Panel B; sample has blank oncotree
-        f"KRAS\t12\t{KRAS_1['pos']}\t{hg19_ref(KRAS_1)}\t{KRAS_1['alt']}\t"
-        f"SYN_GENIE_0005\t5\t30\n",
+        (f"KRAS\t12\t{KRAS_1['pos']}\t{hg19_ref(KRAS_1)}\t{KRAS_1['alt']}\t"
+         f"SYN_GENIE_0005\t5\t30\n"),
         # Outside all panels → uncovered_unique_variants at collation
-        f"UNKNOWN\t2\t{CHR2_OUT['pos']}\t{hg19_ref(CHR2_OUT)}\t{CHR2_OUT['alt']}\t"
-        f"SYN_GENIE_0001\t5\t20\n",
+        (f"UNKNOWN\t2\t{CHR2_OUT['pos']}\t{hg19_ref(CHR2_OUT)}\t{CHR2_OUT['alt']}\t"
+         f"SYN_GENIE_0001\t5\t20\n"),
         # Ghost sample (not in clinical file) → unknown_samples_in_mutations
-        f"EGFR\t7\t{EGFR_2['pos']}\t{hg19_ref(EGFR_2)}\t{EGFR_2['alt']}\t"
-        f"SYN_GHOST_0001\t3\t10\n",
+        (f"EGFR\t7\t{EGFR_2['pos']}\t{hg19_ref(EGFR_2)}\t{EGFR_2['alt']}\t"
+         f"SYN_GHOST_0001\t3\t10\n"),
         # Bad read data: alt_depth (50) > total_depth (30) → mutations_with_bad_read_data
-        f"EGFR\t7\t{EGFR_3['pos']}\t{hg19_ref(EGFR_3)}\t{EGFR_3['alt']}\t"
-        f"SYN_GENIE_0002\t50\t30\n",
+        (f"EGFR\t7\t{EGFR_3['pos']}\t{hg19_ref(EGFR_3)}\t{EGFR_3['alt']}\t"
+         f"SYN_GENIE_0002\t50\t30\n"),
         # MAF '-'-encoded indels in the verified poly-A run.  hg19 chr7:55103225
         # liftOvers to hg38 chr7:55035532, the last base of an 8-A run
         # (hg38 55035524-55035532 = A, preceded by C at 55035523).  These rows
@@ -764,7 +780,7 @@ def _resolve_tcga_refs(tools_dir: Path | None) -> dict[tuple[str, int], str]:
     return _lookup_refs_hg38(positions, fasta)
 
 
-def _build_tcga_maf(rec: dict, refs: dict[tuple[str, int], str]) -> str:
+def _build_tcga_maf(rec: _TcgaFile, refs: dict[tuple[str, int], str]) -> str:
     """Build a minimal GDC-style ensemble masked MAF for one aliquot.
 
     Written in GDC conventions the tcga_mutations rule expects: a leading
@@ -781,7 +797,7 @@ def _build_tcga_maf(rec: dict, refs: dict[tuple[str, int], str]) -> str:
     ]
     for chrom, pos, placeholder_ref, alt in rec["variants"]:
         ref = refs.get((chrom, pos), placeholder_ref)
-        gdc_chrom = chrom[3:] if chrom.startswith("chr") else chrom
+        gdc_chrom = chrom.removeprefix("chr")
         lines.append("\t".join([
             "SYN", gdc_chrom, str(pos), ref, alt, rec["barcode"], "30", "100",
         ]))
