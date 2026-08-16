@@ -12,3 +12,10 @@ htmlcov/
 .snakemake/
 prepared/
 test_base
+
+# One-off cBioPortal MSK panel survey (notes/2026-08-13-...): the raw API
+# downloads are ~131 MB and the per-sample master table ~25 MB. Both are
+# regenerable from the committed code; only the small summary tables in
+# output/ are tracked.
+notes/2026-08-13-msk-cbioportal-panel-survey/metadata/
+notes/2026-08-13-msk-cbioportal-panel-survey/output/master_sample_table.csv
