@@ -1,0 +1,39 @@
+"""
+Thin Snakemake wrapper around the two pipeline steps. Useful mainly for
+re-running as part of a larger workflow / on a cluster; for local use
+
+    uv run --extra test python -m cbio.download_metadata
+    uv run --extra test python -m cbio.classify_and_build_matrix
+
+is equivalent and simpler.
+
+    uv run --extra workflow snakemake -j1 --forceall
+
+Requires network access to https://www.cbioportal.org (see README).
+Note this is unrelated to the repo's real pipeline in workflow/ - it is a
+self-contained one-off survey kept alongside its note.
+"""
+
+MANIFEST = "metadata/_download_manifest.csv"
+MATRIX = "output/study_by_sequencing_strategy_matrix.csv"
+
+rule all:
+    input:
+        MATRIX
+
+rule download_metadata:
+    output:
+        MANIFEST
+    shell:
+        "python -m cbio.download_metadata"
+
+rule build_matrix:
+    input:
+        MANIFEST
+    output:
+        MATRIX,
+        "output/study_summary.csv",
+        "output/master_sample_table.csv",
+        "output/excluded_studies.csv"
+    shell:
+        "python -m cbio.classify_and_build_matrix"
