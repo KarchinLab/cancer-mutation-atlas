@@ -24,7 +24,7 @@ workflow = [
 # requests and types-requests are here for scripts/ only (the GDC and cBioPortal
 # clients); nothing under src/ or tests/ needs them.
 test = [
-    "pytest", "pytest-cov", "ruff>=0.16.0", "pyright",
+    "pytest", "pytest-cov", "ruff>=0.16.2", "pyright",
     "pandas", "pyfaidx", "plotly>=6.7.0",
     "requests", "types-requests",
 ]
