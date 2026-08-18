@@ -33,16 +33,21 @@ The workflow proceeds in the following stages:
    field, normal-genotype check, minimum alt read depth), validates reference
    alleles, and writes the same normalised outputs.
 
-3. **Collation** — merges all study outputs into
+3. **Patient union** — collapses every study's samples onto patients before
+   anything is counted, so prevalence is a per-patient quantity regardless of
+   how a study delivers its data (see
+   [Counting unit: the patient](#counting-unit-the-patient)).
+
+4. **Collation** — merges all study outputs into
    `prepared/atlas.germline_unfiltered.tsv`, computing per-variant prevalence
    across OncoTree types and studies.
 
-4. **Germline filtering** — annotates variants with population allele
+5. **Germline filtering** — annotates variants with population allele
    frequencies (via OpenCravat / 1000 Genomes), removes common germline
    variants, rescues known cancer hotspots, and applies Panel of Normals
    filters to produce the final `prepared/atlas.tsv`.
 
-5. **Reporting** — generates `prepared/qc_report.html` (attrition and QC
+6. **Reporting** — generates `prepared/qc_report.html` (attrition and QC
    statistics) and `prepared/exploration.html` (interactive variant explorer).
 
 All intermediate and final outputs land in `prepared/` inside the base
@@ -65,6 +70,40 @@ Operators integrating a new study should read
 [Adding a new study](workflow/README.md#adding-a-new-study) for the per-study
 file formats and coverage/sample conventions.
 
+## Counting unit: the patient
+
+Prevalence is a per-patient quantity, but studies deliver *samples*, and a
+patient may contribute several — GENIE re-biopsies (~12% of its patients), GDC
+cases with several aliquot files. Counting samples would let a repeatedly
+sampled patient contribute several times to both the numerator and the
+denominator, which biases rare variants and small OncoTree leaves most.
+
+Collation therefore collapses samples onto patients before counting anything,
+uniformly for every study:
+
+- **Variants are unioned across a patient's samples.** Every variant any of
+  their samples carries is attributed to the patient, once. Where several
+  samples report the same variant, the best-supported observation (deepest
+  supporting call) is the one whose depth and VAF are kept.
+- **Coverage is the union of their panels.** A patient assayed on two designs
+  is covered wherever either covers, so a variant seen on one panel is not
+  discarded because another of their samples used a narrower one. They are
+  still counted once in the denominator over that union.
+- **The unit is patient × OncoTree code.** A patient with two distinct
+  diagnoses belongs in both cancer types' denominators; merging them would file
+  one tumour's variants under the other's cancer type. Such patients are
+  reported per study in the QC report's Patient Collapse section (and in
+  `collate_dropout.json` → `patient_collapse`); `cma collate
+  --exclude-multi-oncotree-patients` drops them from the atlas instead.
+
+Because the collapse happens at collation, the study prep stages stay simple:
+each study emits one row per sample in `samples.tsv` with a `patient` column
+saying who that sample belongs to, and merges everything a case has rather than
+choosing among its files. The column is required — a study that omitted it
+would have each of its samples counted as a separate patient — and the choice
+is recorded per study as `patient_id_source` in
+[`studies/_spec.py`](src/cancer_mutation_atlas/studies/_spec.py).
+
 ## Output Formats
 
 ### Atlas TSV (`atlas.tsv`)
@@ -77,11 +116,11 @@ by `(contig, start)`. Columns:
 3. `ref` — reference sequence
 4. `alt` — mutant sequence
 5. OncoTree cancer types — leaf nodes only
-6. OncoTree variant counts — samples carrying the variant per OncoTree type
-7. OncoTree sample counts — samples with coverage at this position per OncoTree type
+6. OncoTree variant counts — patients carrying the variant per OncoTree type
+7. OncoTree patient counts — patients with coverage at this position per OncoTree type
 8. Study names
 9. Per-study variant counts
-10. Per-study sample counts
+10. Per-study patient counts
 
 Columns 5–7 and 8–10 are parallel comma-separated lists, sorted lexicographically
 by the label (OncoTree type or study name).
@@ -103,16 +142,16 @@ in Python, R, or SQL (e.g. DuckDB). All use snappy compression.
 | ref | string | |
 | alt | string | |
 | oncotree_type | string | OncoTree leaf code |
-| variant_count | int32 | samples carrying the variant |
-| sample_count | int32 | samples covered at this position |
-| frequency | float32 | variant_count / sample_count |
+| variant_count | int32 | patients carrying the variant |
+| patient_count | int32 | patients covered at this position |
+| frequency | float32 | variant_count / patient_count |
 
 **`atlas.study.parquet`** — germline-filtered, one row per variant × study, same columns as
 above with `study` in place of `oncotree_type`.
 
-**`atlas.per_sample.parquet`** — germline-filtered, one row per variant × sample observation:
+**`atlas.per_patient.parquet`** — germline-filtered, one row per variant × patient unit:
 
-**`atlas.germline_unfiltered.per_sample.parquet`** — pre-filter equivalent of the above.
+**`atlas.germline_unfiltered.per_patient.parquet`** — pre-filter equivalent of the above.
 
 | column | type | description |
 |---|---|---|
@@ -120,46 +159,58 @@ above with `study` in place of `oncotree_type`.
 | start | int32 | 1-based VCF position |
 | ref | string | |
 | alt | string | |
-| sample | string | sample identifier |
+| patient | string | patient identifier |
 | oncotree | string | OncoTree leaf code |
 | study | string | study name |
 | alt_depth | int32 (nullable) | reads supporting the alternate allele |
 | total_depth | int32 (nullable) | total read depth |
 | vaf | float32 (nullable) | alt_depth / total_depth |
 
-Depth and VAF fields are null when the source study does not provide
-read-level data.
+`(patient, oncotree)` is the unit key: a patient with two OncoTree codes appears
+once per code, while several samples of one patient carrying a variant produce a
+single row. Depth and VAF come from the sample observation the collapse kept,
+and are null when the source study does not provide read-level data.
 
 ## Data File Generation
 
 ```mermaid
 flowchart LR
-  M[Mutation Files] --> P{Collation}
+  M[Mutation Files] --> PC{Patient Collapse}
+  S[Sample Files] --> PC
+  PC --> P{Collation}
   C[Coverage Files] --> I[Coverage Index]
-  S[Sample Files] --> I
+  PC --> I
   I --> P
   P --> O[atlas.germline_unfiltered.tsv]
-  P --> Q3[atlas.germline_unfiltered.per_sample.parquet]
+  P --> Q3[atlas.germline_unfiltered.per_patient.parquet]
   O --> GF{Germline Filter}
   GF --> O2[atlas.tsv]
   GF --> Q1[atlas.oncotree.parquet]
   GF --> Q2[atlas.study.parquet]
 ```
 
-Collation walks all mutation files in a single pass: variants are keyed by
+Each study's samples are first collapsed onto patient units (above), which is
+what the mutation records and the Coverage Index then refer to. Collation walks
+all mutation files in a single pass: variants are keyed by
 `(contig, start, ref, alt)`, and for each variant the carrier set is intersected
-with the **Coverage Index** to produce per-OncoTree and per-study `(variant_count, sample_count)`
-pairs. The sample count is the number of samples whose coverage overlaps the variant
-position — the denominator for prevalence.
+with the **Coverage Index** to produce per-OncoTree and per-study
+`(variant_count, patient_count)` pairs. The patient count is the number of
+patients whose coverage overlaps the variant position — the denominator for
+prevalence.
 
 The Coverage Index ([`model.CoverageIndex`](src/cancer_mutation_atlas/model.py)) is
-a breakpoint-compressed per-contig index built incrementally as each study's
-coverage BED + samples TSV is loaded. It supports two queries:
+a breakpoint-compressed per-contig index built from each study's coverage BED
+plus its patient units. It supports two queries:
 
-- **position → covered samples**: which samples have coverage at this contig/position?
-- **sample → metadata**: OncoTree leaf and study for a sample.
+- **position → covered patients**: which patients have coverage at this contig/position?
+- **patient → metadata**: patient identifier, OncoTree leaf, and study for a unit.
 
-Sample identifiers must be globally unique across studies; the loader halts on duplicates.
+A patient assayed on several panels belongs to all of them and is counted once
+wherever any covers, so the index aggregates by *patient class* — the set of
+panels a unit sits on — rather than summing per-panel tallies.
+
+Patient identifiers must be globally unique across studies; the loader halts on
+duplicates.
 
 ## Open Questions and Future Improvements
 
@@ -170,7 +221,7 @@ Open questions:
 
 Future improvements:
 
-- OncoTree parent-node rollup: aggregate variant and sample counts up
+- OncoTree parent-node rollup: aggregate variant and patient counts up
   the OncoTree hierarchy so that, for example, a LUAD variant also
   contributes to NSCLC and Lung counts. This would allow consumers to
   query prevalence at any level of the ontology without needing the

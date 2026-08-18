@@ -18,17 +18,33 @@ to be typed deliberately, and the fields where "no" is usually wrong (see
 invariants that were actually violated in practice are enforced here, so
 re-introducing either historical bug is an ImportError rather than a quietly
 wrong denominator.
+
+The same reasoning covers who a study's *patients* are.  Prevalence is per
+patient, so collation collapses each study's samples onto patients before
+counting anything (CMA-44); a study that never said where its patient ids come
+from would have each of its samples silently counted as a separate patient.
+``patient_id_source`` is therefore required, and ``aliquot_policy`` has lost
+``select_one`` — with patients as the counting unit, dropping a case's other
+aliquot files can only lose real variants.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-# Multi-file-per-case handling.  A "case" is the sample unit; GDC may host
-# several aliquot files per case.
+# Multi-file-per-case handling.  A "case" is the study's sample unit; GDC may
+# host several aliquot files per case.
+#
+# There is one policy, not a choice: everything a case has is merged.  Selecting
+# one file per case — TCGA's old tumour-type priority — was a workaround for
+# counting samples, where unioning two tumours' calls inflated that sample's
+# apparent burden.  Collation now counts *patients* (see
+# ``cancer_mutation_atlas.collate.collapse_to_patients``): a variant counts once
+# per patient however many of their files carry it, so discarding a case's other
+# aliquots only loses real variants.  ``select_one`` is therefore not a legal
+# answer — re-introducing it is an ImportError, not a quiet loss of sensitivity.
 ALIQUOT_POLICIES = frozenset({
-    "single",      # exactly one source file per sample; nothing to reconcile
-    "select_one",  # several exist, one is chosen (e.g. TCGA's tumour-type priority)
+    "single",      # exactly one source file per case; nothing to reconcile
     "merge_all",   # several exist, all are unioned under the case id, then deduped
 })
 
@@ -70,6 +86,12 @@ class StudyPolicy:
     coverage_padding: bool
     #: How several source files for one case are reconciled.
     aliquot_policy: str
+    #: Where the ``patient`` column of samples.tsv comes from, in the source's
+    #: own terms (e.g. "GDC case submitter_id", "GENIE PATIENT_ID").  Required:
+    #: collation counts patients, so a study that never answered this would have
+    #: every sample counted as its own patient.  Say so explicitly when the
+    #: sample *is* the patient — that is an answer, not an absence of one.
+    patient_id_source: str
     #: Cohort-level artifact regime.
     artifact_filter: str
     #: Source-expressed per-row QC this study trusts.
@@ -101,6 +123,12 @@ class StudyPolicy:
             )
         if not self.rationale.strip():
             raise ValueError(f"{name}: rationale is required and must be non-empty")
+        if not self.patient_id_source.strip():
+            raise ValueError(
+                f"{name}: patient_id_source is required and must be non-empty — name the "
+                "source field the samples.tsv 'patient' column is built from (collation "
+                "counts patients, not samples)"
+            )
 
         # Invariant 1 — the CPTAC_open / ALCHEMIST bug.  A target-based design is
         # tight to the coding exons; hybrid-capture reads routinely extend past

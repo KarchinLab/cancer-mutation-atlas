@@ -414,6 +414,7 @@ rule genie_samples:
 
         pd.DataFrame({
             "sample": df_kept["SAMPLE_ID"],
+            "patient": df_kept["PATIENT_ID"],
             "oncotree": df_kept["ONCOTREE_CODE"],
             "study": "AACR_genie",
             "panel": df_kept["SEQ_ASSAY_ID"],

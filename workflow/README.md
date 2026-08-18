@@ -229,8 +229,9 @@ All outputs are written to `prepared/` (configurable via `config.yaml`).
 | --- | --- |
 | `atlas.tsv` | Germline-filtered atlas: one row per variant with per-oncotree and per-study counts |
 | `atlas.oncotree.parquet` / `atlas.study.parquet` | Germline-filtered: one row per variant × OncoTree type (or study) with frequency |
-| `atlas.per_sample.parquet` | Germline-filtered: one row per variant × sample with depth and VAF (nullable) |
-| `atlas.germline_unfiltered.tsv` + matching `.{oncotree,study,per_sample}.parquet` | Pre-germline-filter equivalents (all somatic calls before germline removal) |
+| `atlas.per_patient.parquet` | Germline-filtered: one row per variant × patient unit with depth and VAF (nullable) |
+| `atlas.germline_unfiltered.tsv` + matching `.{oncotree,study,per_patient}.parquet` | Pre-germline-filter equivalents (all somatic calls before germline removal) |
+| `patient_coverage.json` | Per-patient-unit coverage metadata (panel, assayed bp) used for post-filter TMB |
 | `stats.json` | Collation statistics (source for QC report) |
 | `qc_report.html` | QC report with per-study attrition and liftover summary |
 | `exploration.ipynb` / `exploration.html` | Executed exploration notebook + HTML render |
@@ -293,7 +294,7 @@ unmapped intervals are dropped. Per-panel liftover statistics are recorded in
 | --- | --- | --- | --- | --- | --- |
 | AACR_genie | Various (per institution) | MAF | `data/AACR_genie/data_mutations_extended.txt` | Whole-panel dropout + site-level blacklist — see [AACR-GENIE Artifact Filtering](#aacr-genie-artifact-filtering) below | `genie_panel_freq_stats` → `genie_panel_dropout_list` → `genie_site_blacklist` → `genie_filter_maf` → `genie_mutations_hg19` → `genie_liftover_mutations` → `genie_mutations_tsv` |
 | REBC | GATK4 MuTect2 | Raw somatic VCF (one per case) | `data/REBC/<file_id>/<file_name>` | `data_type = Raw Simple Somatic Mutation`; min alt depth = 5 reads | `rebc_mutect2_list` → `rebc_mutations` |
-| TCGA | Ensemble of 5 callers (MuTect2, MuSE, VarScan2, SomaticSniper, Pindel) | Aliquot-level ensemble masked MAF, gzipped (one per tumor–normal pair) | `data/TCGA/<file_id>/<file_name>` | GDC open-access germline masking applied at source (recovers >97% of validated somatic calls); **one MAF kept per case** (preferring the primary tumour) so multi-aliquot/multi-sample cases aren't double-counted | `tcga_metadata` → `tcga_mutations` |
+| TCGA | Ensemble of 5 callers (MuTect2, MuSE, VarScan2, SomaticSniper, Pindel) | Aliquot-level ensemble masked MAF, gzipped (one per tumor–normal pair) | `data/TCGA/<file_id>/<file_name>` | GDC open-access germline masking applied at source (recovers >97% of validated somatic calls); **all of a case's aliquot MAFs merged** under the case id (the patient collapse counts each variant once for that patient) | `tcga_metadata` → `tcga_mutations` |
 | FM | FoundationOne pipeline (proprietary, tumor-only) | Case-level aggregated MAF, gzipped (`data_type = Aggregated Somatic Mutation`, `workflow_type = FoundationOne Variant Aggregation and Masking`) — exactly one per case | `data/FM/<file_id>/<file_name>` | Rows whose `GDC_FILTER` includes `gdc_pon` or `common_in_gnomAD` — FM's own germline/PoN assessment — are dropped at prep time (see [Germline Filtering — FM's own assessment](#germline-filtering) below); `NonExonic` is left alone (a positional annotation, not a QC flag) and excluded for free by the coverage-BED overlap check in `cma collate` | `fm_metadata` → `fm_mutations` |
 
 #### AACR-GENIE Artifact Filtering
@@ -391,8 +392,8 @@ a separate, narrower bait→target correction for one design only (see the TCGA 
 Notes:
 
 - REBC: MuTect2 VCFs carry an aliquot-level `##tumor_sample=` barcode. The workflow substitutes the case-level `submitter_id` so that mutations and samples join on the same identifier.
-- TCGA: the case (`submitter_id`) is the sample unit, but GDC may hold several aliquot MAFs per case — replicate aliquots, or genuinely distinct tumour samples (385 cases; 77 mix primary with metastatic/recurrent). `tcga_mutations` selects **one MAF per case**, preferring the primary tumour (`Primary Tumor` > `Additional - New Primary` > `Recurrent Tumor` > `Metastatic`, with a deterministic barcode/`file_id` tiebreak), and substitutes the case-level `submitter_id` for the aliquot-level `Tumor_Sample_Barcode`. This avoids unioning disparate tumours' calls into one sample (which would inflate its mutation count). The tumour sample type per file comes from `tumor_sample_type`/`tumor_sample_barcode`, added to the metadata by `gdc-uuid-oncotree.py`.
-- FM: unlike TCGA, every case has **exactly one** `Aggregated Somatic Mutation` MAF (confirmed across the full cohort), so no aliquot-selection logic is needed. Many rows in `oncotree_mapping.FM.csv` fall back to a coarse tissue-level OncoTree code (e.g. `KIDNEY`, `BLADDER`) when the diagnosis text is genuinely generic ("Carcinoma, NOS"), or to the Cancer-of-Unknown-Primary family (`CUPNOS`, `PDC`, `ADNOS`, ...) when `primary_site` itself is `"Not Reported"`/`"Unknown"` — the same kind of fallback TCGA's project-level mapping already uses (e.g. `TESTIS`).
+- TCGA: the case (`submitter_id`) is both the sample unit and the patient, but GDC may hold several aliquot MAFs per case — replicate aliquots, or genuinely distinct tumour samples (385 cases; 77 mix primary with metastatic/recurrent). `tcga_mutations` **merges every aliquot MAF a case has** under the case-level `submitter_id` (substituted for the aliquot-level `Tumor_Sample_Barcode`), applying the depth floor per aliquot first and keeping the deepest observation of a variant seen in more than one. Until CMA-44 it instead selected one MAF per case, preferring the primary tumour, because unioning disparate tumours' calls inflated that *sample's* mutation count; with patients as the counting unit that no longer happens, and selecting one file only discarded real variants. (`tumor_sample_type`/`tumor_sample_barcode` are still added to the metadata by `gdc-uuid-oncotree.py`; nothing keys off them now.)
+- FM: unlike TCGA, every case has **exactly one** `Aggregated Somatic Mutation` MAF (confirmed across the full cohort), so its aliquot merge is a no-op. Many rows in `oncotree_mapping.FM.csv` fall back to a coarse tissue-level OncoTree code (e.g. `KIDNEY`, `BLADDER`) when the diagnosis text is genuinely generic ("Carcinoma, NOS"), or to the Cancer-of-Unknown-Primary family (`CUPNOS`, `PDC`, `ADNOS`, ...) when `primary_site` itself is `"Not Reported"`/`"Unknown"` — the same kind of fallback TCGA's project-level mapping already uses (e.g. `TESTIS`).
 
 The OncoTree taxonomy used by collation (`cma collate --oncotree-codes`) is a
 **vendored snapshot** at `workflow/resources/oncotree.json`, copied by the
@@ -468,14 +469,14 @@ will catch as common variants in cancer-tumour-derived sequencing.
 | `gatk_pon_url` | GATK 1000G PoN URL | GATK best-practices PoN VCF |
 | `gdc_pon_url` | `null` | Optional GDC PoN; set to a URL to enable |
 | `oc_modules.<source>` | various | OpenCravat module slug for each AF source; `<source>_af_field` names the AF column within the module |
-| `min_tumor_ad` | `5` | Minimum tumor alt depth — an atlas-wide prep-stage floor, not part of germline filtering. Applied by REBC at VCF parsing and by TCGA/FM/CPTAC_open/ALCHEMIST at MAF parsing (`artifact_filter.min_alt_depth_mask`); for the studies that merge a case's several aliquot MAFs it runs per aliquot *before* the merge. Rows with missing depth are kept. AACR_genie is excluded — see the config comment |
+| `min_tumor_ad` | `5` | Minimum tumor alt depth — an atlas-wide prep-stage floor, not part of germline filtering. Applied by REBC at VCF parsing and by TCGA/FM/CPTAC_open/ALCHEMIST at MAF parsing (`artifact_filter.min_alt_depth_mask`); it always runs per aliquot *before* a case's MAFs are merged, so a shallow call in one aliquot can't be rescued by a passing duplicate in another. Rows with missing depth are kept. AACR_genie is excluded — see the config comment |
 
 **Outputs**:
 
 | File | Contents |
 | --- | --- |
 | `atlas.tsv` | Germline-filtered atlas (one row per surviving variant) |
-| `atlas.{oncotree,study,per_sample}.parquet` | Germline-filtered parquet views |
+| `atlas.{oncotree,study,per_patient}.parquet` | Germline-filtered parquet views |
 | `germline_filter_stats.json` | Per-source removal counts plus `rescued_hotspot` |
 
 The pre-filter outputs (`atlas.germline_unfiltered.*`) are retained for
@@ -495,7 +496,8 @@ files under `prepared/<STUDY>/`:
   called if present (the denominator for prevalence).
 - `mutations.tsv` — one row per observed somatic variant with sample id and
   optional depth columns.
-- `samples.tsv` — one row per sample with OncoTree code and study name.
+- `samples.tsv` — one row per sample with its patient, OncoTree code and study
+  name.
 
 Coordinates throughout are **GRCh38**. The collation step (`cma collate`) consumes
 these files via an auto-generated `prepared/manifest.json`.
@@ -510,7 +512,8 @@ study's `STUDY_REGISTRY` name. To onboard a study:
    append to. This is not just plumbing: the `StudyPolicy` you must fill in is the list of
    prep-stage decisions every study has to make — whether the atlas-wide depth
    floor applies, whether the coverage design is padded, how several source
-   files for one case are reconciled, which artifact regime runs, and *why*.
+   files for one case are reconciled, where its `patient` ids come from, which
+   artifact regime runs, and *why*.
    Importing the module validates the registry, so an unanswered or
    self-inconsistent decision fails the run immediately rather than producing a
    quietly wrong atlas. "No" is a legitimate answer to most fields, but a few
@@ -528,7 +531,9 @@ ALCHEMIST was modelled partly on REBC and missed it too. The obligations now
 live in one place and are machine-checked, so the two invariants that were
 actually violated — a `panel` coverage design must be padded, and a study with
 depth data must either apply `min_tumor_ad` or argue its exemption — cannot
-regress silently.
+regress silently. `patient_id_source` is required for the same reason: it is
+the decision that makes the patient collapse correct for a study, and an
+unanswered one would count every sample as its own patient.
 
 **Why one module per study.** Onboarding adds two new files and edits no shared
 line, so two studies developed in parallel worktrees merge without conflict.
@@ -557,8 +562,9 @@ candidates for future templating off `STUDY_REGISTRY`.
 | 2 | `start` | 0-based, half-open |
 | 3 | `end` | exclusive |
 
-A sample is considered covered at a variant if any BED interval in the sample's
-study overlaps the variant position. Per-sample coverage dropout (sites where
+A patient is considered covered at a variant if any BED interval of any panel
+their samples were assayed on overlaps the variant position (the union — see
+[Counting unit: the patient](../README.md#counting-unit-the-patient)). Per-sample coverage dropout (sites where
 a specific sample lost coverage) is not currently modelled — if a study has
 material dropout, the format needs an extension.
 
@@ -578,17 +584,31 @@ one CMA study.
 | 6 | `alt_depth` *(optional)* | reads supporting the alt allele |
 | 7 | `total_depth` *(optional)* | total read depth at the position |
 
-Columns 6–7 are passed through to `atlas.per_sample.parquet` and used to compute
-VAF. Use empty fields (not missing columns) when depths are unavailable.
+Columns 6–7 are passed through to `atlas.per_patient.parquet` and used to compute
+VAF (the patient collapse keeps the deepest observation of each variant). Use empty fields (not missing columns) when depths are unavailable.
 
 ### Sample file (TSV with header)
 
 | col | field | notes |
 | --- | --- | --- |
 | 1 | `sample` | must match the `sample` column in `mutations.tsv` and be globally unique across studies |
-| 2 | `oncotree` | OncoTree leaf code (e.g. `LUAD` rather than `NSCLC`) |
-| 3 | `study` | study name (alphanumeric, e.g. `TCGA`, `AACR_genie`) |
+| 2 | `patient` | the patient this sample came from; **required** |
+| 3 | `oncotree` | OncoTree leaf code (e.g. `LUAD` rather than `NSCLC`) |
+| 4 | `study` | study name (alphanumeric, e.g. `TCGA`, `AACR_genie`) |
 
-Sample identifiers must be globally unique — `CoverageIndex` halts on a
-duplicate. If multiple studies could legitimately use the same sample, prefix
-the id with the study name.
+Column order is not significant (the file is read by header), and a `panel`
+column is added by panelled studies.
+
+**The `patient` column is required, even when a study's sample unit is already
+the patient** — repeat the sample id there. Collation counts patients, not
+samples (see [Counting unit: the patient](../README.md#counting-unit-the-patient)):
+all of a patient's samples are unioned, each variant counted once for them, and
+their coverage is the union of their samples' panels. A study that omitted the
+column would have each of its samples counted as a separate patient, so
+`read_samples` refuses to load a file without it. Where the ids come from is
+recorded per study as `patient_id_source` in
+`src/cancer_mutation_atlas/studies/_spec.py`.
+
+Patient identifiers must be globally unique — `CoverageIndex` halts on a
+duplicate patient × OncoTree unit. If multiple studies could legitimately use
+the same identifier, prefix it with the study name.

@@ -163,6 +163,10 @@ rule alchemist_mutations:
         df = df.drop_duplicates(subset=["contig", "start", "ref", "alt", "sample"])
         n_case_dedup = n_before_case_dedup - len(df)
 
+        # Nullable ints, so a column carrying any missing depth still writes
+        # "10" rather than float-formatted "10.0" (which read_mutations rejects).
+        df["alt_depth"] = df["alt_depth"].astype("Int64")
+        df["total_depth"] = df["total_depth"].astype("Int64")
         df = df[["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"]]
         df.to_csv(output.tsv, sep="\t", index=False)
 
@@ -214,6 +218,8 @@ rule alchemist_samples:
         samples = pd.read_csv(input.metadata).drop_duplicates(subset="submitter_id")
         pd.DataFrame({
             "sample": samples["submitter_id"],
+            # One GDC case per patient; the column is required either way.
+            "patient": samples["submitter_id"],
             "oncotree": samples["oncotree_code"],
             "study": "ALCHEMIST",
             "panel": ALCHEMIST_PANEL,

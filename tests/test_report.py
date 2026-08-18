@@ -3,7 +3,7 @@
 from collections import Counter
 from pathlib import Path
 
-from cancer_mutation_atlas.collate import collate, compute_atlas_stats
+from cancer_mutation_atlas.collate import collapse_to_patients, collate, compute_atlas_stats
 from cancer_mutation_atlas.io import (
     read_atlas_stats,
     read_dropout_stats,
@@ -15,26 +15,29 @@ from cancer_mutation_atlas.report import generate_report
 
 
 def _make_stats(with_coverage: bool = True):
-    """Return (dropout_stats, atlas_stats) for a simple two-sample study."""
-    itc = CoverageIndex()
+    """Return (dropout_stats, atlas_stats) for a simple two-patient study."""
+    samples = [Sample("S1", "LUAD", "Study1"), Sample("S2", "LUAD", "Study1")]
     intervals = [Interval("chr1", 0, 1_000_000)] if with_coverage else []
-    itc.add_study(
-        samples=[Sample("S1", "LUAD", "Study1"), Sample("S2", "LUAD", "Study1")],
-        intervals=intervals,
-    )
     mutations = [
         Mutation("chr1", 500_000, "A", "T", "S1"),
         Mutation("chr1", 800_000, "G", "C", "S1"),
         Mutation("chr1", 500_000, "A", "T", "S2"),
     ]
-    rows, _, dropout_stats, sample_rows, sample_coverage = collate(itc, mutations)
-    sample_variant_counts = Counter(r.sample for r in sample_rows)
+    collapsed = collapse_to_patients(samples, mutations, "Study1")
+    itc = CoverageIndex()
+    itc.add_coverage("Study1", intervals)
+    itc.add_patients(collapsed.units)
+
+    rows, _, dropout_stats, patient_rows, patient_coverage = collate(
+        itc, collapsed.mutations, collapse_stats={"Study1": collapsed.stats}
+    )
+    patient_variant_counts = Counter((r.patient, r.oncotree) for r in patient_rows)
     atlas_stats = compute_atlas_stats(
         rows=rows,
-        sample_coverage=sample_coverage,
-        sample_variant_counts=sample_variant_counts,
-        oncotree_sample_counts=dropout_stats.oncotree_sample_counts,
-        samples_below_min_tmb_coverage=dropout_stats.samples_below_min_tmb_coverage,
+        patient_coverage=patient_coverage,
+        patient_variant_counts=patient_variant_counts,
+        oncotree_patient_counts=dropout_stats.oncotree_patient_counts,
+        patients_below_min_tmb_coverage=dropout_stats.patients_below_min_tmb_coverage,
     )
     return dropout_stats, atlas_stats
 
@@ -162,8 +165,12 @@ def test_read_dropout_stats_roundtrip(tmp_path: Path) -> None:
     assert set(loaded.per_study) == set(dropout_stats.per_study)
     s_orig = dropout_stats.per_study["Study1"]
     s_loaded = loaded.per_study["Study1"]
-    assert s_loaded.total_samples == s_orig.total_samples
+    assert s_loaded.total_patients == s_orig.total_patients
     assert s_loaded.covered_unique_variants == s_orig.covered_unique_variants
+    assert (
+        loaded.patient_collapse["Study1"].patients
+        == dropout_stats.patient_collapse["Study1"].patients
+    )
 
 
 def test_read_atlas_stats_roundtrip(tmp_path: Path) -> None:

@@ -58,7 +58,10 @@ tr:hover td{background:#f8fafc}
 # Other keys appear as browser tooltips on summary/data-quality cards.
 _D: dict[str, str] = {
     # --- Summary cards -------------------------------------------------------
-    "samples": "Total registered samples across all studies.",
+    "patients": (
+        "Total patient units across all studies, after the sample \u2192 patient collapse. "
+        "A unit is one patient's tumours of one OncoTree type."
+    ),
     "studies": "Number of input studies.",
     "covered_variants": (
         "Unique variants where at least one carrier's panel covers that position. "
@@ -86,33 +89,33 @@ _D: dict[str, str] = {
     ),
     "dq_mismatch": (
         "Variants discarded because the carriers found in the mutation file did not "
-        "overlap any sample with panel coverage at that position."
+        "overlap any patient with panel coverage at that position."
     ),
     "dq_low_tmb_coverage": (
-        "Samples excluded from TMB statistics because their panel covers fewer than "
+        "Patients excluded from TMB statistics because their coverage is under "
         "100 kb — too small for a reliable mutations-per-Mb estimate."
     ),
     # --- Attrition table columns ---------------------------------------------
     "col_registered": (
-        "Samples retained for counting (valid OncoTree code). Excludes samples "
+        "Patient units retained for counting (valid OncoTree code). Excludes samples "
         "dropped for a blank/unrecognized code — see the next column."
     ),
     "col_missing_oncotree": (
         "Samples excluded from counting because their OncoTree code is blank or "
         "not in the MSK taxonomy (shown in addition to Registered, not a subset)."
     ),
-    "col_no_mutations": "Registered samples that appear in no mutation file.",
+    "col_no_mutations": "Registered patients that appear in no mutation file.",
     "col_all_uncovered": (
-        "Samples that have mutations, but none fall within their panel's coverage region."
+        "Patients that have mutations, but none fall within their coverage region."
     ),
-    "col_covered_mutation": "Samples contributing at least one variant to the atlas.",
+    "col_covered_mutation": "Patients contributing at least one variant to the atlas.",
     "col_excl_tmb": (
-        "Samples excluded from TMB calculations because their panel covers < 100 kb."
+        "Patients excluded from TMB calculations because their coverage is < 100 kb."
     ),
     # --- Studies table columns -----------------------------------------------
     "col_pct_covered": (
-        "Fraction of samples that carry at least one variant within their "
-        "panel's coverage region."
+        "Fraction of patients that carry at least one variant within their "
+        "coverage region."
     ),
     "col_cvg_mb": "Total panel interval size in megabases.",
     "col_covered_variants": "Unique covered variants observed in this study.",
@@ -120,12 +123,12 @@ _D: dict[str, str] = {
         "Transition/transversion ratio for SNPs. "
         "Values around 2 are typical for somatic mutations."
     ),
-    "col_median_tmb": "Median tumor mutational burden across samples (mutations per megabase).",
+    "col_median_tmb": "Median tumor mutational burden across patients (mutations per megabase).",
     # --- Panel breakdown columns ---------------------------------------------
     "col_panel_cvg_mb": "Panel interval size in megabases.",
-    "col_panel_tmb": "Median TMB for samples sequenced on this panel.",
+    "col_panel_tmb": "Median TMB for patients sequenced on this panel.",
     "col_panel_excl_tmb": (
-        "Samples on this panel excluded from TMB due to < 100 kb coverage."
+        "Patients on this panel excluded from TMB due to < 100 kb coverage."
     ),
     # --- Panel details / liftover columns ------------------------------------
     "col_lo_before": "Panel size in source (hg19) coordinates before liftover, in megabases.",
@@ -134,15 +137,15 @@ _D: dict[str, str] = {
     "col_lo_pct": "Percentage of panel base pairs lost during liftover; values ≥ 5% are highlighted.",
     # --- Section subtitles ---------------------------------------------------
     "sec_summary": (
-        '"Covered" means the variant position falls within a sample\'s panel. '
+        '"Covered" means the variant position falls within a patient\'s coverage. '
         "Hover over any card for details."
     ),
     "sec_data_quality": (
-        "Counts of samples and mutations excluded at each stage of collation. "
+        "Counts of patients and mutations excluded at each stage of collation. "
         "Red values indicate non-trivial dropout worth investigating."
     ),
     "sec_studies": (
-        "Per-study overview. Coverage for multi-panel studies is the sample-weighted mean panel size (marked avg). "
+        "Per-study overview. Coverage for multi-panel studies is the patient-weighted mean panel size (marked avg). "
         "Full per-panel details including liftover statistics are in the Panels section."
     ),
     "sec_variant_types": (
@@ -150,7 +153,7 @@ _D: dict[str, str] = {
         "SNPs are further divided into transitions (Ti) and transversions (Tv)."
     ),
     "sec_oncotree": (
-        "Sample counts by OncoTree cancer type. "
+        "Patient counts by OncoTree cancer type. "
         "OncoTree codes are supplied in each study's samples file."
     ),
     "sec_top_variants": (
@@ -159,14 +162,14 @@ _D: dict[str, str] = {
         "Right: independently ranked by raw carrier count."
     ),
     "sec_top_by_type": (
-        "Top variants per OncoTree cancer type (> 50 samples), ordered by sample count. "
+        "Top variants per OncoTree cancer type (> 50 patients), ordered by patient count. "
         "Left chart: ranked by frequency (Wilson score). "
         "Right chart: independently ranked by raw carrier count. "
         "Use the dropdown to switch cancer types."
     ),
     "sec_tmb": (
         "Distribution of somatic mutation rate per megabase of panel coverage. "
-        "Samples with < 100 kb coverage are excluded."
+        "Patients with < 100 kb coverage are excluded."
     ),
     "sec_panels": (
         "Per-panel coverage, TMB, and (where available) liftover statistics. "
@@ -181,6 +184,31 @@ _D: dict[str, str] = {
     ),
     "sec_prep_detail": (
         "Detailed breakdown of dropped mutation records and samples at each study's prep stage."
+    ),
+    "sec_collapse": (
+        "The sample \u2192 patient collapse, per study. Prevalence is a per-patient "
+        "quantity, so a patient's samples are unioned and each variant counted once. "
+        "Patients carrying more than one OncoTree code become one unit per code."
+    ),
+    "col_cl_samples": "Samples entering the collapse (those with a valid OncoTree code).",
+    "col_cl_patients": "Distinct patients among them.",
+    "col_cl_units": "Counting units emitted: patients, plus one extra per additional OncoTree code.",
+    "col_cl_multi_sample": (
+        "Patients contributing more than one sample \u2014 the repeat sampling this "
+        "collapse removes from both numerator and denominator."
+    ),
+    "col_cl_multi_onco": (
+        "Patients whose samples carry more than one OncoTree code, and the units they "
+        "produce. These are the patients affected by the patient \u00d7 OncoTree unit "
+        "choice; --exclude-multi-oncotree-patients drops them instead."
+    ),
+    "col_cl_multi_panel": (
+        "Units whose samples span more than one panel. Their coverage is the union of "
+        "those panels."
+    ),
+    "col_cl_collapsed": (
+        "Mutation records dropped because the same patient unit already carried that "
+        "variant from another sample."
     ),
     # --- Terminology ---------------------------------------------------------
     "sec_terminology": (
@@ -246,7 +274,7 @@ def _top_variants_figure(entries: list[TopVariantEntry], title: str) -> go.Figur
     xs = [e.fraction for e in ordered]
     err_minus, err_plus = [], []
     for e in ordered:
-        lo, hi = _wilson_ci(e.carrier_count, e.covered_samples)
+        lo, hi = _wilson_ci(e.carrier_count, e.covered_patients)
         err_minus.append(e.fraction - lo)
         err_plus.append(hi - e.fraction)
 
@@ -266,12 +294,12 @@ def _top_variants_figure(entries: list[TopVariantEntry], title: str) -> go.Figur
             "Carriers: %{customdata[0]:,} / %{customdata[1]:,} covered"
             "<extra></extra>"
         ),
-        customdata=[[e.carrier_count, e.covered_samples] for e in ordered],
+        customdata=[[e.carrier_count, e.covered_patients] for e in ordered],
     ))
     fig.update_layout(
         **_base_layout(
             title={"text": title, "font": {"size": 13}},
-            xaxis_title="Fraction of samples with coverage at this site",
+            xaxis_title="Fraction of patients with coverage at this site",
             xaxis={"range": [0, None], "showgrid": True, "gridcolor": _GRID},
             yaxis={"showgrid": False},
             width=580,
@@ -296,10 +324,10 @@ def _top_variants_count_figure(entries: list[TopVariantEntry], title: str) -> go
         hovertemplate=(
             "<b>%{y}</b><br>"
             "Carriers: %{x:,}<br>"
-            "Covered samples: %{customdata:,}"
+            "Covered patients: %{customdata:,}"
             "<extra></extra>"
         ),
-        customdata=[e.covered_samples for e in ordered],
+        customdata=[e.covered_patients for e in ordered],
     ))
     fig.update_layout(
         **_base_layout(
@@ -401,8 +429,8 @@ def _data_quality_section(
         + _card(f"{dropout_stats.uncovered_unique_variants:,}", "Variants — outside all panels", "dq_no_coverage")
         + _card(f"{dropout_stats.uncovered_carrier_mismatch:,}", "Variants — carrier/coverage mismatch", "dq_mismatch")
         + _card(
-            f"{sum(dropout_stats.samples_below_min_tmb_coverage.values()):,}",
-            "Samples excluded from TMB (low coverage)",
+            f"{sum(dropout_stats.patients_below_min_tmb_coverage.values()):,}",
+            "Patients excluded from TMB (low coverage)",
             "dq_low_tmb_coverage",
         )
         + "</div>"
@@ -412,24 +440,24 @@ def _data_quality_section(
     rows = ""
     for name, s in sorted(dropout_stats.per_study.items()):
         missing_onco = dropout_stats.samples_missing_oncotree.get(name, 0)
-        below_tmb = dropout_stats.samples_below_min_tmb_coverage.get(name, 0)
-        no_mutation = s.total_samples - s.samples_with_any_mutation
-        has_mut_uncovered = s.samples_with_any_mutation - s.samples_with_covered_mutation
+        below_tmb = dropout_stats.patients_below_min_tmb_coverage.get(name, 0)
+        no_mutation = s.total_patients - s.patients_with_any_mutation
+        has_mut_uncovered = s.patients_with_any_mutation - s.patients_with_covered_mutation
 
         def _warn(n: int) -> str:
             return "—" if not n else f'<b style="color:#dc2626">{n:,}</b>'
 
         rows += (
             f"<tr><td>{name}</td>"
-            f"<td>{s.total_samples:,}</td>"
+            f"<td>{s.total_patients:,}</td>"
             f"<td>{_warn(missing_onco)}</td>"
             f"<td>{no_mutation:,}</td>"
             f"<td>{has_mut_uncovered:,}</td>"
-            f"<td>{s.samples_with_covered_mutation:,}</td>"
+            f"<td>{s.patients_with_covered_mutation:,}</td>"
             f"<td>{_warn(below_tmb)}</td></tr>\n"
         )
     table = (
-        "<h3>Sample attrition by study</h3>"
+        "<h3>Patient attrition by study</h3>"
         "<table><thead><tr>"
         + _th("Study")
         + _th("Registered", "col_registered")
@@ -446,7 +474,7 @@ def _data_quality_section(
 
 
 def _studies_table(dropout_stats: CollateDropoutStats, atlas_stats: AtlasStats) -> str:
-    """Per-study table merging sample/coverage info from dropout and variant/TMB from atlas."""
+    """Per-study table merging patient/coverage info from dropout and variant/TMB from atlas."""
     all_studies = sorted(set(dropout_stats.per_study) | set(atlas_stats.per_study))
     rows = ""
     for name in all_studies:
@@ -455,23 +483,23 @@ def _studies_table(dropout_stats: CollateDropoutStats, atlas_stats: AtlasStats) 
 
         # Coverage display — from dropout (panel layout doesn't change with filtering)
         if ds is not None and ds.panels:
-            total_panel_samples = sum(p.n_samples for p in ds.panels.values())
+            total_panel_patients = sum(p.n_patients for p in ds.panels.values())
             avg_mb = (
-                sum(p.coverage_bp * p.n_samples for p in ds.panels.values())
-                / total_panel_samples
+                sum(p.coverage_bp * p.n_patients for p in ds.panels.values())
+                / total_panel_patients
                 / 1e6
-            ) if total_panel_samples else 0.0
+            ) if total_panel_patients else 0.0
             cvg_mb = f'{avg_mb:.1f} <span class="na">(avg)</span>'
         elif ds is not None:
             cvg_mb = f"{ds.coverage_bp / 1e6:.1f}"
         else:
             cvg_mb = _NA
 
-        total_samples = ds.total_samples if ds else 0
-        samples_with_covered = ds.samples_with_covered_mutation if ds else 0
+        total_patients = ds.total_patients if ds else 0
+        patients_with_covered = ds.patients_with_covered_mutation if ds else 0
         pct = (
-            f"{100 * samples_with_covered / total_samples:.1f}%"
-            if total_samples else _NA
+            f"{100 * patients_with_covered / total_patients:.1f}%"
+            if total_patients else _NA
         )
 
         # Variant stats from atlas (post-filter)
@@ -492,14 +520,14 @@ def _studies_table(dropout_stats: CollateDropoutStats, atlas_stats: AtlasStats) 
             else _NA
         )
         rows += (
-            f"<tr><td>{name}</td><td>{total_samples:,}</td><td>{pct}</td>"
+            f"<tr><td>{name}</td><td>{total_patients:,}</td><td>{pct}</td>"
             f"<td>{cvg_mb}</td><td>{covered_variants:,}</td>"
             f"<td>{titv}</td><td>{tmb_med}</td><td>{bad_reads}</td></tr>\n"
         )
     return (
         "<table><thead><tr>"
         + _th("Study")
-        + _th("Samples", "samples")
+        + _th("Patients", "patients")
         + _th("% w/ covered mut.", "col_pct_covered")
         + _th("Coverage (Mb)", "col_cvg_mb")
         + _th("Covered variants", "col_covered_variants")
@@ -541,8 +569,8 @@ def _panels_liftover_table(
             tmb_per_mb = atlas_panel.tmb_per_mb if atlas_panel is not None else None
             tmb_med = f"{tmb_per_mb.median:.2f}" if tmb_per_mb is not None else _NA
             below = (
-                f'<b style="color:#dc2626">{p.samples_below_min_tmb_coverage:,}</b>'
-                if p.samples_below_min_tmb_coverage
+                f'<b style="color:#dc2626">{p.patients_below_min_tmb_coverage:,}</b>'
+                if p.patients_below_min_tmb_coverage
                 else "—"
             )
             lo = study_lo.get(panel_name)
@@ -565,7 +593,7 @@ def _panels_liftover_table(
                 lo_cells = ""
             rows += (
                 f"<tr><td>{study_name}</td><td>{panel_name}</td>"
-                f"<td>{p.n_samples:,}</td><td>{p.coverage_bp / 1e6:.2f}</td>"
+                f"<td>{p.n_patients:,}</td><td>{p.coverage_bp / 1e6:.2f}</td>"
                 f"<td>{tmb_med}</td><td>{below}</td>"
                 + lo_cells + "</tr>\n"
             )
@@ -589,7 +617,7 @@ def _panels_liftover_table(
 
     header = (
         _th("Study") + _th("Panel")
-        + _th("Samples", "samples")
+        + _th("Patients", "patients")
         + _th("Coverage (Mb)", "col_panel_cvg_mb")
         + _th("Median TMB", "col_panel_tmb")
         + _th("Excl. from TMB", "col_panel_excl_tmb")
@@ -658,7 +686,8 @@ _TERMINOLOGY_HTML = """
   <dd style="margin:0;color:#475569">
     One row in a study's mutations file — a (variant × sample) pair.
     The same genomic site may appear as multiple records if observed in multiple samples.
-    Used in prep-stage counts before collation deduplicates across samples.
+    Used in prep-stage counts before the patient collapse deduplicates across a
+    patient's samples.
   </dd>
   <dt style="font-weight:600;color:#1e293b">Unique variant</dt>
   <dd style="margin:0;color:#475569">
@@ -667,13 +696,21 @@ _TERMINOLOGY_HTML = """
   </dd>
   <dt style="font-weight:600;color:#1e293b">Sample</dt>
   <dd style="margin:0;color:#475569">
-    A single tumor specimen.  A sample is "registered" when it appears in a study's
-    samples file; "covered" when at least one of its variants falls within its panel.
+    A single tumor specimen, as delivered by a study.  Samples are what the prep stages
+    count; collation collapses them onto patients before anything is counted.
+  </dd>
+  <dt style="font-weight:600;color:#1e293b">Patient (unit)</dt>
+  <dd style="margin:0;color:#475569">
+    The atlas's unit of counting: one patient's tumours of one OncoTree type.  All of a
+    patient's samples are unioned, so each variant is counted once per patient, and the
+    patient enters each denominator once.  A patient whose samples carry two OncoTree
+    codes becomes two units \u2014 see the Patient Collapse section.
   </dd>
   <dt style="font-weight:600;color:#1e293b">Covered</dt>
   <dd style="margin:0;color:#475569">
-    A variant is covered when its genomic position falls within the sequencing panel of
-    at least one carrier sample.  Uncovered variants are excluded from the atlas.
+    A variant is covered when its genomic position falls within the coverage of at least
+    one carrier patient (the union of that patient's panels).  Uncovered variants are
+    excluded from the atlas.
   </dd>
 </dl>
 """
@@ -757,6 +794,53 @@ def _attrition_table(
     )
 
 
+def _patient_collapse_table(dropout_stats: CollateDropoutStats) -> str:
+    """Per-study sample → patient-unit collapse, including the multi-diagnosis flag."""
+    rows = ""
+    for name, c in sorted(dropout_stats.patient_collapse.items()):
+        def _plain(n: int) -> str:
+            return "—" if not n else f"{n:,}"
+
+        # Repeat sampling and multi-panel patients are handled by the collapse,
+        # so they are reported plainly.  A patient with two OncoTree codes is
+        # the case still open to judgement, so it is highlighted.
+        multi_onco = (
+            f'<b style="color:#dc2626">{c.multi_oncotree_patients:,}</b> '
+            f'<span class="na">({c.units_from_multi_oncotree_patients:,} units)</span>'
+            if c.multi_oncotree_patients
+            else "—"
+        )
+        excluded = (
+            f'<br><b style="color:#dc2626">{c.excluded_multi_oncotree_patients:,} excluded</b>'
+            if c.excluded_multi_oncotree_patients
+            else ""
+        )
+        rows += (
+            f"<tr><td>{name}</td>"
+            f"<td>{c.input_samples:,}</td>"
+            f"<td>{c.patients:,}</td>"
+            f"<td>{c.patient_units:,}</td>"
+            f"<td>{_plain(c.multi_sample_patients)}</td>"
+            f"<td>{multi_onco}{excluded}</td>"
+            f"<td>{_plain(c.multi_panel_units)}</td>"
+            f"<td>{c.collapsed_mutation_records:,}</td></tr>\n"
+        )
+    if not rows:
+        return "<p class='na'>No collapse statistics recorded.</p>"
+    return (
+        "<table><thead><tr>"
+        + _th("Study")
+        + _th("Samples in", "col_cl_samples")
+        + _th("Patients", "col_cl_patients")
+        + _th("Units out", "col_cl_units")
+        + _th("Multi-sample patients", "col_cl_multi_sample")
+        + _th("Multi-OncoTree patients", "col_cl_multi_onco")
+        + _th("Multi-panel units", "col_cl_multi_panel")
+        + _th("Records collapsed", "col_cl_collapsed")
+        + f"</tr></thead><tbody>{rows}</tbody></table>"
+    )
+
+
 def _prep_detail_section(prep_stats: list[StudyPrepStats]) -> str:
     parts = []
     for ps in prep_stats:
@@ -831,13 +915,13 @@ def generate_report(
     prep_stats: list[StudyPrepStats] | None = None,
 ) -> None:
     """Write a self-contained HTML QC report to output_path."""
-    total_samples = sum(s.total_samples for s in dropout_stats.per_study.values())
+    total_patients = sum(s.total_patients for s in dropout_stats.per_study.values())
     total_mb = sum(s.coverage_bp for s in dropout_stats.per_study.values()) / 1e6
 
     # Summary cards — sample/coverage counts from dropout, variant count from atlas
     cards = (
         '<div class="cards">'
-        + _card(f"{total_samples:,}", "Samples", "samples")
+        + _card(f"{total_patients:,}", "Patients", "patients")
         + _card(str(len(dropout_stats.per_study)), "Studies", "studies")
         + _card(f"{atlas_stats.covered_unique_variants:,}", "Covered variants", "covered_variants")
         + _card(f"{dropout_stats.uncovered_unique_variants:,}", "Variants outside panel", "uncovered_variants")
@@ -882,21 +966,21 @@ def generate_report(
 
     # Oncotree distribution — sample counts (same in both, use atlas for consistency)
     top_onco = sorted(
-        atlas_stats.oncotree_sample_counts,
-        key=lambda t: atlas_stats.oncotree_sample_counts[t],
+        atlas_stats.oncotree_patient_counts,
+        key=lambda t: atlas_stats.oncotree_patient_counts[t],
         reverse=True,
     )[:25]
     fig_onco = go.Figure(go.Bar(
         y=top_onco[::-1],
-        x=[atlas_stats.oncotree_sample_counts[t] for t in top_onco[::-1]],
+        x=[atlas_stats.oncotree_patient_counts[t] for t in top_onco[::-1]],
         orientation="h",
         marker_color=_BLUE,
         hovertemplate="%{y}: %{x:,}<extra></extra>",
     ))
     fig_onco.update_layout(
         **_base_layout(
-            title="Samples by Oncotree Type (top 25)",
-            xaxis_title="Samples",
+            title="Patients by Oncotree Type (top 25)",
+            xaxis_title="Patients",
             height=max(400, 22 * len(top_onco) + 100),
             margin={"l": 130, "r": 40, "t": 50, "b": 60},
         )
@@ -992,6 +1076,11 @@ function cmaShowCt(val) {
         nav_items.append(("panels", "Panels"))
     if germline_filter_stats is not None:
         nav_items.append(("germline-filter", "Germline Filter"))
+    if dropout_stats.patient_collapse:
+        nav_items.insert(
+            nav_items.index(("data-quality", "Data Quality")) + 1,
+            ("patient-collapse", "Patient Collapse"),
+        )
     if prep_stats:
         nav_items.append(("prep-detail", "Prep Detail"))
     nav_html = "".join(f'<a href="#{aid}">{label}</a>' for aid, label in nav_items)
@@ -1019,6 +1108,16 @@ function cmaShowCt(val) {
             "Data Quality",
             _data_quality_section(dropout_stats, ref_validation_stats),
             "sec_data_quality",
+        )
+        + (
+            _sec(
+                "patient-collapse",
+                "Patient Collapse",
+                _patient_collapse_table(dropout_stats),
+                "sec_collapse",
+            )
+            if dropout_stats.patient_collapse
+            else ""
         )
         + _sec("studies", "Studies", studies_body, "sec_studies")
         + _sec("variant-types", "Variant Types", vtype_body, "sec_variant_types")

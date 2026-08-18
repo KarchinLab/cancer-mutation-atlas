@@ -1,6 +1,13 @@
 #!/usr/bin/env python3
 """Step-0 feasibility diagnostics for the CMA-66 duplicate-patient audit.
 
+NOTE (CMA-44, 2026-08-18).  The per-sample checks here read
+atlas.per_sample.parquet, which collation no longer writes: it emits
+atlas.per_patient.parquet, keyed by patient rather than sample.  Left as the
+record of what was run for CMA-66; re-running the per-sample checks needs them
+reworked against per-patient tables (the panel/coverage checks, which read
+prepared/<STUDY>/ inputs, are unaffected).
+
 Cheap go/no-go numbers, collected before any detector is written.  See
 notes/2026-08-07-duplicate-patient-detection-plan.md for the design this
 supports.  Five checks, any of which can kill or reshape the approach:

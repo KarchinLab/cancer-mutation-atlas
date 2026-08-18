@@ -20,6 +20,7 @@ SPEC = StudySpec(
         coverage_type="panel",
         coverage_padding=True,
         aliquot_policy="single",
+        patient_id_source="GDC case submitter_id (one case per patient)",
         artifact_filter="none",
         source_qc_filter="gdc_filter_flags",
         rationale=(

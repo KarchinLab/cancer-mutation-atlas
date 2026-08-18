@@ -1,4 +1,4 @@
-sample	oncotree	study
-SA001	LUAD	StudyA
-SA002	LUAD	StudyA
-SA003	COAD	StudyA
+sample	patient	oncotree	study
+SA001	SA001	LUAD	StudyA
+SA002	SA002	LUAD	StudyA
+SA003	SA003	COAD	StudyA

@@ -193,6 +193,8 @@ rule rebc_samples:
         samples = df.drop_duplicates(subset="submitter_id")
         pd.DataFrame({
             "sample": samples["submitter_id"],
+            # One GDC case per patient; the column is required either way.
+            "patient": samples["submitter_id"],
             "oncotree": samples["oncotree_code"],
             "study": "REBC",
         }).to_csv(output[0], sep="\t", index=False)

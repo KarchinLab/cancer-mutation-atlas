@@ -21,11 +21,12 @@ from cancer_mutation_atlas.model import (
     OutputRow,
     PanelLiftoverStats,
     PanelStats,
+    PatientCollapseStats,
+    PatientCoverageRecord,
+    PatientRow,
+    PatientVariantDistribution,
     RefValidationStats,
     Sample,
-    SampleCoverageRecord,
-    SampleRow,
-    SampleVariantDistribution,
     StudyPrepStats,
     StudyStats,
     TmbDistribution,
@@ -86,6 +87,11 @@ def read_mutations(path: Path) -> list[Mutation]:
 def read_samples(path: Path, panel_col: str | None = None) -> list[Sample]:
     """Read a samples TSV file with header.
 
+    The ``patient`` column is required.  Collation counts patients, not samples,
+    so a study that omitted it would have each of its samples counted as a
+    separate patient — a silent inflation of both numerator and denominator.
+    Studies whose sample unit is already the patient repeat the sample id there.
+
     Args:
         path: Path to the samples TSV file.
         panel_col: Optional column name containing a panel identifier.
@@ -93,14 +99,27 @@ def read_samples(path: Path, panel_col: str | None = None) -> list[Sample]:
     samples: list[Sample] = []
     with open(path, newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
+        fields = reader.fieldnames or []
+        if "patient" not in fields:
+            raise ValueError(
+                f"{path}: samples file has no 'patient' column (found: "
+                f"{', '.join(fields)}).  Every study must state which patient each "
+                "sample belongs to; repeat the sample id when they are the same."
+            )
         for row in reader:
             panel = row[panel_col] if panel_col is not None else None
+            patient = (row["patient"] or "").strip()
+            if not patient:
+                raise ValueError(
+                    f"{path}: sample {row['sample']!r} has a blank patient identifier"
+                )
             samples.append(
                 Sample(
                     sample_id=row["sample"],
                     oncotree=row["oncotree"],
                     study=row["study"],
                     panel=panel,
+                    patient=patient,
                 )
             )
     return samples
@@ -149,10 +168,10 @@ OUTPUT_HEADER = [
     "alt",
     "oncotree_types",
     "oncotree_variant_counts",
-    "oncotree_sample_counts",
+    "oncotree_patient_counts",
     "studies",
     "study_variant_counts",
-    "study_sample_counts",
+    "study_patient_counts",
 ]
 
 
@@ -169,10 +188,10 @@ def read_output(path: Path) -> list[OutputRow]:
                 alt=row["alt"],
                 oncotree_types=row["oncotree_types"].split(",") if row["oncotree_types"] else [],
                 oncotree_variant_counts=[int(x) for x in row["oncotree_variant_counts"].split(",") if x],
-                oncotree_sample_counts=[int(x) for x in row["oncotree_sample_counts"].split(",") if x],
+                oncotree_patient_counts=[int(x) for x in row["oncotree_patient_counts"].split(",") if x],
                 studies=row["studies"].split(",") if row["studies"] else [],
                 study_variant_counts=[int(x) for x in row["study_variant_counts"].split(",") if x],
-                study_sample_counts=[int(x) for x in row["study_sample_counts"].split(",") if x],
+                study_patient_counts=[int(x) for x in row["study_patient_counts"].split(",") if x],
             ))
     return rows
 
@@ -273,18 +292,18 @@ def _tmb_from_dict(d: dict | None) -> TmbDistribution | None:
 
 def _panel_stats_from_dict(d: dict) -> PanelStats:
     return PanelStats(
-        n_samples=d["n_samples"],
+        n_patients=d["n_patients"],
         coverage_bp=d["coverage_bp"],
         tmb_per_mb=_tmb_from_dict(d.get("tmb_per_mb")),
-        samples_below_min_tmb_coverage=d.get("samples_below_min_tmb_coverage", 0),
+        patients_below_min_tmb_coverage=d.get("patients_below_min_tmb_coverage", 0),
     )
 
 
 def _study_stats_from_dict(d: dict) -> StudyStats:
     return StudyStats(
-        total_samples=d["total_samples"],
-        samples_with_any_mutation=d["samples_with_any_mutation"],
-        samples_with_covered_mutation=d["samples_with_covered_mutation"],
+        total_patients=d["total_patients"],
+        patients_with_any_mutation=d["patients_with_any_mutation"],
+        patients_with_covered_mutation=d["patients_with_covered_mutation"],
         total_mutation_records=d["total_mutation_records"],
         unique_variants=d["unique_variants"],
         covered_unique_variants=d["covered_unique_variants"],
@@ -304,27 +323,30 @@ def read_dropout_stats(path: Path) -> CollateDropoutStats:
         unknown_samples_in_mutations=d["unknown_samples_in_mutations"],
         unknown_mutation_records=d.get("unknown_mutation_records", 0),
         samples_missing_oncotree=d.get("samples_missing_oncotree", {}),
-        samples_below_min_tmb_coverage=d.get("samples_below_min_tmb_coverage", {}),
+        patients_below_min_tmb_coverage=d.get("patients_below_min_tmb_coverage", {}),
         total_unique_variants=d["total_unique_variants"],
         covered_unique_variants=d["covered_unique_variants"],
         uncovered_unique_variants=d["uncovered_unique_variants"],
         uncovered_carrier_mismatch=d.get("uncovered_carrier_mismatch", 0),
-        oncotree_sample_counts=d["oncotree_sample_counts"],
+        oncotree_patient_counts=d["oncotree_patient_counts"],
+        patient_collapse={
+            k: PatientCollapseStats(**v) for k, v in d.get("patient_collapse", {}).items()
+        },
     )
 
 
-def write_sample_coverage(path: Path, records: list[SampleCoverageRecord]) -> None:
-    """Write sample coverage records as a JSON file."""
+def write_patient_coverage(path: Path, records: list[PatientCoverageRecord]) -> None:
+    """Write per-patient-unit coverage records as a JSON file."""
     with open(path, "w") as f:
         json.dump([dataclasses.asdict(r) for r in records], f, indent=2)
         f.write("\n")
 
 
-def read_sample_coverage(path: Path) -> list[SampleCoverageRecord]:
-    """Read sample coverage records from a JSON file written by write_sample_coverage()."""
+def read_patient_coverage(path: Path) -> list[PatientCoverageRecord]:
+    """Read patient coverage records written by write_patient_coverage()."""
     with open(path) as f:
         data = json.load(f)
-    return [SampleCoverageRecord(**r) for r in data]
+    return [PatientCoverageRecord(**r) for r in data]
 
 
 def write_atlas_stats(path: Path, stats: AtlasStats) -> None:
@@ -340,10 +362,10 @@ def read_atlas_stats(path: Path) -> AtlasStats:
         d = json.load(f)
     return AtlasStats(
         per_study={k: _study_stats_from_dict(v) for k, v in d["per_study"].items()},
-        oncotree_sample_counts=d["oncotree_sample_counts"],
+        oncotree_patient_counts=d["oncotree_patient_counts"],
         oncotree_covered_variant_counts=d["oncotree_covered_variant_counts"],
         variant_types=VariantTypeStats(**d["variant_types"]),
-        covered_variants_per_sample=SampleVariantDistribution(**d["covered_variants_per_sample"]),
+        covered_variants_per_patient=PatientVariantDistribution(**d["covered_variants_per_patient"]),
         top_variants=[TopVariantEntry(**e) for e in d["top_variants"]],
         top_variants_count=[TopVariantEntry(**e) for e in d.get("top_variants_count", [])],
         top_variants_by_oncotree={
@@ -356,7 +378,7 @@ def read_atlas_stats(path: Path) -> AtlasStats:
         },
         total_unique_variants=d["total_unique_variants"],
         covered_unique_variants=d["covered_unique_variants"],
-        samples_below_min_tmb_coverage=d.get("samples_below_min_tmb_coverage", {}),
+        patients_below_min_tmb_coverage=d.get("patients_below_min_tmb_coverage", {}),
     )
 
 
@@ -374,10 +396,10 @@ def write_output(path: Path, rows: list[OutputRow]) -> None:
                     row.alt,
                     ",".join(row.oncotree_types),
                     ",".join(str(c) for c in row.oncotree_variant_counts),
-                    ",".join(str(c) for c in row.oncotree_sample_counts),
+                    ",".join(str(c) for c in row.oncotree_patient_counts),
                     ",".join(row.studies),
                     ",".join(str(c) for c in row.study_variant_counts),
-                    ",".join(str(c) for c in row.study_sample_counts),
+                    ",".join(str(c) for c in row.study_patient_counts),
                 ]
             )
 
@@ -389,7 +411,7 @@ _ONCOTREE_SCHEMA = pa.schema([
     pa.field("alt", pa.string()),
     pa.field("oncotree_type", pa.string()),
     pa.field("variant_count", pa.int32()),
-    pa.field("sample_count", pa.int32()),
+    pa.field("patient_count", pa.int32()),
     pa.field("frequency", pa.float32()),
 ])
 
@@ -400,16 +422,16 @@ _STUDY_SCHEMA = pa.schema([
     pa.field("alt", pa.string()),
     pa.field("study", pa.string()),
     pa.field("variant_count", pa.int32()),
-    pa.field("sample_count", pa.int32()),
+    pa.field("patient_count", pa.int32()),
     pa.field("frequency", pa.float32()),
 ])
 
-_SAMPLE_SCHEMA = pa.schema([
+_PATIENT_SCHEMA = pa.schema([
     pa.field("contig", pa.string()),
     pa.field("start", pa.int32()),
     pa.field("ref", pa.string()),
     pa.field("alt", pa.string()),
-    pa.field("sample", pa.string()),
+    pa.field("patient", pa.string()),
     pa.field("oncotree", pa.string()),
     pa.field("study", pa.string()),
     pa.field("alt_depth", pa.int32()),
@@ -419,10 +441,10 @@ _SAMPLE_SCHEMA = pa.schema([
 
 
 def write_parquet_oncotree(path: Path, rows: list[OutputRow]) -> None:
-    """Write oncotree-partitioned variant counts as parquet (one row per variant+oncotree_type)."""
+    """Write oncotree-partitioned patient counts as parquet (one row per variant+oncotree_type)."""
     contigs, starts, refs, alts, types, vcounts, scounts, freqs = [], [], [], [], [], [], [], []
     for row in rows:
-        for otype, vc, sc in zip(row.oncotree_types, row.oncotree_variant_counts, row.oncotree_sample_counts):
+        for otype, vc, sc in zip(row.oncotree_types, row.oncotree_variant_counts, row.oncotree_patient_counts):
             contigs.append(row.contig)
             starts.append(row.start)
             refs.append(row.ref)
@@ -433,17 +455,17 @@ def write_parquet_oncotree(path: Path, rows: list[OutputRow]) -> None:
             freqs.append(vc / sc if sc > 0 else None)
     table = pa.table({
         "contig": contigs, "start": starts, "ref": refs, "alt": alts,
-        "oncotree_type": types, "variant_count": vcounts, "sample_count": scounts,
+        "oncotree_type": types, "variant_count": vcounts, "patient_count": scounts,
         "frequency": freqs,
     }, schema=_ONCOTREE_SCHEMA)
     pq.write_table(table, path, compression="snappy")
 
 
 def write_parquet_study(path: Path, rows: list[OutputRow]) -> None:
-    """Write study-partitioned variant counts as parquet (one row per variant+study)."""
+    """Write study-partitioned patient counts as parquet (one row per variant+study)."""
     contigs, starts, refs, alts, studies, vcounts, scounts, freqs = [], [], [], [], [], [], [], []
     for row in rows:
-        for study, vc, sc in zip(row.studies, row.study_variant_counts, row.study_sample_counts):
+        for study, vc, sc in zip(row.studies, row.study_variant_counts, row.study_patient_counts):
             contigs.append(row.contig)
             starts.append(row.start)
             refs.append(row.ref)
@@ -454,18 +476,18 @@ def write_parquet_study(path: Path, rows: list[OutputRow]) -> None:
             freqs.append(vc / sc if sc > 0 else None)
     table = pa.table({
         "contig": contigs, "start": starts, "ref": refs, "alt": alts,
-        "study": studies, "variant_count": vcounts, "sample_count": scounts,
+        "study": studies, "variant_count": vcounts, "patient_count": scounts,
         "frequency": freqs,
     }, schema=_STUDY_SCHEMA)
     pq.write_table(table, path, compression="snappy")
 
 
-def filter_parquet_per_sample(
+def filter_parquet_per_patient(
     input_path: Path,
     output_path: Path,
     retained_keys: set[tuple[str, int, str, str]],
 ) -> int:
-    """Read an unfiltered per-sample parquet, keep only retained variant keys, and write."""
+    """Read an unfiltered per-patient parquet, keep only retained variant keys, and write."""
     table = pq.read_table(input_path)
     contigs = table.column("contig").to_pylist()
     starts = table.column("start").to_pylist()
@@ -480,20 +502,20 @@ def filter_parquet_per_sample(
     return len(filtered)
 
 
-def write_parquet_per_sample(path: Path, rows: list[SampleRow]) -> None:
-    """Write per-sample variant observations as parquet."""
+def write_parquet_per_patient(path: Path, rows: list[PatientRow]) -> None:
+    """Write per-patient-unit variant observations as parquet."""
     table = pa.table({
         "contig": [r.contig for r in rows],
         "start": [r.start for r in rows],
         "ref": [r.ref for r in rows],
         "alt": [r.alt for r in rows],
-        "sample": [r.sample for r in rows],
+        "patient": [r.patient for r in rows],
         "oncotree": [r.oncotree for r in rows],
         "study": [r.study for r in rows],
         "alt_depth": [r.alt_depth for r in rows],
         "total_depth": [r.total_depth for r in rows],
         "vaf": [r.vaf for r in rows],
-    }, schema=_SAMPLE_SCHEMA)
+    }, schema=_PATIENT_SCHEMA)
     pq.write_table(table, path, compression="snappy")
 
 

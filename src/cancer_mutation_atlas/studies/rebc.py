@@ -20,6 +20,7 @@ SPEC = StudySpec(
         coverage_type="whole_genome",
         coverage_padding=False,
         aliquot_policy="single",
+        patient_id_source="GDC case submitter_id (one case per patient)",
         artifact_filter="gdc_wgs",
         source_qc_filter="vcf_filter_pass",
         rationale=(

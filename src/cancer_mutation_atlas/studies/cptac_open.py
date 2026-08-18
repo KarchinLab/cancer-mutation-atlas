@@ -20,12 +20,13 @@ SPEC = StudySpec(
         coverage_type="panel",
         coverage_padding=True,
         aliquot_policy="merge_all",
+        patient_id_source="GDC case submitter_id (one case per patient)",
         artifact_filter="none",
         source_qc_filter="none",
         rationale=(
             "Same GDC ensemble masked MAF product as TCGA.  All of a case's aliquot "
-            "MAFs are merged (rather than TCGA's select-one) to maximise per-patient "
-            "sensitivity, with the depth floor applied per aliquot before the merge. "
+            "MAFs are merged to maximise per-patient sensitivity, with the depth floor "
+            "applied per aliquot before the merge. "
             "One capture kit consortium-wide, so a single coverage design and no "
             "panel column."
         ),

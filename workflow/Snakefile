@@ -250,18 +250,18 @@ rule cma_collate:
         atlas=f"{OUT}/atlas.germline_unfiltered.tsv",
         uncovered=f"{OUT}/uncovered.tsv",
         dropout_stats=f"{OUT}/collate_dropout.json",
-        sample_coverage=f"{OUT}/sample_coverage.json",
+        patient_coverage=f"{OUT}/patient_coverage.json",
         parquet_oncotree=f"{OUT}/atlas.germline_unfiltered.oncotree.parquet",
         parquet_study=f"{OUT}/atlas.germline_unfiltered.study.parquet",
-        parquet_per_sample=f"{OUT}/atlas.germline_unfiltered.per_sample.parquet",
+        parquet_per_patient=f"{OUT}/atlas.germline_unfiltered.per_patient.parquet",
     shell:
         "cma collate --manifest {input.manifest} --output {output.atlas} --uncovered {output.uncovered}"
         " --oncotree-codes {input.oncotree}"
         " --dropout-stats {output.dropout_stats}"
-        " --sample-coverage {output.sample_coverage}"
+        " --patient-coverage {output.patient_coverage}"
         " --parquet-oncotree {output.parquet_oncotree}"
         " --parquet-study {output.parquet_study}"
-        " --parquet-per-sample {output.parquet_per_sample}"
+        " --parquet-per-patient {output.parquet_per_patient}"
 
 
 rule report_exploration_notebook:
@@ -269,7 +269,7 @@ rule report_exploration_notebook:
     group: "report"
     input:
         template=workflow.source_path("notebooks/exploration.ipynb"),
-        parquet_per_sample=f"{OUT}/atlas.per_sample.parquet",
+        parquet_per_patient=f"{OUT}/atlas.per_patient.parquet",
         parquet_study=f"{OUT}/atlas.study.parquet",
     output:
         notebook=f"{OUT}/exploration.ipynb",
@@ -286,16 +286,16 @@ rule report_atlas_stats:
     group: "report"
     input:
         atlas=f"{OUT}/atlas.tsv",
-        parquet_per_sample=f"{OUT}/atlas.per_sample.parquet",
-        sample_coverage=f"{OUT}/sample_coverage.json",
+        parquet_per_patient=f"{OUT}/atlas.per_patient.parquet",
+        patient_coverage=f"{OUT}/patient_coverage.json",
         dropout_stats=f"{OUT}/collate_dropout.json",
     output:
         f"{OUT}/atlas_stats.json",
     shell:
         "cma compute-atlas-stats"
         " --atlas {input.atlas}"
-        " --parquet-per-sample {input.parquet_per_sample}"
-        " --sample-coverage {input.sample_coverage}"
+        " --parquet-per-patient {input.parquet_per_patient}"
+        " --patient-coverage {input.patient_coverage}"
         " --dropout-stats {input.dropout_stats}"
         " --output {output}"
 
@@ -428,12 +428,12 @@ rule germline_filter:
         oc_output=f"{OUT}/oc_output/oc_input.tsv.sqlite",
         hotspots=f"{OUT}/resources/cancer_hotspots.tsv",
         pons=_pon_inputs(),
-        parquet_per_sample=f"{OUT}/atlas.germline_unfiltered.per_sample.parquet",
+        parquet_per_patient=f"{OUT}/atlas.germline_unfiltered.per_patient.parquet",
     output:
         tsv=f"{OUT}/atlas.tsv",
         parquet_oncotree=f"{OUT}/atlas.oncotree.parquet",
         parquet_study=f"{OUT}/atlas.study.parquet",
-        parquet_per_sample=f"{OUT}/atlas.per_sample.parquet",
+        parquet_per_patient=f"{OUT}/atlas.per_patient.parquet",
         stats=f"{OUT}/germline_filter_stats.json",
     params:
         af_threshold=_AF_THRESHOLD,
@@ -448,6 +448,6 @@ rule germline_filter:
         " --output {output.tsv}"
         " --parquet-oncotree {output.parquet_oncotree}"
         " --parquet-study {output.parquet_study}"
-        " --parquet-per-sample-in {input.parquet_per_sample}"
-        " --parquet-per-sample {output.parquet_per_sample}"
+        " --parquet-per-patient-in {input.parquet_per_patient}"
+        " --parquet-per-patient {output.parquet_per_patient}"
         " --stats {output.stats}"
