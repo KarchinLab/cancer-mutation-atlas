@@ -3,11 +3,12 @@
 problem files are recoverable.
 
 `alchemist_mutations` (workflow/rules/ALCHEMIST.smk) buckets a file it cannot
-turn into rows as one of `files_missing` / `files_error` / `files_empty`, and
-`alchemist_prep_stats` reports those as `maf_missing_from_disk` /
-`maf_read_error` / `maf_empty_no_calls` sample warnings.  Those counts say how
-many files fell out, not whether the files themselves are fine — which is the
-question CMA-68 asks: include them if they are OK.
+turn into rows as one of `files_missing` / `files_error` / `files_empty` in
+mutations_drop_counts.json.  Those counts say how many files fell out, not
+whether the files themselves are fine — which is the question CMA-68 asks:
+include them if they are OK.  (Only the first two reach the report, as
+`maf_missing_from_disk` / `maf_read_error` sample warnings; an empty MAF is a
+real zero, not a problem to flag.)
 
 The three buckets have very different answers:
 

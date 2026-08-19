@@ -684,6 +684,26 @@ def _fmt_drop(label: str, count: int, total: int) -> str:
     return f"<tr><td style='padding-left:1.5rem;color:#64748b'>{label}</td><td>{count:,}{pct}</td></tr>"
 
 
+#: sample_warnings reasons that are not warnings at all and are dropped before
+#: rendering.  A MAF with a header and no variant rows parsed fine and reports
+#: no somatic calls — a real zero, nothing for a reader to act on, and already
+#: visible in the "No mutations" column of the sample-attrition table.  A file
+#: that is *actually* empty is a different thing and still warns: it has no
+#: header to parse, so it counts as maf_read_error, not this.  The study rules stopped
+#: emitting this key (CMA-68, after all 5 of ALCHEMIST's turned out to be intact
+#: md5-verified MAFs); the filter is here so a prep_stats.json written before
+#: that change doesn't put them back under a "no usable data" heading.
+NOT_WARNINGS = frozenset({"maf_empty_no_calls"})
+
+#: Reason -> how it reads in the report.  Anything unlisted falls back to the
+#: raw key with underscores replaced.
+SAMPLE_WARNING_LABELS = {
+    "maf_missing_from_disk": "MAF missing from disk",
+    "maf_read_error": "MAF unreadable (empty, corrupt, or truncated)",
+    "vcf_parse_error": "VCF could not be parsed",
+}
+
+
 def _attrition_table(
     prep_stats: list[StudyPrepStats],
     dropout_stats: CollateDropoutStats,
@@ -775,20 +795,24 @@ def _prep_detail_section(prep_stats: list[StudyPrepStats]) -> str:
         if not sample_rows:
             sample_rows = "<tr><td colspan='2' class='na'>No drops recorded.</td></tr>"
 
-        # Samples kept in the cohort but with absent/degraded mutation data.
-        # Rendered separately from drops: these still count in the denominator,
-        # so folding them into the drop table would contradict the In/Out line.
+        # Samples kept in the cohort whose mutation data could not be read.
+        # Rendered apart from drops: these still count in the denominator, so
+        # folding them into the drop table would contradict the In/Out line.
         warn_block = ""
-        if ps.sample_warnings:
+        warnings = [(r, c) for r, c in ps.sample_warnings.items() if r not in NOT_WARNINGS]
+        if warnings:
             warn_rows = ""
-            for reason, count in ps.sample_warnings.items():
+            for reason, count in warnings:
+                label = SAMPLE_WARNING_LABELS.get(reason, reason.replace("_", " "))
                 pct = f" ({100*count/ps.input_samples:.1f}%)" if ps.input_samples else ""
-                warn_rows += f"<tr><td>{reason.replace('_',' ')}</td><td>{count:,}{pct}</td></tr>"
+                warn_rows += f"<tr><td>{label}</td><td>{count:,}{pct}</td></tr>"
             warn_block = (
                 "<p style='font-size:.8125rem;font-weight:600;margin:.75rem 0 .25rem'>"
                 "Kept, but no usable mutation data</p>"
                 "<p style='font-size:.75rem;color:#475569;margin:0 0 .5rem'>"
-                "Still counted in the prevalence denominator.</p>"
+                "The source file could not be read, so the mutation count for these samples is "
+                "unknown rather than zero.  Still counted in the prevalence denominator, "
+                "contributing nothing to the numerator.</p>"
                 "<table style='min-width:260px'>"
                 "<thead><tr><th>Reason</th><th>Samples</th></tr></thead>"
                 f"<tbody>{warn_rows}</tbody></table>"

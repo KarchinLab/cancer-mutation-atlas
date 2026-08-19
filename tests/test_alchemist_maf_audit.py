@@ -126,3 +126,25 @@ def test_report_says_nothing_to_include_when_all_empty(tmp_path: Path, capsys):
     path = write_maf(tmp_path, "h1", [COMMENT, HEADER])
     ama.report([audit(tmp_path, "h1", expected_for(path))], n_cases=1)
     assert "Nothing to include" in capsys.readouterr().out
+
+
+def test_zero_byte_file_is_not_an_empty_maf(tmp_path: Path):
+    """A file with no bytes is a broken download, not a sample with no calls."""
+    path = tmp_path / "z1" / "z1.maf.gz"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"")
+    result = audit(tmp_path, "z1")
+    assert result.state == "truncated"
+    assert result.state in ama.RECOVERABLE
+
+
+def test_headerless_file_is_not_an_empty_maf(tmp_path: Path):
+    """Valid gzip holding only comment lines: nothing to parse, so not a zero.
+
+    This is the case the pipeline's own read reports as files_error rather than
+    files_no_variant_rows — pandas raises EmptyDataError with no header to find.
+    """
+    write_maf(tmp_path, "z2", [COMMENT])
+    result = audit(tmp_path, "z2")
+    assert result.state == "truncated"
+    assert result.detail == "no header line at all"

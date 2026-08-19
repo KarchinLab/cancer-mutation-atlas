@@ -108,7 +108,7 @@ rule fm_mutations:
         chunks = []
         n_missing = 0
         n_error = 0
-        n_empty = 0
+        n_no_variant_rows = 0
 
         for row in df_meta.itertuples():
             path = Path(f"{FM_DATA_DIR}/{row.file_id}/{row.file_name}")
@@ -125,8 +125,11 @@ rule fm_mutations:
                 print(f"WARNING [fm_mutations]: error reading {path}: {e}", file=sys.stderr)
                 n_error += 1
                 continue
+            # Header present, zero variant rows -- a real no-calls result.  A
+            # file that is empty or headerless raises EmptyDataError and is
+            # counted as files_error instead; see alchemist_mutations.
             if chunk.empty:
-                n_empty += 1
+                n_no_variant_rows += 1
                 continue
             chunk["sample"] = row.submitter_id
             chunks.append(chunk)
@@ -199,7 +202,7 @@ rule fm_mutations:
         drop_counts = {
             "files_missing": n_missing,
             "files_error": n_error,
-            "files_empty": n_empty,
+            "files_no_variant_rows": n_no_variant_rows,
             "variants_total_raw": n_total_raw,
             # Every GDC_FILTER flag seen and how many rows carried it, whether
             # or not fm_mutations filters on it -- the audit trail for the
@@ -315,8 +318,6 @@ rule fm_prep_stats:
             sample_warnings["maf_missing_from_disk"] = drops["files_missing"]
         if drops.get("files_error", 0):
             sample_warnings["maf_read_error"] = drops["files_error"]
-        if drops.get("files_empty", 0):
-            sample_warnings["maf_empty_no_calls"] = drops["files_empty"]
 
         write_prep_stats(output[0], StudyPrepStats(
             study="FM",
