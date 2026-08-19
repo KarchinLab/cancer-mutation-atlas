@@ -97,7 +97,7 @@ rule alchemist_mutations:
 
         n_missing = 0
         n_error = 0
-        n_empty = 0
+        n_no_variant_rows = 0
         n_total_raw = 0
         n_low_depth = 0
         chunks = []
@@ -117,8 +117,14 @@ rule alchemist_mutations:
                 print(f"WARNING [alchemist_mutations]: error reading {path}: {e}", file=sys.stderr)
                 n_error += 1
                 continue
+            # A file with a header and no variant rows -- the sample genuinely
+            # has no calls.  NOT the same as an empty file: a 0-byte file, an
+            # empty gzip stream, or one holding only "#" comment lines has no
+            # header for pandas to read, raises EmptyDataError, and is counted
+            # above as files_error.  That split is why files_error warns in the
+            # report while this counter does not (see alchemist_prep_stats).
             if chunk.empty:
-                n_empty += 1
+                n_no_variant_rows += 1
                 continue
 
             chunk = chunk.rename(columns={
@@ -173,7 +179,7 @@ rule alchemist_mutations:
         drop_counts = {
             "files_missing": n_missing,
             "files_error": n_error,
-            "files_empty": n_empty,
+            "files_no_variant_rows": n_no_variant_rows,
             "variants_total_raw": n_total_raw,
             "dropped_low_depth": n_low_depth,
             "variants_before_dedup": n_total_raw - n_low_depth,
@@ -347,17 +353,27 @@ rule alchemist_prep_stats:
         # whose MAF couldn't be read is NOT dropped -- it stays in the cohort
         # contributing zero mutations.  These are warnings, not drops; folding
         # them into dropped_samples used to contradict the In/Out totals (In ==
-        # Out, yet "unreadable maf 5" listed as dropped).  The three conditions
-        # are also reported apart because they mean different things: missing =
-        # incomplete download, read error = corrupt file, empty = the MAF parsed
-        # fine and the sample genuinely has no calls (a real result, not a fault).
+        # Out, yet "unreadable maf 5" listed as dropped).
+        #
+        # Only files_missing and files_error are warnings, and they are kept
+        # apart because they differ in kind: missing = incomplete download,
+        # read error = a file that could not be parsed at all, which includes
+        # the truly empty ones (0 bytes / empty gzip / comments-only, all of
+        # which raise EmptyDataError -- see alchemist_mutations).  Both mean the
+        # sample's mutation count is UNKNOWN while it sits in the denominator.
+        #
+        # files_no_variant_rows is deliberately NOT reported here, and that is
+        # the whole distinction: that MAF parsed fine and says the sample has no
+        # somatic calls -- a real zero, not a fault, and nothing for a reader to
+        # act on.  CMA-68 checked all 5 of ALCHEMIST's against the GDC manifest
+        # md5: intact files, header present, zero variant rows.  The count stays
+        # in mutations_drop_counts.json, and those samples remain visible in the
+        # report's "No mutations" attrition column, which implies no problem.
         sample_warnings = {}
         if drops.get("files_missing", 0):
             sample_warnings["maf_missing_from_disk"] = drops["files_missing"]
         if drops.get("files_error", 0):
             sample_warnings["maf_read_error"] = drops["files_error"]
-        if drops.get("files_empty", 0):
-            sample_warnings["maf_empty_no_calls"] = drops["files_empty"]
 
         write_prep_stats(output[0], StudyPrepStats(
             study="ALCHEMIST",

@@ -33,8 +33,9 @@ case-ID prefix matches the `submitter_id` GDC's files API reported for that
 `file_id` in `metadata.ALCHEMIST.txt` — i.e. the sample label
 `alchemist_mutations` assigns to each row is consistent with the file's own
 data, not just trusted blindly from the API. Checked across all 1,183
-non-empty files (of 1,188 total; the other 5 are the "unreadable maf" cases
-already tracked in `prep_stats.json`). **0 mismatches.**
+non-empty files (of 1,188 total; the other 5 carry no variant rows -- audited
+in 2026-08-18-alchemist-empty-maf-audit.md and confirmed intact, not
+unreadable). **0 mismatches.**
 
 ## Multi-aliquot cases
 

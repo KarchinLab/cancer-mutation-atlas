@@ -108,10 +108,59 @@ def test_prep_stats_sample_warnings_render_apart_from_drops(tmp_path: Path) -> N
     )
     generate_report(*_make_stats(), out, prep_stats=[ps])
     html = out.read_text()
-    assert "maf missing from disk" in html
+    assert "MAF missing from disk" in html
     assert "Kept, but no usable mutation data" in html
     # The drop table stays empty, agreeing with the 0-dropped In/Out line.
     assert "No drops recorded." in html
+
+
+def test_empty_mafs_produce_no_warning_at_all(tmp_path: Path) -> None:
+    """An intact MAF with no variant rows is a zero, not a warning.
+
+    CMA-68: all 5 of ALCHEMIST's "unreadable maf" samples turned out to be
+    intact, md5-verified MAFs listing no variants.  The study rules no longer
+    emit the key; a prep_stats.json written before that must not resurrect it
+    under a "no usable mutation data" heading either.
+    """
+    out = tmp_path / "report.html"
+    ps = StudyPrepStats(
+        study="Study1",
+        input_mutation_records=500,
+        output_mutation_records=500,
+        dropped_mutation_records={},
+        input_samples=20,
+        output_samples=20,
+        dropped_samples={},
+        sample_warnings={"maf_empty_no_calls": 5},
+    )
+    generate_report(*_make_stats(), out, prep_stats=[ps])
+    html = out.read_text()
+    assert "Kept, but no usable mutation data" not in html
+    assert "maf_empty_no_calls" not in html
+    assert "maf empty no calls" not in html
+
+
+def test_unreadable_mafs_still_warn_alongside_ignored_empty_ones(tmp_path: Path) -> None:
+    out = tmp_path / "report.html"
+    ps = StudyPrepStats(
+        study="Study1",
+        input_mutation_records=500,
+        output_mutation_records=500,
+        dropped_mutation_records={},
+        input_samples=20,
+        output_samples=20,
+        dropped_samples={},
+        sample_warnings={"maf_read_error": 2, "maf_empty_no_calls": 5},
+    )
+    generate_report(*_make_stats(), out, prep_stats=[ps])
+    html = out.read_text()
+    assert "Kept, but no usable mutation data" in html
+    # The warning table holds the 2 unreadable files and nothing else: one
+    # header row plus one data row, with the 5 genuine zeroes left out.
+    table = html.split("Kept, but no usable mutation data")[1].split("</table>")[0]
+    assert table.count("<tr>") == 2
+    assert "MAF unreadable (empty, corrupt, or truncated)" in table
+    assert "2 (10.0%)" in table
 
 
 def test_prep_stats_omits_warning_block_when_empty(tmp_path: Path) -> None:

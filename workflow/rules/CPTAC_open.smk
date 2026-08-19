@@ -102,7 +102,7 @@ rule cptac_open_mutations:
         chunks = []
         n_missing = 0
         n_error = 0
-        n_empty = 0
+        n_no_variant_rows = 0
         n_total_raw = 0
         n_low_depth = 0
 
@@ -126,8 +126,11 @@ rule cptac_open_mutations:
                 print(f"WARNING [cptac_open_mutations]: error reading {path}: {e}", file=sys.stderr)
                 n_error += 1
                 continue
+            # Header present, zero variant rows -- a real no-calls result.  A
+            # file that is empty or headerless raises EmptyDataError and is
+            # counted as files_error instead; see alchemist_mutations.
             if chunk.empty:
-                n_empty += 1
+                n_no_variant_rows += 1
                 continue
             chunk["sample"] = row.submitter_id
 
@@ -181,7 +184,7 @@ rule cptac_open_mutations:
             "cases_with_multiple_maf_combined": n_multi_maf_cases,
             "files_missing": n_missing,
             "files_error": n_error,
-            "files_empty": n_empty,
+            "files_no_variant_rows": n_no_variant_rows,
             "variants_total_raw": n_total_raw,
             "dropped_low_depth": n_low_depth,
             "variants_before_dedup": n_before_dedup,
@@ -335,8 +338,6 @@ rule cptac_open_prep_stats:
             sample_warnings["maf_missing_from_disk"] = drops["files_missing"]
         if drops.get("files_error", 0):
             sample_warnings["maf_read_error"] = drops["files_error"]
-        if drops.get("files_empty", 0):
-            sample_warnings["maf_empty_no_calls"] = drops["files_empty"]
 
         write_prep_stats(output[0], StudyPrepStats(
             study="CPTAC_open",
