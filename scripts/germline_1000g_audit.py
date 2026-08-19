@@ -100,6 +100,55 @@ def q(col: str) -> str:
     return '"' + col.replace('"', '""') + '"'
 
 
+def is_af_col(col: str) -> bool:
+    """True for a frequency column, false for allele counts / numbers.
+
+    The naive `"af" in name` test also matches the ancestry code `afr`, which
+    pulls in ac_afr / an_afr / nhomalt_afr -- integer counts in the thousands
+    that trivially clear any AF threshold and read as spurious 99% hits.
+    """
+    field = col.split("__", 1)[-1].lower()
+    if field.startswith(("ac_", "an_", "nhomalt")) or field.endswith(("_ac", "_an")):
+        return False
+    return "af" in field or "freq" in field
+
+
+def coalesce_max(conn_cols: set[str], candidates: list[str]) -> str:
+    """SQL for MAX over the candidate columns present, NULL-safe.
+
+    SQLite's scalar MAX() returns NULL if ANY argument is NULL, so each column
+    is floored at -1 first.  Returns NULL when no candidate exists.
+    """
+    present = [c for c in candidates if c in conn_cols]
+    if not present:
+        return "NULL"
+    if len(present) == 1:
+        return q(present[0])
+    return "MAX(" + ", ".join(f"COALESCE({q(c)}, -1)" for c in present) + ")"
+
+
+def replay(conn, role_exprs, tg_expr, tg_rule, thr):
+    """First-match elif-chain replay; returns {role: count} plus 'flagged'.
+
+    role_exprs: [(role, sql_af_expr)] in chain order, 1000G excluded.
+    tg_rule:    "presence" (af > 0, current code) or "threshold" (af > thr).
+    """
+    sels, seen = [], []
+    chain = list(role_exprs) + [("thousandgenomes", tg_expr)]
+    for role, e in chain:
+        if role == "thousandgenomes":
+            cond = f"{e} > 0" if tg_rule == "presence" else f"{e} > {thr}"
+        else:
+            cond = f"{e} > {thr}"
+        guard = " AND ".join(f"NOT ({x})" for x in seen) if seen else "1"
+        sels.append(f"SUM(CASE WHEN ({guard}) AND ({cond}) THEN 1 ELSE 0 END) AS {role}")
+        seen.append(f"COALESCE({cond}, 0)")
+    row = conn.execute(f"SELECT {', '.join(sels)} FROM variant").fetchone()
+    out = {role: row[role] for role, _ in chain}
+    out["flagged"] = sum(out.values())
+    return out
+
+
 def section(title: str) -> None:
     print()
     print("=" * 78)
@@ -149,18 +198,14 @@ def main() -> None:
 
     print("\n  Every AF-like column actually available, per module:")
     for slug in MODULE_SLUGS:
-        avail = sorted(
-            c for c in cols
-            if c.startswith(f"{slug}__") and ("af" in c.lower() or "freq" in c.lower())
-        )
+        avail = sorted(c for c in cols if c.startswith(f"{slug}__") and is_af_col(c))
         print(f"    {slug}:")
         for c in avail or ["      (none)"]:
             print(f"      {c}" if avail else c)
 
     # Candidate columns for the "who else could have caught it" cross-tab.
     candidates = sorted(
-        c for c in cols
-        if c.split("__")[0] in MODULE_SLUGS and ("af" in c.lower() or "freq" in c.lower())
+        c for c in cols if c.split("__")[0] in MODULE_SLUGS and is_af_col(c)
     )
 
     def expr(col: str) -> str:
@@ -262,8 +307,78 @@ def main() -> None:
             print(f"  {c:<34}{n:>18,}{pct:>8.1f}%")
 
     # ------------------------------------------------------------------------
+    section("6. Counterfactuals -- what is each candidate fix actually worth?")
+    print("Each row re-runs the full first-match chain with one substitution.")
+    print("'1000G' is the count attributed to 1000G; 'flagged' is total removed.\n")
+
+    GNOMAD_POPS = ["gnomad4__af_afr", "gnomad4__af_ami", "gnomad4__af_amr",
+                   "gnomad4__af_asj", "gnomad4__af_eas", "gnomad4__af_fin",
+                   "gnomad4__af_mid", "gnomad4__af_nfe", "gnomad4__af_rem",
+                   "gnomad4__af_sas"]
+    AOU_POPS = ["allofus250k__gvs_afr_af", "allofus250k__gvs_amr_af",
+                "allofus250k__gvs_eas_af", "allofus250k__gvs_eur_af",
+                "allofus250k__gvs_mid_af", "allofus250k__gvs_oth_af",
+                "allofus250k__gvs_sas_af"]
+    ESP_POPS = ["esp6500__ea_pop_af", "esp6500__aa_pop_af"]
+
+    base = {role: expr(col) for role, col in CODE_COLUMNS}
+    gnomad_global = expr("gnomad4__af")
+    gnomad_popmax = coalesce_max(set(cols), GNOMAD_POPS)
+    aou_popmax = (expr("allofus250k__gvs_max_af") if "allofus250k__gvs_max_af" in cols
+                  else coalesce_max(set(cols), AOU_POPS))
+    esp_popmax = coalesce_max(set(cols), ESP_POPS)
+
+    def variant(**over):
+        d = dict(base)
+        d.update(over)
+        return [(r, d[r]) for r, _ in CODE_COLUMNS if r != "thousandgenomes"], d["thousandgenomes"]
+
+    scenarios = [
+        ("current (af_nfe; 1000G any presence)", variant(), "presence"),
+        ("A: 1000G at af_threshold", variant(), "threshold"),
+        ("B: gnomAD -> global af", variant(gnomad4=gnomad_global), "presence"),
+        ("C: gnomAD -> ancestry popmax", variant(gnomad4=gnomad_popmax), "presence"),
+        ("D: ESP -> max(ea, aa)", variant(esp6500=esp_popmax), "presence"),
+        ("E: AoU -> gvs_max_af", variant(aou=aou_popmax), "presence"),
+        ("C+D+E (all popmax)",
+         variant(gnomad4=gnomad_popmax, esp6500=esp_popmax, aou=aou_popmax), "presence"),
+        ("A+C+D+E (popmax, 1000G at thr)",
+         variant(gnomad4=gnomad_popmax, esp6500=esp_popmax, aou=aou_popmax), "threshold"),
+    ]
+    print(f"  {'scenario':<38}{'flagged':>10}{'1000G':>10}{'1000G %':>9}{'retained':>13}")
+    for label, (roles, tge), rule in scenarios:
+        r = replay(conn, roles, tge, rule, thr)
+        pct = 100.0 * r["thousandgenomes"] / r["flagged"] if r["flagged"] else 0.0
+        print(f"  {label:<38}{r['flagged']:>10,}{r['thousandgenomes']:>10,}"
+              f"{pct:>8.1f}%{total - r['flagged']:>13,}")
+
+    section("7. Is gnomAD even looking at the 1000G-only removals?")
+    print("If gnomAD annotates a variant and reports it below threshold, that is")
+    print("a positive 'rare' call from ~800k samples and 1000G's presence rule is")
+    print("overriding it.  If gnomAD is NULL there, 1000G is the only evidence.\n")
+    guard = " AND ".join(
+        f"NOT (COALESCE({expr(col)} > {thr}, 0))"
+        for role, col in CODE_COLUMNS if role != "thousandgenomes"
+    )
+    where = f"({guard}) AND ({tg}) > 0"
+    gn = expr("gnomad4__af_nfe")
+    gg = gnomad_global
+    vals = conn.execute(
+        f"SELECT COUNT(*),"
+        f" SUM(CASE WHEN {gn} IS NOT NULL THEN 1 ELSE 0 END),"
+        f" SUM(CASE WHEN {gg} IS NOT NULL AND {gg} > 0 THEN 1 ELSE 0 END),"
+        f" SUM(CASE WHEN {gnomad_popmax} > {thr} THEN 1 ELSE 0 END)"
+        f" FROM variant WHERE {where}"
+    ).fetchone()
+    n, seen_nfe, seen_global, popmax_hit = (v or 0 for v in vals)
+    print(f"  1000G-only removals                         {n:>12,}")
+    print(f"    gnomAD annotates the site at all          {seen_nfe:>12,}  {100.0*seen_nfe/n if n else 0:>5.1f}%")
+    print(f"    gnomAD global af > 0 (gnomAD has seen it) {seen_global:>12,}  {100.0*seen_global/n if n else 0:>5.1f}%")
+    print(f"    gnomAD ancestry popmax > threshold        {popmax_hit:>12,}  {100.0*popmax_hit/n if n else 0:>5.1f}%")
+
+    # ------------------------------------------------------------------------
     if args.stats:
-        section("6. Cross-check against germline_filter_stats.json")
+        section("8. Cross-check against germline_filter_stats.json")
         s = json.loads(args.stats.read_text())
         for k in sorted(s):
             print(f"  {k:<28}{s[k]:>14,}" if isinstance(s[k], int) else f"  {k:<28}{s[k]:>14}")
