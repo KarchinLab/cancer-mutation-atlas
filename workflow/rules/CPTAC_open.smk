@@ -83,7 +83,7 @@ rule cptac_open_mutations:
         import json
         import sys
 
-        from cancer_mutation_atlas.artifact_filter import min_alt_depth_mask
+        from cancer_mutation_atlas.artifact_filter import dedupe_case_variants, min_alt_depth_mask
 
         df_meta = pd.read_csv(input.metadata)
 
@@ -167,14 +167,15 @@ rule cptac_open_mutations:
             "t_depth": "total_depth",
         })[["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"]]
 
-        # A variant called in more than one of a case's combined MAFs (e.g.
-        # the same founder mutation detected at both primary and relapse)
-        # would otherwise be double-counted; dedup to one row per
-        # (contig, start, ref, alt, sample). Read order above makes this
-        # deterministic.
+        # A variant called in more than one of a case's combined MAFs (e.g. the
+        # same founder mutation detected at both primary and relapse) would
+        # otherwise be double-counted; dedup to one row per
+        # (contig, start, ref, alt, sample).  The tie-break lives in
+        # artifact_filter so TCGA, ALCHEMIST and CPTAC_open resolve a repeated
+        # variant identically, and the same way collation later resolves one
+        # repeated across a patient's samples.
         n_before_dedup = len(df)
-        df = df.drop_duplicates(subset=["contig", "start", "ref", "alt", "sample"])
-        n_dedup = n_before_dedup - len(df)
+        df, n_dedup = dedupe_case_variants(df)
 
         df.to_csv(output.tsv, sep="\t", index=False)
 

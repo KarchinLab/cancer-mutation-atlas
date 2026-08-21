@@ -547,9 +547,9 @@ def test_tcga_mutations(tcga_workflow_dir: Path) -> None:
     assert df["contig"].str.startswith("chr").all(), "GDC MAF chroms should gain the chr prefix"
     assert (df["start"] > 0).all(), "positions should be 1-based"
 
-    # Aliquot merge: both of TCGA-AA-0001's aliquots contribute — the Primary
+    # Aliquot merge: both of TCGA-AA-0001's aliquots contribute -- the Primary
     # Tumor MAF (EGFR chr7:55,191,822) and the Metastatic one (PTEN
-    # chr10:87,864,470) — under the single case id.
+    # chr10:87,864,470) -- under the single case id.
     loci = set(zip(df["contig"], df["start"]))
     assert ("chr7", 55_191_822) in loci, "Primary Tumor aliquot's EGFR call should survive"
     assert ("chr10", 87_864_470) in loci, "Metastatic aliquot's PTEN call should survive too"

@@ -24,7 +24,7 @@ from cancer_mutation_atlas.model import (
     make_unit_id,
 )
 
-#: collate() consumes mutations keyed by patient unit, not by sample — these
+#: collate() consumes mutations keyed by patient unit, not by sample -- these
 #: tests name the unit the way collapse_to_patients would.
 _u = make_unit_id
 
@@ -368,9 +368,9 @@ def test_attrition_combined_all_reasons() -> None:
         intervals=[Interval("chr2", 0, 1000)],
     )
     mutations = [
-        Mutation("chr1", 500, "A", "T", _u("S1", "LUAD")),    # inside StudyA → covered
-        Mutation("chr1", 9000, "G", "C", _u("S4", "LUAD")),   # outside StudyA → uncovered_unique_variants
-        Mutation("chr1", 150, "C", "T", _u("S5", "LUAD")),    # chr1 covered by StudyA but S5 ∈ StudyB → mismatch
+        Mutation("chr1", 500, "A", "T", _u("S1", "LUAD")),    # inside StudyA -> covered
+        Mutation("chr1", 9000, "G", "C", _u("S4", "LUAD")),   # outside StudyA -> uncovered_unique_variants
+        Mutation("chr1", 150, "C", "T", _u("S5", "LUAD")),    # chr1 covered by StudyA but S5 in StudyB -> mismatch
         Mutation("chr3", 200, "T", "A", "GHOST"), # unknown sample
     ]
     _, uncovered, dropout_stats, _, _ = collate(

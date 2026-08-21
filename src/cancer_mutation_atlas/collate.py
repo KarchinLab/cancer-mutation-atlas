@@ -156,6 +156,11 @@ def partition_by_oncotree(
     Excluded samples cannot be used for prevalence counting and are dropped
     before they enter the coverage index.
 
+    Kept samples carry the *stripped* code.  Validating a stripped code but
+    keeping the padded one would make ``" LUAD"`` a cancer type of its own and,
+    worse, split one patient's samples across two units -- inflating the
+    denominator by a patient who only ever had one diagnosis.
+
     Returns:
         (kept, excluded_by_study) where excluded_by_study maps study name to
         the number of excluded samples.
@@ -167,7 +172,7 @@ def partition_by_oncotree(
         if not code or (valid_codes is not None and code not in valid_codes):
             excluded_by_study[s.study] += 1
         else:
-            kept.append(s)
+            kept.append(s if code == s.oncotree else dataclasses.replace(s, oncotree=code))
     return kept, dict(excluded_by_study)
 
 
@@ -203,7 +208,7 @@ def collapse_to_patients(
 
     This is the step that makes prevalence a per-patient quantity regardless of
     how a study delivers its data.  Studies differ in how many samples they hold
-    per patient — GENIE re-biopsies, GDC multi-aliquot cases — and counting
+    per patient -- GENIE re-biopsies, GDC multi-aliquot cases -- and counting
     samples would let a repeatedly sampled patient contribute several times to
     both numerator and denominator.  Instead, a patient's samples are unioned:
     every variant any of them carries is attributed to the patient once, and the
@@ -212,7 +217,7 @@ def collapse_to_patients(
     The unit is patient by OncoTree code, not patient alone: a patient with two
     distinct diagnoses belongs in both cancer types' denominators, and merging
     them would file one tumour's variants under the other's type.  Those
-    patients are counted in the returned stats — set ``exclude_multi_oncotree``
+    patients are counted in the returned stats -- set ``exclude_multi_oncotree``
     to drop them from the atlas entirely instead.
 
     Args:
@@ -332,7 +337,7 @@ def load_studies(
     (blank, or not in the taxonomy) are excluded before the collapse so they do
     not inflate prevalence denominators.  What survives is then collapsed onto
     patient units (:func:`collapse_to_patients`), which is what the returned
-    index holds — mutations reference unit ids, not sample ids.
+    index holds -- mutations reference unit ids, not sample ids.
 
     Returns:
         A tuple of (CoverageIndex, all_mutations, excluded_oncotree,
@@ -367,6 +372,22 @@ def load_studies(
         mutations = read_mutations(study["mutations"])
 
         study_name = str(study.get("name") or (kept_samples[0].study if kept_samples else ""))
+
+        # The manifest name and the samples.tsv 'study' column both name this
+        # study, and _add_study relies on them agreeing: it registers the coverage
+        # designs under study_name while add_patients looks them up by the unit's
+        # own study.  A disagreement is not always a crash -- when the column names
+        # some *other* manifest entry, those patients silently attach to that
+        # study's coverage, losing their own variants and inflating its
+        # denominator.  Refuse the input instead.
+        mismatched = sorted({s.study for s in kept_samples} - {study_name})
+        if mismatched:
+            raise ValueError(
+                f"{study['samples']}: manifest names this study {study_name!r}, but its "
+                f"samples file has study {', '.join(repr(m) for m in mismatched)} in the "
+                "'study' column; the two must agree"
+            )
+
         result = collapse_to_patients(
             kept_samples,
             mutations,
@@ -374,7 +395,7 @@ def load_studies(
             exclude_multi_oncotree=exclude_multi_oncotree_patients,
         )
         logger.info(
-            "%s: %d samples → %d patient units (%d patients, %d mutation records collapsed)",
+            "%s: %d samples -> %d patient units (%d patients, %d mutation records collapsed)",
             study_name,
             result.stats.input_samples,
             result.stats.patient_units,
@@ -391,7 +412,7 @@ def load_studies(
         excluded_sample_ids |= excluded_ids | result.excluded_sample_ids
 
     logger.info(
-        "Loaded %d patient units and %d mutation records (%d samples excluded — invalid oncotree)",
+        "Loaded %d patient units and %d mutation records (%d samples excluded -- invalid oncotree)",
         len(itc.patient_metadata),
         len(all_mutations),
         sum(excluded_oncotree.values()),
@@ -487,7 +508,7 @@ def collate(
             OncoTree code, or multi-diagnosis patients when those are excluded).
             Their mutations are ignored rather than counted as
             ``unknown_mutation_records`` — the sample is known, just excluded.
-        collapse_stats: Per-study sample → patient-unit collapse accounting,
+        collapse_stats: Per-study sample -> patient-unit collapse accounting,
             passed through to ``dropout_stats.patient_collapse``.
 
     Returns:
@@ -702,6 +723,7 @@ def collate(
                 panel=label,
                 coverage_bp=patient_bp.get(unit_id, 0),
                 panel_coverage_bp=panel_bp.get((info.study, label)) if label else None,
+                sample_ids=list(info.sample_ids),
             )
         )
 
@@ -736,10 +758,10 @@ def compute_atlas_stats(
     Args:
         rows: Germline-filtered OutputRows from the final atlas.
         patient_coverage: Per-patient-unit coverage records produced during collation.
-        patient_variant_counts: Dict mapping (patient, oncotree) → number of covered
+        patient_variant_counts: Dict mapping (patient, oncotree) -> number of covered
             variants in the filtered atlas.  Typically built from
             atlas.per_patient.parquet.
-        oncotree_patient_counts: Dict mapping oncotree code → registered patient count.
+        oncotree_patient_counts: Dict mapping oncotree code -> registered patient count.
             Passed through from CollateDropoutStats (doesn't change with filtering).
         patients_below_min_tmb_coverage: Per-study count of patients excluded from
             TMB due to insufficient panel coverage.  Passed through from
@@ -767,7 +789,7 @@ def compute_atlas_stats(
     study_tmb_values: dict[str, list[float]] = defaultdict(list)
     panel_tmb_values: dict[tuple[str, str], list[float]] = defaultdict(list)
 
-    # Build panel → (n_patients, coverage_bp, below_tmb_count) from patient_coverage.
+    # Build panel -> (n_patients, coverage_bp, below_tmb_count) from patient_coverage.
     # A unit's own coverage_bp is the union of its panels, so the panel footprint
     # comes from panel_coverage_bp rather than from whichever unit was seen last.
     panel_n_patients: dict[tuple[str, str], int] = defaultdict(int)

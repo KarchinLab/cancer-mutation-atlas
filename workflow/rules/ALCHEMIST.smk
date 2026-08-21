@@ -86,7 +86,7 @@ rule alchemist_mutations:
         import json
         import sys
 
-        from cancer_mutation_atlas.artifact_filter import min_alt_depth_mask
+        from cancer_mutation_atlas.artifact_filter import dedupe_case_variants, min_alt_depth_mask
 
         df_meta = pd.read_csv(input.metadata).drop_duplicates(subset="file_id")
 
@@ -162,12 +162,12 @@ rule alchemist_mutations:
             lambda c: c if str(c).startswith("chr") else f"chr{c}"
         )
 
-        # Pass 2: union a case's (now depth-filtered) aliquots and dedupe.  If the
-        # same variant survived the filter in >1 aliquot, keep the deepest call.
+        # Pass 2: union a case's (now depth-filtered) aliquots and dedupe.  The
+        # tie-break lives in artifact_filter so TCGA, ALCHEMIST and CPTAC_open
+        # resolve a repeated variant identically, and the same way collation
+        # later resolves one repeated across a patient's samples.
         n_before_case_dedup = len(df)
-        df = df.sort_values("total_depth", ascending=False, na_position="last")
-        df = df.drop_duplicates(subset=["contig", "start", "ref", "alt", "sample"])
-        n_case_dedup = n_before_case_dedup - len(df)
+        df, n_case_dedup = dedupe_case_variants(df)
 
         # Nullable ints, so a column carrying any missing depth still writes
         # "10" rather than float-formatted "10.0" (which read_mutations rejects).

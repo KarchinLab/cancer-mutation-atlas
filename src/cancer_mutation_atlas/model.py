@@ -51,7 +51,7 @@ class Sample:
     """A sequenced sample, its metadata, and the patient it came from.
 
     ``patient`` is the study's patient/case identifier.  Leaving it None means
-    "this sample is its own patient" — correct for a study whose sample unit is
+    "this sample is its own patient" -- correct for a study whose sample unit is
     already the case, and the convention used by small in-memory fixtures.  The
     on-disk ``samples.tsv`` format requires the column explicitly (see
     :func:`cancer_mutation_atlas.io.read_samples`): a study that silently
@@ -72,13 +72,13 @@ class Sample:
 
 
 #: Separator between patient and OncoTree code in a :class:`PatientUnit` id.
-#: Internal to collation — every output writes ``patient`` and ``oncotree`` as
+#: Internal to collation -- every output writes ``patient`` and ``oncotree`` as
 #: separate columns rather than emitting the joined form.
 UNIT_ID_SEP = "|"
 
 
 def make_unit_id(patient: str, oncotree: str) -> str:
-    """Build the internal collation id for one patient × OncoTree unit."""
+    """Build the internal collation id for one patient x OncoTree unit."""
     if UNIT_ID_SEP in patient:
         raise ValueError(
             f"patient identifier {patient!r} contains {UNIT_ID_SEP!r}, which "
@@ -100,8 +100,8 @@ class PatientUnit:
     per study in :class:`PatientCollapseStats`.
 
     ``panels`` is the set of coverage designs the unit's samples were assayed
-    on.  A unit is covered at a position when *any* of them covers it — the
-    union — so a variant seen on one of a patient's panels is not discarded
+    on.  A unit is covered at a position when *any* of them covers it -- the
+    union -- so a variant seen on one of a patient's panels is not discarded
     because another of their samples used a narrower design.
     """
 
@@ -118,11 +118,18 @@ class PatientUnit:
 
 @dataclass(frozen=True)
 class PatientInfo:
-    """Metadata for a single patient unit."""
+    """Metadata for a single patient unit.
+
+    ``sample_ids`` are the study's own sample identifiers that were merged into
+    this unit -- the audit trail from a count back to the rows it came from, and
+    the only place the pre-collapse identity survives collation.  It is written
+    out per unit in ``patient_coverage.json``.
+    """
 
     patient: str
     oncotree: str
     study: str
+    sample_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -160,9 +167,9 @@ class OutputRow:
 class PatientRow:
     """One row of the per-patient parquet output.
 
-    One row per variant × patient unit: ``(patient, oncotree)`` is the unit
+    One row per variant x patient unit: ``(patient, oncotree)`` is the unit
     key, so a patient with two OncoTree codes can appear twice for the same
-    variant — once per cancer type — while several samples of one patient
+    variant -- once per cancer type -- while several samples of one patient
     carrying it produce a single row.  Depth and VAF come from the sample
     observation the collapse kept (deepest supporting call).
     """
@@ -261,7 +268,7 @@ class PanelStats:
     assayed on several panels is attributed to its largest one, so the per-panel
     counts still sum to the study total.  Its own TMB denominator remains the
     union of its panels (``PatientCoverageRecord.coverage_bp``), which is why
-    that can exceed ``coverage_bp`` here — the panel's own footprint.
+    that can exceed ``coverage_bp`` here -- the panel's own footprint.
     """
 
     n_patients: int
@@ -308,22 +315,26 @@ class PatientCoverageRecord:
     oncotree: str
     study: str
     panel: str | None   # None for non-panelled studies; largest panel if several
-    #: Base pairs assayed for this unit — the union of its samples' panels.
+    #: Base pairs assayed for this unit -- the union of its samples' panels.
     coverage_bp: int
     #: Footprint of ``panel`` itself, for per-panel reporting.  None when the
     #: record predates this field or the study is unpanelled.
     panel_coverage_bp: int | None = None
+    #: The study's own sample ids that were merged into this unit -- how a count
+    #: is traced back to the rows of ``samples.tsv`` behind it.  Empty in records
+    #: written before this field existed.
+    sample_ids: list[str] = field(default_factory=list)
 
 
 @dataclass
 class PatientCollapseStats:
-    """What one study's sample → patient-unit collapse did.
+    """What one study's sample -> patient-unit collapse did.
 
     The atlas counts patients, but studies deliver samples, and several samples
     of one patient are common (GENIE re-biopsies, GDC multi-aliquot cases).
     These counts make the collapse auditable: how much of a study's apparent
     cohort was really repeat sampling, and how many patients carry more than one
-    OncoTree code — the case where patient × OncoTree units, rather than one
+    OncoTree code -- the case where patient x OncoTree units, rather than one
     unit per patient, is doing real work.
     """
 
@@ -332,18 +343,24 @@ class PatientCollapseStats:
     input_samples: int
     #: Distinct patients among them.
     patients: int
-    #: Units emitted — patients, plus one extra per additional OncoTree code.
+    #: Units emitted -- patients, plus one extra per additional OncoTree code.
     patient_units: int
     #: Patients contributing more than one sample.
     multi_sample_patients: int
     #: Patients whose samples carry more than one distinct OncoTree code.
     multi_oncotree_patients: int
-    #: Units belonging to those patients (0 when multi_oncotree_patients is 0).
+    #: How many of ``patient_units`` those patients account for -- the size of the
+    #: inflation the patient x OncoTree unit causes, since a single-diagnosis
+    #: patient yields one unit and these yield one per code.  A patient with two
+    #: codes contributes 2 here, so the figure is always >= 2 x
+    #: ``multi_oncotree_patients`` -- except under
+    #: ``--exclude-multi-oncotree-patients``, where those patients are dropped
+    #: rather than split and this is 0 while ``multi_oncotree_patients`` is not.
     units_from_multi_oncotree_patients: int
     #: Units whose samples span more than one coverage panel (union coverage).
     multi_panel_units: int
     #: Mutation records dropped because the same patient unit already carried
-    #: that variant from another sample — the "one variant per patient" step.
+    #: that variant from another sample -- the "one variant per patient" step.
     collapsed_mutation_records: int
     #: Patients dropped entirely by --exclude-multi-oncotree-patients, and the
     #: samples they accounted for.  Zero unless that option is used.
@@ -375,7 +392,7 @@ class CollateDropoutStats:
     uncovered_unique_variants: int
     uncovered_carrier_mismatch: int
     oncotree_patient_counts: dict[str, int]
-    #: Per-study sample → patient-unit collapse accounting.
+    #: Per-study sample -> patient-unit collapse accounting.
     patient_collapse: dict[str, PatientCollapseStats] = field(default_factory=dict)
 
 
@@ -480,12 +497,12 @@ class _ContigIndex:
     (begin, end) coordinates — common in GENIE panel data.
 
     The aggregate counts **patient units**, and a unit may sit on several
-    coverage groups — a patient whose samples used different panels is covered
+    coverage groups -- a patient whose samples used different panels is covered
     wherever any of them is, the union.  Such a unit must still be counted once,
     so the sweep never sums per-group tallies.  It instead tracks, per *patient
     class* (the set of groups a unit sits on), how many of that class's groups
-    are currently active, and applies the class's counts only on its 0 → 1 and
-    1 → 0 transitions.  A per-group depth counter gives the same protection
+    are currently active, and applies the class's counts only on its 0 -> 1 and
+    1 -> 0 transitions.  A per-group depth counter gives the same protection
     inside a single group, so overlapping intervals in one BED count once too.
     """
 
@@ -597,7 +614,7 @@ class CoverageIndex:
     The indexed entity is a :class:`PatientUnit`, not a sample: prevalence is
     per patient, so a patient's several samples contribute one numerator and one
     denominator.  A unit is registered against the *set* of coverage groups its
-    samples were assayed on and counts as covered wherever any of them covers —
+    samples were assayed on and counts as covered wherever any of them covers --
     see :class:`_ContigIndex` for how that union is aggregated without
     double-counting.
 
@@ -621,6 +638,7 @@ class CoverageIndex:
         self._classes: list[tuple[frozenset[int], dict[str, int], dict[str, int]]] = []
         self._group_bp: dict[int, int] = {}
         self._class_bp: dict[frozenset[int], int] = {}
+        self._class_label: dict[frozenset[int], str | None] = {}
         self._bp_built: bool = False
 
     # --- Registration ------------------------------------------------------
@@ -683,7 +701,10 @@ class CoverageIndex:
                 f"(patient identifiers must be unique across studies)"
             )
         self.patient_metadata[unit_id] = PatientInfo(
-            patient=unit.patient, oncotree=unit.oncotree, study=unit.study
+            patient=unit.patient,
+            oncotree=unit.oncotree,
+            study=unit.study,
+            sample_ids=unit.sample_ids,
         )
         self._unit_groups[unit_id] = groups
         self._built = False
@@ -699,8 +720,8 @@ class CoverageIndex:
 
         A convenience wrapper over :meth:`add_coverage` + :meth:`add_patients`
         for the one-sample-per-patient case (and for tests).  Callers whose
-        studies have several samples per patient must collapse them first — see
-        :func:`cancer_mutation_atlas.collate.collapse_to_patients` — since this
+        studies have several samples per patient must collapse them first -- see
+        :func:`cancer_mutation_atlas.collate.collapse_to_patients` -- since this
         method makes each sample its own unit.
 
         Args:
@@ -812,6 +833,7 @@ class CoverageIndex:
                 )
                 class_bp[groups] = sum(end - start for _c, start, end in merged)
         self._class_bp = class_bp
+        self._class_label.clear()
         self._bp_built = True
 
     def _group_coverage_bp(self) -> dict[int, int]:
@@ -831,7 +853,7 @@ class CoverageIndex:
     def coverage_bp_per_patient(self) -> dict[str, int]:
         """Return covered base pairs for each patient unit.
 
-        That is the union of the designs the unit's samples were assayed on —
+        That is the union of the designs the unit's samples were assayed on --
         equal to the panel's footprint for the single-panel majority, and larger
         for a patient whose samples used different panels.  More accurate than
         a per-study figure for studies with multiple panels of different sizes.
@@ -848,17 +870,29 @@ class CoverageIndex:
 
         A unit assayed on several panels is attributed to the largest of them
         (ties broken by name) so per-panel counts still partition the study.
-        Its own coverage denominator stays the union — see
+        Its own coverage denominator stays the union -- see
         :meth:`coverage_bp_per_patient`.
+
+        Memoized per *panel set* rather than per unit: the answer depends only on
+        which designs the unit sits on, and collation asks for it once per unit in
+        each of several passes.
         """
         groups = self._unit_groups.get(unit_id)
         if not groups:
             return None
+        # Ask for the sizes first: that rebuilds (and so clears the cache) if a
+        # design or unit was registered since the last query.
         group_bp = self._group_coverage_bp()
+        if groups in self._class_label:
+            return self._class_label[groups]
         labelled = [(gid, self._group_labels[gid]) for gid in groups if gid in self._group_labels]
-        if not labelled:
-            return None
-        return max(labelled, key=lambda g: (group_bp.get(g[0], 0), g[1]))[1]
+        label = (
+            max(labelled, key=lambda g: (group_bp.get(g[0], 0), g[1]))[1]
+            if labelled
+            else None
+        )
+        self._class_label[groups] = label
+        return label
 
     def panel_group_info(self) -> list[tuple[str, str, int, int]]:
         """Return [(study, panel_label, n_patients, coverage_bp)] for labelled groups."""

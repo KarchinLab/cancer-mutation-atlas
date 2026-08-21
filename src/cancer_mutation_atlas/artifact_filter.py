@@ -83,6 +83,42 @@ def min_alt_depth_mask(alt_depth: pd.Series, min_tumor_ad: int) -> pd.Series:
     return ~(depth < min_tumor_ad)
 
 
+#: The identity of one mutation record: a variant as seen in one case.
+CASE_VARIANT_KEY = ["contig", "start", "ref", "alt", "sample"]
+
+
+def dedupe_case_variants(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Collapse a case's repeated calls of one variant to its best-supported row.
+
+    Every MAF-based study can list the same variant for one case more than once --
+    twice inside a single file, or once per aliquot file after a ``merge_all``
+    union.  All of them resolve it the same way, and with the same rule collation
+    later uses when a patient's several *samples* report a variant
+    (``collate._depth_rank``): prefer a row that has an alt depth at all, then the
+    largest ``alt_depth``, then the largest ``total_depth``.  Keeping one rule
+    across both stages means the depth and VAF that reach
+    ``atlas.per_patient.parquet`` are the deepest call for that patient no matter
+    which stage did the collapsing.
+
+    The sort is stable and the surviving rows are returned in their original
+    order, so the result depends only on the input rows, not on how they were
+    ordered by depth.
+
+    Returns:
+        ``(deduped, n_dropped)``.
+    """
+    alt = pd.to_numeric(df["alt_depth"], errors="coerce").fillna(-1)
+    total = pd.to_numeric(df["total_depth"], errors="coerce").fillna(-1)
+    ranked = (
+        df.assign(_alt_rank=alt, _total_rank=total)
+        .sort_values(["_alt_rank", "_total_rank"], ascending=False, kind="mergesort")
+        .drop_duplicates(subset=CASE_VARIANT_KEY)
+        .sort_index()
+        .drop(columns=["_alt_rank", "_total_rank"])
+    )
+    return ranked, len(df) - len(ranked)
+
+
 # ---------------------------------------------------------------------------
 # Result type
 # ---------------------------------------------------------------------------

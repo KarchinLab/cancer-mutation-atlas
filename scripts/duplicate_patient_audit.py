@@ -4,7 +4,7 @@
 NOTE (CMA-44, 2026-08-18).  This audit reads per-*sample* atlas tables, which the
 pipeline no longer produces: collation now collapses samples onto patients and
 writes atlas.per_patient.parquet with a `patient` column.  The script is left as
-the record of what was run for CMA-66 rather than mechanically renamed — its
+the record of what was run for CMA-66 rather than mechanically renamed -- its
 within-GENIE arm compares GENIE SAMPLE_IDs, which patient-level tables cannot
 distinguish.  Re-running it needs the analysis reworked against per-patient
 tables (or against prepared/<STUDY>/mutations.tsv, which is still per sample).

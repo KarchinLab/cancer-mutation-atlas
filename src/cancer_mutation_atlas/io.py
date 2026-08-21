@@ -89,7 +89,7 @@ def read_samples(path: Path, panel_col: str | None = None) -> list[Sample]:
 
     The ``patient`` column is required.  Collation counts patients, not samples,
     so a study that omitted it would have each of its samples counted as a
-    separate patient — a silent inflation of both numerator and denominator.
+    separate patient -- a silent inflation of both numerator and denominator.
     Studies whose sample unit is already the patient repeat the sample id there.
 
     Args:
@@ -97,6 +97,7 @@ def read_samples(path: Path, panel_col: str | None = None) -> list[Sample]:
         panel_col: Optional column name containing a panel identifier.
     """
     samples: list[Sample] = []
+    seen_ids: set[str] = set()
     with open(path, newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
         fields = reader.fieldnames or []
@@ -113,6 +114,17 @@ def read_samples(path: Path, panel_col: str | None = None) -> list[Sample]:
                 raise ValueError(
                     f"{path}: sample {row['sample']!r} has a blank patient identifier"
                 )
+            # A sample id listed twice is bad data that used to be caught by the
+            # coverage index, whose keys were sample ids.  Those keys are patient
+            # units now, so nothing downstream would notice: two rows claiming one
+            # sample for two patients put both patients in the denominator while
+            # the sample's mutations reach only one of them.
+            if row["sample"] in seen_ids:
+                raise ValueError(
+                    f"{path}: sample {row['sample']!r} is listed more than once; "
+                    "sample identifiers must be unique within a study"
+                )
+            seen_ids.add(row["sample"])
             samples.append(
                 Sample(
                     sample_id=row["sample"],

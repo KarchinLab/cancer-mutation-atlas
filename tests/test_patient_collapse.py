@@ -1,10 +1,10 @@
-"""Tests for the sample → patient collapse (CMA-44).
+"""Tests for the sample -> patient collapse (CMA-44).
 
 Prevalence is a per-patient quantity: a patient's samples are unioned, each
 variant counts once for them, and they enter each denominator once.  These
-tests pin the three cases that make that non-trivial — repeat sampling, a
+tests pin the three cases that make that non-trivial -- repeat sampling, a
 patient with two OncoTree codes, and a patient whose samples sit on different
-panels — plus the depth chosen when several samples report one variant.
+panels -- plus the depth chosen when several samples report one variant.
 """
 
 from __future__ import annotations
@@ -18,7 +18,9 @@ from cancer_mutation_atlas.collate import (
     collapse_to_patients,
     collate,
     compute_atlas_stats,
+    partition_by_oncotree,
 )
+from cancer_mutation_atlas.io import read_samples
 from cancer_mutation_atlas.model import (
     CoverageIndex,
     Interval,
@@ -91,7 +93,7 @@ def test_variants_are_unioned_across_a_patients_samples() -> None:
 
 
 def test_collapse_keeps_the_best_supported_observation() -> None:
-    """Depth/VAF come from one real call — the deepest — not a blend."""
+    """Depth/VAF come from one real call -- the deepest -- not a blend."""
     samples = [
         Sample("S1a", "LUAD", "Study1", patient="P1"),
         Sample("S1b", "LUAD", "Study1", patient="P1"),
@@ -140,7 +142,7 @@ def test_unknown_samples_pass_through_untouched() -> None:
 # ---------------------------------------------------------------------------
 
 def test_multi_oncotree_patient_becomes_one_unit_per_code() -> None:
-    """Two diagnoses, two units — each cancer type keeps its own denominator."""
+    """Two diagnoses, two units -- each cancer type keeps its own denominator."""
     samples = [
         Sample("S1a", "LUAD", "Study1", patient="P1"),
         Sample("S1b", "SKCM", "Study1", patient="P1"),
@@ -226,8 +228,8 @@ def test_multi_panel_patient_is_covered_by_the_union() -> None:
 
     by_pos = {r.start: r for r in rows}
     assert not uncovered
-    # Inside the shared region both patients are covered, and P1 — on two
-    # panels — is still counted once.
+    # Inside the shared region both patients are covered, and P1 -- on two
+    # panels -- is still counted once.
     assert by_pos[150].oncotree_patient_counts == [2]
     assert by_pos[150].oncotree_variant_counts == [1]
     # Beyond the narrow panel only P1 is covered, and their wide-panel variant
@@ -308,3 +310,53 @@ def test_same_patient_id_in_two_studies_is_rejected() -> None:
         else:
             with pytest.raises(ValueError, match="Duplicate patient unit"):
                 itc.add_patients(units)
+
+
+def test_duplicate_sample_id_in_one_study_is_rejected(tmp_path) -> None:
+    """The check the coverage index used to make, now that its keys are units.
+
+    Two rows claiming one sample for two patients would put both patients in the
+    denominator while the sample's mutations reached only one of them.
+    """
+    samples = tmp_path / "samples.tsv"
+    samples.write_text(
+        "sample\tpatient\toncotree\tstudy\n"
+        "S1\tP1\tLUAD\tS\n"
+        "S1\tP2\tLUAD\tS\n"
+    )
+    with pytest.raises(ValueError, match="listed more than once"):
+        read_samples(samples)
+
+
+def test_oncotree_code_is_stripped_before_it_becomes_a_unit() -> None:
+    """A padded code must not split one patient across two units.
+
+    ``partition_by_oncotree`` validates the stripped code, so keeping the padded
+    one would make " LUAD" a cancer type of its own and give this patient two
+    units -- two denominators for one diagnosis.
+    """
+    kept, excluded = partition_by_oncotree(
+        [
+            Sample("S1", "LUAD", "S", patient="P1"),
+            Sample("S2", " LUAD", "S", patient="P1"),
+        ],
+        {"LUAD"},
+    )
+    assert excluded == {}
+    assert {s.oncotree for s in kept} == {"LUAD"}
+    assert len(collapse_to_patients(kept, [], "S").units) == 1
+
+
+def test_collapse_records_the_sample_ids_it_merged() -> None:
+    """The audit trail from a unit back to the samples.tsv rows behind it."""
+    units = collapse_to_patients(
+        [
+            Sample("S1", "LUAD", "Study1", patient="P1"),
+            Sample("S2", "LUAD", "Study1", patient="P1"),
+        ],
+        [],
+        "Study1",
+    ).units
+    itc = _index(units, {None: [Interval("chr1", 100, 200)]})
+    _rows, _unc, _drop, _pr, coverage = collate(itc, [])
+    assert [r.sample_ids for r in coverage] == [["S1", "S2"]]

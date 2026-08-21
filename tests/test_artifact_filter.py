@@ -11,6 +11,7 @@ from cancer_mutation_atlas.artifact_filter import (
     add_curated_panel_dropouts,
     apply_gdc_wgs_artifact_filters,
     compute_panel_freq_stats,
+    dedupe_case_variants,
     load_repeat_intervals,
     min_alt_depth_mask,
     mismapping_filter,
@@ -922,3 +923,59 @@ def test_curated_panels_actually_drop_samples_end_to_end():
         select_blacklisted_panels(summary), summary, {"VICC-01-T5A": "dup"})
     panels = pd.Series(["KEEP", "VICC-01-T5A", "KEEP"])
     assert list(panel_dropout_mask(panels, out["panel"].tolist())) == [True, False, True]
+
+
+# ---------------------------------------------------------------------------
+# Case-level variant dedup (shared by TCGA / ALCHEMIST / CPTAC_open)
+# ---------------------------------------------------------------------------
+
+def _case_rows(depths):
+    return pd.DataFrame({
+        "contig": ["chr1"] * len(depths),
+        "start": [100] * len(depths),
+        "ref": ["A"] * len(depths),
+        "alt": ["T"] * len(depths),
+        "sample": ["CASE1"] * len(depths),
+        "alt_depth": [a for a, _t in depths],
+        "total_depth": [t for _a, t in depths],
+    })
+
+
+def test_dedupe_case_variants_keeps_the_deepest_alt_depth() -> None:
+    """Same rule as collate._depth_rank: alt depth first, total depth only to break ties.
+
+    The row with total_depth=900 is NOT the winner -- a deeper pile of reads at a
+    site says nothing about how well the alt allele is supported.
+    """
+    out, dropped = dedupe_case_variants(_case_rows([("5", "500"), ("40", "80"), ("12", "900")]))
+    assert dropped == 2
+    assert out["alt_depth"].tolist() == ["40"]
+
+
+def test_dedupe_case_variants_prefers_a_call_with_depth_over_one_without() -> None:
+    out, dropped = dedupe_case_variants(_case_rows([(None, "999"), ("7", "20")]))
+    assert dropped == 1
+    assert out["alt_depth"].tolist() == ["7"]
+
+
+def test_dedupe_case_variants_does_not_depend_on_row_order() -> None:
+    """The tie-break reads the depths, so aliquot read order cannot change it."""
+    rows = _case_rows([("5", "500"), ("40", "80"), ("12", "900")])
+    forward, _ = dedupe_case_variants(rows)
+    reverse, _ = dedupe_case_variants(rows.iloc[::-1].reset_index(drop=True))
+    assert forward.values.tolist() == reverse.values.tolist()
+
+
+def test_dedupe_case_variants_keeps_distinct_variants_and_cases() -> None:
+    df = pd.DataFrame({
+        "contig": ["chr1", "chr1", "chr2"],
+        "start": [100, 100, 100],
+        "ref": ["A", "A", "A"],
+        "alt": ["T", "G", "T"],
+        "sample": ["CASE1", "CASE1", "CASE1"],
+        "alt_depth": ["5", "5", "5"],
+        "total_depth": ["50", "50", "50"],
+    })
+    out, dropped = dedupe_case_variants(df)
+    assert dropped == 0
+    assert list(out.columns) == list(df.columns)

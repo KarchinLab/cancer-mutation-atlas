@@ -57,7 +57,7 @@ an auto-generated `prepared/manifest.json`.
 - **The atlas counts patients, merging samples.** `samples.tsv` carries a required
   `patient` column, and collation collapses a study's samples onto patient by
   OncoTree units before counting anything (`collate.collapse_to_patients`);
-  every count downstream — denominators, TMB, the per-patient parquet — is per
+  every count downstream -- denominators, TMB, the per-patient parquet -- is per
   patient. Prep stages still count samples. Studies merge everything a case
   has rather than selecting among its files; `patient_id_source` in each
   `StudySpec` records where the ids come from.

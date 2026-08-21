@@ -33,21 +33,21 @@ The workflow proceeds in the following stages:
    field, normal-genotype check, minimum alt read depth), validates reference
    alleles, and writes the same normalised outputs.
 
-3. **Patient union** — collapses every study's samples onto patients before
+3. **Patient union** -- collapses every study's samples onto patients before
    anything is counted, so prevalence is a per-patient quantity regardless of
    how a study delivers its data (see
    [Counting unit: the patient](#counting-unit-the-patient)).
 
-4. **Collation** — merges all study outputs into
+4. **Collation** -- merges all study outputs into
    `prepared/atlas.germline_unfiltered.tsv`, computing per-variant prevalence
    across OncoTree types and studies.
 
-5. **Germline filtering** — annotates variants with population allele
+5. **Germline filtering** -- annotates variants with population allele
    frequencies (via OpenCravat / 1000 Genomes), removes common germline
    variants, rescues known cancer hotspots, and applies Panel of Normals
    filters to produce the final `prepared/atlas.tsv`.
 
-6. **Reporting** — generates `prepared/qc_report.html` (attrition and QC
+6. **Reporting** -- generates `prepared/qc_report.html` (attrition and QC
    statistics) and `prepared/exploration.html` (interactive variant explorer).
 
 All intermediate and final outputs land in `prepared/` inside the base
@@ -73,7 +73,7 @@ file formats and coverage/sample conventions.
 ## Counting unit: the patient
 
 Prevalence is a per-patient quantity, but studies deliver *samples*, and a
-patient may contribute several — GENIE re-biopsies (~12% of its patients), GDC
+patient may contribute several -- GENIE re-biopsies (~12% of its patients), GDC
 cases with several aliquot files. Counting samples would let a repeatedly
 sampled patient contribute several times to both the numerator and the
 denominator, which biases rare variants and small OncoTree leaves most.
@@ -89,18 +89,18 @@ uniformly for every study:
   is covered wherever either covers, so a variant seen on one panel is not
   discarded because another of their samples used a narrower one. They are
   still counted once in the denominator over that union.
-- **The unit is patient × OncoTree code.** A patient with two distinct
+- **The unit is patient x OncoTree code.** A patient with two distinct
   diagnoses belongs in both cancer types' denominators; merging them would file
   one tumour's variants under the other's cancer type. Such patients are
   reported per study in the QC report's Patient Collapse section (and in
-  `collate_dropout.json` → `patient_collapse`); `cma collate
+  `collate_dropout.json` -> `patient_collapse`); `cma collate
   --exclude-multi-oncotree-patients` drops them from the atlas instead.
 
 Because the collapse happens at collation, the study prep stages stay simple:
 each study emits one row per sample in `samples.tsv` with a `patient` column
 saying who that sample belongs to, and merges everything a case has rather than
-choosing among its files. The column is required — a study that omitted it
-would have each of its samples counted as a separate patient — and the choice
+choosing among its files. The column is required -- a study that omitted it
+would have each of its samples counted as a separate patient -- and the choice
 is recorded per study as `patient_id_source` in
 [`studies/_spec.py`](src/cancer_mutation_atlas/studies/_spec.py).
 
@@ -116,8 +116,8 @@ by `(contig, start)`. Columns:
 3. `ref` — reference sequence
 4. `alt` — mutant sequence
 5. OncoTree cancer types — leaf nodes only
-6. OncoTree variant counts — patients carrying the variant per OncoTree type
-7. OncoTree patient counts — patients with coverage at this position per OncoTree type
+6. OncoTree variant counts -- patients carrying the variant per OncoTree type
+7. OncoTree patient counts -- patients with coverage at this position per OncoTree type
 8. Study names
 9. Per-study variant counts
 10. Per-study patient counts
@@ -149,9 +149,9 @@ in Python, R, or SQL (e.g. DuckDB). All use snappy compression.
 **`atlas.study.parquet`** — germline-filtered, one row per variant × study, same columns as
 above with `study` in place of `oncotree_type`.
 
-**`atlas.per_patient.parquet`** — germline-filtered, one row per variant × patient unit:
+**`atlas.per_patient.parquet`** -- germline-filtered, one row per variant x patient unit:
 
-**`atlas.germline_unfiltered.per_patient.parquet`** — pre-filter equivalent of the above.
+**`atlas.germline_unfiltered.per_patient.parquet`** -- pre-filter equivalent of the above.
 
 | column | type | description |
 |---|---|---|
@@ -195,19 +195,19 @@ all mutation files in a single pass: variants are keyed by
 `(contig, start, ref, alt)`, and for each variant the carrier set is intersected
 with the **Coverage Index** to produce per-OncoTree and per-study
 `(variant_count, patient_count)` pairs. The patient count is the number of
-patients whose coverage overlaps the variant position — the denominator for
+patients whose coverage overlaps the variant position -- the denominator for
 prevalence.
 
 The Coverage Index ([`model.CoverageIndex`](src/cancer_mutation_atlas/model.py)) is
 a breakpoint-compressed per-contig index built from each study's coverage BED
 plus its patient units. It supports two queries:
 
-- **position → covered patients**: which patients have coverage at this contig/position?
-- **patient → metadata**: patient identifier, OncoTree leaf, and study for a unit.
+- **position -> covered patients**: which patients have coverage at this contig/position?
+- **patient -> metadata**: patient identifier, OncoTree leaf, and study for a unit.
 
 A patient assayed on several panels belongs to all of them and is counted once
-wherever any covers, so the index aggregates by *patient class* — the set of
-panels a unit sits on — rather than summing per-panel tallies.
+wherever any covers, so the index aggregates by *patient class* -- the set of
+panels a unit sits on -- rather than summing per-panel tallies.
 
 Patient identifiers must be globally unique across studies; the loader halts on
 duplicates.

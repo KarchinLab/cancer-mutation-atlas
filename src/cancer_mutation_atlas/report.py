@@ -815,20 +815,27 @@ def _attrition_table(
 
 
 def _patient_collapse_table(dropout_stats: CollateDropoutStats) -> str:
-    """Per-study sample → patient-unit collapse, including the multi-diagnosis flag."""
+    """Per-study sample -> patient-unit collapse, including the multi-diagnosis flag."""
     rows = ""
     for name, c in sorted(dropout_stats.patient_collapse.items()):
         def _plain(n: int) -> str:
-            return "—" if not n else f"{n:,}"
+            return "&mdash;" if not n else f"{n:,}"
 
         # Repeat sampling and multi-panel patients are handled by the collapse,
         # so they are reported plainly.  A patient with two OncoTree codes is
         # the case still open to judgement, so it is highlighted.
+        # The unit span is omitted rather than shown as "(0 units)" when
+        # --exclude-multi-oncotree-patients dropped these patients instead of
+        # splitting them; the "excluded" line below says what happened.
+        units_span = (
+            f' <span class="na">({c.units_from_multi_oncotree_patients:,} units)</span>'
+            if c.units_from_multi_oncotree_patients
+            else ""
+        )
         multi_onco = (
-            f'<b style="color:#dc2626">{c.multi_oncotree_patients:,}</b> '
-            f'<span class="na">({c.units_from_multi_oncotree_patients:,} units)</span>'
+            f'<b style="color:#dc2626">{c.multi_oncotree_patients:,}</b>{units_span}'
             if c.multi_oncotree_patients
-            else "—"
+            else "&mdash;"
         )
         excluded = (
             f'<br><b style="color:#dc2626">{c.excluded_multi_oncotree_patients:,} excluded</b>'

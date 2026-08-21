@@ -24,7 +24,7 @@ patient, so collation collapses each study's samples onto patients before
 counting anything (CMA-44); a study that never said where its patient ids come
 from would have each of its samples silently counted as a separate patient.
 ``patient_id_source`` is therefore required, and ``aliquot_policy`` has lost
-``select_one`` — with patients as the counting unit, dropping a case's other
+``select_one`` -- with patients as the counting unit, dropping a case's other
 aliquot files can only lose real variants.
 """
 
@@ -36,13 +36,20 @@ from dataclasses import dataclass
 # host several aliquot files per case.
 #
 # There is one policy, not a choice: everything a case has is merged.  Selecting
-# one file per case — TCGA's old tumour-type priority — was a workaround for
+# one file per case -- TCGA's old tumour-type priority -- was a workaround for
 # counting samples, where unioning two tumours' calls inflated that sample's
 # apparent burden.  Collation now counts *patients* (see
 # ``cancer_mutation_atlas.collate.collapse_to_patients``): a variant counts once
 # per patient however many of their files carry it, so discarding a case's other
 # aliquots only loses real variants.  ``select_one`` is therefore not a legal
-# answer — re-introducing it is an ImportError, not a quiet loss of sensitivity.
+# answer -- re-introducing it is an ImportError, not a quiet loss of sensitivity.
+#
+# The dedup after the union is one shared rule, not a per-study one:
+# ``artifact_filter.dedupe_case_variants`` keeps the best-supported row for a
+# variant, matching what ``collate._depth_rank`` does when a *patient's* samples
+# repeat one.  Two stages collapse duplicates and they must agree, or the depth
+# and VAF in atlas.per_patient.parquet would depend on which stage got there
+# first.
 ALIQUOT_POLICIES = frozenset({
     "single",      # exactly one source file per case; nothing to reconcile
     "merge_all",   # several exist, all are unioned under the case id, then deduped
@@ -90,7 +97,7 @@ class StudyPolicy:
     #: own terms (e.g. "GDC case submitter_id", "GENIE PATIENT_ID").  Required:
     #: collation counts patients, so a study that never answered this would have
     #: every sample counted as its own patient.  Say so explicitly when the
-    #: sample *is* the patient — that is an answer, not an absence of one.
+    #: sample *is* the patient -- that is an answer, not an absence of one.
     patient_id_source: str
     #: Cohort-level artifact regime.
     artifact_filter: str
@@ -125,7 +132,7 @@ class StudyPolicy:
             raise ValueError(f"{name}: rationale is required and must be non-empty")
         if not self.patient_id_source.strip():
             raise ValueError(
-                f"{name}: patient_id_source is required and must be non-empty — name the "
+                f"{name}: patient_id_source is required and must be non-empty -- name the "
                 "source field the samples.tsv 'patient' column is built from (collation "
                 "counts patients, not samples)"
             )

@@ -26,7 +26,7 @@ SPEC = StudySpec(
         rationale=(
             "GDC ensemble masked WXS MAFs; GDC's own masking already removes the "
             "germline/PoN class.  All of a case's aliquot MAFs are merged, with the "
-            "depth floor applied per aliquot first — the former select-one rule "
+            "depth floor applied per aliquot first -- the former select-one rule "
             "(primary > new-primary > recurrent > metastatic) existed to stop a "
             "sample's count becoming the union of biologically distinct tumours, "
             "which counting patients rather than samples now handles.  Coverage is "
