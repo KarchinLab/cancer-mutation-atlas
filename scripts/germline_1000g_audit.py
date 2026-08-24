@@ -214,7 +214,10 @@ def main() -> None:
 
     # ---------------------------------------------------------------- (B) --
     section("2. Per-column coverage -- how much does each database actually say?")
-    print(f"  {'column':<34}{'non-null':>12}{'%':>8}{'> 0':>12}{'> thr':>12}")
+    print("A column where '> 0' EQUALS '> thr' comes from a cohort too small for")
+    print("this threshold: one observed allele already clears it, so the column")
+    print("is a presence test in disguise -- unsafe inside a popmax.\n")
+    print(f"  {'column':<34}{'non-null':>12}{'%':>8}{'> 0':>12}{'> thr':>12}  flag")
     parts = []
     for c in candidates:
         parts += [
@@ -227,8 +230,12 @@ def main() -> None:
         for i, c in enumerate(candidates):
             nn, gt0, gtt = vals[3 * i], vals[3 * i + 1], vals[3 * i + 2]
             pct = 100.0 * nn / total if total else 0.0
-            star = "  <- read by code" if c in {col for _, col in CODE_COLUMNS} else ""
-            print(f"  {c:<34}{nn:>12,}{pct:>7.1f}%{gt0:>12,}{gtt:>12,}{star}")
+            flags = []
+            if c in {col for _, col in CODE_COLUMNS}:
+                flags.append("<- read by code")
+            if gt0 and gt0 == gtt:
+                flags.append("SMALL COHORT")
+            print(f"  {c:<34}{nn:>12,}{pct:>7.1f}%{gt0:>12,}{gtt:>12,}  {' '.join(flags)}")
 
     # ---------------------------------------------------------------- (C) --
     section("3. Replay of classify_variants' elif chain (OC table only)")
@@ -315,17 +322,26 @@ def main() -> None:
                    "gnomad4__af_asj", "gnomad4__af_eas", "gnomad4__af_fin",
                    "gnomad4__af_mid", "gnomad4__af_nfe", "gnomad4__af_rem",
                    "gnomad4__af_sas"]
+    # gvs_mid_af / gvs_oth_af are small enough that one allele clears 0.0004
+    # (see the SMALL COHORT flags in section 2), so they are excluded here --
+    # and AoU's own precomputed gvs_max_af includes them.
     AOU_POPS = ["allofus250k__gvs_afr_af", "allofus250k__gvs_amr_af",
                 "allofus250k__gvs_eas_af", "allofus250k__gvs_eur_af",
-                "allofus250k__gvs_mid_af", "allofus250k__gvs_oth_af",
                 "allofus250k__gvs_sas_af"]
     ESP_POPS = ["esp6500__ea_pop_af", "esp6500__aa_pop_af"]
 
     base = {role: expr(col) for role, col in CODE_COLUMNS}
     gnomad_global = expr("gnomad4__af")
     gnomad_popmax = coalesce_max(set(cols), GNOMAD_POPS)
-    aou_popmax = (expr("allofus250k__gvs_max_af") if "allofus250k__gvs_max_af" in cols
-                  else coalesce_max(set(cols), AOU_POPS))
+    # gnomAD's own grpmax excludes the bottleneck/founder groups -- a spike in
+    # the Amish or Ashkenazi subset is not evidence the variant is common.
+    GNOMAD_BOTTLENECK = {"gnomad4__af_ami", "gnomad4__af_asj",
+                         "gnomad4__af_fin", "gnomad4__af_rem"}
+    gnomad_grpmax = coalesce_max(
+        set(cols), [c for c in GNOMAD_POPS if c not in GNOMAD_BOTTLENECK]
+    )
+    aou_maxaf = expr("allofus250k__gvs_max_af")   # AoU's own, includes small groups
+    aou_popmax = coalesce_max(set(cols), AOU_POPS)  # large groups only
     esp_popmax = coalesce_max(set(cols), ESP_POPS)
 
     def variant(**over):
@@ -337,13 +353,15 @@ def main() -> None:
         ("current (af_nfe; 1000G any presence)", variant(), "presence"),
         ("A: 1000G at af_threshold", variant(), "threshold"),
         ("B: gnomAD -> global af", variant(gnomad4=gnomad_global), "presence"),
-        ("C: gnomAD -> ancestry popmax", variant(gnomad4=gnomad_popmax), "presence"),
+        ("C: gnomAD -> popmax, all 10 groups", variant(gnomad4=gnomad_popmax), "presence"),
+        ("C': gnomAD -> grpmax (no bottleneck)", variant(gnomad4=gnomad_grpmax), "presence"),
         ("D: ESP -> max(ea, aa)", variant(esp6500=esp_popmax), "presence"),
-        ("E: AoU -> gvs_max_af", variant(aou=aou_popmax), "presence"),
-        ("C+D+E (all popmax)",
-         variant(gnomad4=gnomad_popmax, esp6500=esp_popmax, aou=aou_popmax), "presence"),
-        ("A+C+D+E (popmax, 1000G at thr)",
-         variant(gnomad4=gnomad_popmax, esp6500=esp_popmax, aou=aou_popmax), "threshold"),
+        ("E: AoU -> gvs_max_af (incl. small)", variant(aou=aou_maxaf), "presence"),
+        ("E': AoU -> popmax, large groups", variant(aou=aou_popmax), "presence"),
+        ("C'+D+E' (popmax, large cohorts)",
+         variant(gnomad4=gnomad_grpmax, esp6500=esp_popmax, aou=aou_popmax), "presence"),
+        ("A+C'+D+E' (large-cohort popmax + A)",
+         variant(gnomad4=gnomad_grpmax, esp6500=esp_popmax, aou=aou_popmax), "threshold"),
     ]
     print(f"  {'scenario':<38}{'flagged':>10}{'1000G':>10}{'1000G %':>9}{'retained':>13}")
     for label, (roles, tge), rule in scenarios:

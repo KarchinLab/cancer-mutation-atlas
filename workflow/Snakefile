@@ -405,7 +405,9 @@ rule germline_opencravat:
         f"{OUT}/oc_output/oc_input.tsv.sqlite",
     params:
         out_dir=f"{OUT}/oc_output",
-        # Keys ending in _af_field are column names, not module slugs; skip them.
+        # Tolerated for older config.yaml files that still carry *_af_field
+        # keys: those named AF columns, not module slugs, and are no longer
+        # used at all (the columns live in germline.AF_COLUMNS).
         modules=" ".join(str(v) for k, v in _OC_MODULES.items()
                          if not k.endswith("_af_field")),
     shell:

@@ -1,13 +1,15 @@
 """Germline variant filtering for the Cancer Mutation Atlas.
 
 Pipeline:
-  1. Population frequency check (gnomAD4 non-cancer, ALFA, Regeneron/BRAVO,
-     All of Us, ESP6500): AF > threshold → germline candidate.
-  2. 1000 Genomes presence check: any AF > 0 → germline candidate.
-  3. Cancer Hotspots rescue (allele-level): if the exact (chrom, pos, ref, alt)
+  1. Population frequency check (gnomAD4, ALFA, Regeneron/BRAVO, All of Us,
+     ESP6500, 1000 Genomes): AF > threshold → germline candidate.  Every
+     database is held to the same threshold.  For databases that report
+     per-ancestry frequencies the highest ancestry group is used, not a
+     pooled total — see AF_COLUMNS.
+  2. Cancer Hotspots rescue (allele-level): if the exact (chrom, pos, ref, alt)
      appears in the Cancer Hotspots database the variant is retained even if it
      would otherwise be flagged as a germline candidate.
-  4. Panel of Normals filter: variants in GDC or GATK PoN are removed with no
+  3. Panel of Normals filter: variants in GDC or GATK PoN are removed with no
      rescue.
 
 OpenCravat output is read from the SQLite database produced by ``oc run``.
@@ -22,7 +24,7 @@ import contextlib
 import csv
 import gzip
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
@@ -107,26 +109,70 @@ def load_pon_vcf(path: Path) -> frozenset[VariantKey]:
 # OpenCravat output parser
 # ---------------------------------------------------------------------------
 
+# Columns in the OC ``variant`` table each database contributes, keyed by role.
+# A role's AF is the MAXIMUM over whichever of its columns are present; missing
+# columns are ignored, and a role with no present column yields None.
+#
+# gnomAD and ESP report per-ancestry frequencies and are read across all their
+# ancestry groups.  Reading one group (previously gnomad4__af_nfe and
+# esp6500__ea_pop_af, both European) misses variants common in another ancestry.
+# A pooled total is not a substitute: pooling divides an ancestry-specific
+# frequency by that group's share of the cohort, which can push a genuinely
+# common variant back under the threshold.  ALFA, Regeneron and 1000 Genomes
+# expose only a pooled total, so that is what they contribute.
+AF_COLUMNS: dict[str, tuple[str, ...]] = {
+    "gnomad4": (
+        "gnomad4__af_afr", "gnomad4__af_amr", "gnomad4__af_asj",
+        "gnomad4__af_eas", "gnomad4__af_fin", "gnomad4__af_mid",
+        "gnomad4__af_nfe", "gnomad4__af_rem", "gnomad4__af_sas",
+    ),
+    "alfa": ("alfa__total_freq",),
+    "regeneron": ("regeneron__ALL_AF",),
+    "aou": (
+        "allofus250k__gvs_afr_af", "allofus250k__gvs_amr_af",
+        "allofus250k__gvs_eas_af", "allofus250k__gvs_eur_af",
+        "allofus250k__gvs_oth_af", "allofus250k__gvs_sas_af",
+    ),
+    "esp6500": ("esp6500__aa_pop_af", "esp6500__ea_pop_af"),
+    "thousandgenomes": ("thousandgenomes__af",),
+}
+
+# Deliberately NOT in AF_COLUMNS, and why.  Each of these is a cohort small
+# enough that its smallest possible non-zero AF already exceeds the 0.0004
+# threshold, so a single observed carrier would clear it — the same defect as
+# the old "1000 Genomes presence" rule, reintroduced through a maximum.
+#
+#   gnomad4__af_ami            Amish, n ~ 450        (min non-zero AF ~ 0.001)
+#   allofus250k__gvs_mid_af    Middle Eastern, small
+#   allofus250k__gvs_max_af    AoU's own maximum — includes gvs_mid_af
+#   thousandgenomes__{afr,amr,eas,eur,sas}_af
+#                              superpopulations of ~500-1000 samples
+#
+# Verify against a given OC database with scripts/germline_1000g_audit.py: a
+# column whose "> 0" count equals its "> threshold" count is in this class.
+_EXCLUDED_SMALL_COHORT_COLUMNS = (
+    "gnomad4__af_ami",
+    "allofus250k__gvs_mid_af",
+    "allofus250k__gvs_max_af",
+    "thousandgenomes__afr_af",
+    "thousandgenomes__amr_af",
+    "thousandgenomes__eas_af",
+    "thousandgenomes__eur_af",
+    "thousandgenomes__sas_af",
+)
+
+
 @dataclass
 class _OcModuleConfig:
-    """Mapping from logical role → OC module name + AF column name.
+    """Which OC ``variant`` columns each role reads.
 
     Column names must match those in the OC SQLite ``variant`` table, which
     uses the ``<module>__<field>`` convention for all annotator columns.
     """
 
-    gnomad4_module: str = "gnomad4"
-    gnomad4_non_cancer_field: str = "af_nfe"      # non-Finnish European non-cancer AF
-    alfa_module: str = "alfa"
-    alfa_af_field: str = "total_freq"             # OC column: alfa__total_freq
-    regeneron_module: str = "regeneron"
-    regeneron_af_field: str = "ALL_AF"            # OC column: regeneron__ALL_AF
-    aou_module: str = "allofus250k"
-    aou_af_field: str = "gvs_all_af"             # OC column: allofus250k__gvs_all_af
-    esp6500_module: str = "esp6500"
-    esp6500_af_field: str = "ea_pop_af"           # OC column: esp6500__ea_pop_af (EA; no global AF)
-    thousandgenomes_module: str = "thousandgenomes"
-    thousandgenomes_af_field: str = "af"          # OC column: thousandgenomes__af
+    af_columns: dict[str, tuple[str, ...]] = field(
+        default_factory=lambda: dict(AF_COLUMNS)
+    )
 
 
 def parse_oc_output(
@@ -152,15 +198,6 @@ def parse_oc_output(
 
     cfg = module_config or _OcModuleConfig()
 
-    module_roles = [
-        (cfg.gnomad4_module, cfg.gnomad4_non_cancer_field, "gnomad4"),
-        (cfg.alfa_module, cfg.alfa_af_field, "alfa"),
-        (cfg.regeneron_module, cfg.regeneron_af_field, "regeneron"),
-        (cfg.aou_module, cfg.aou_af_field, "aou"),
-        (cfg.esp6500_module, cfg.esp6500_af_field, "esp6500"),
-        (cfg.thousandgenomes_module, cfg.thousandgenomes_af_field, "thousandgenomes"),
-    ]
-
     result: dict[VariantKey, dict[str, float | None]] = {}
 
     with contextlib.closing(sqlite3.connect(oc_sqlite_path)) as conn:
@@ -184,16 +221,32 @@ def parse_oc_output(
         ]
         roles: list[str] = []
 
-        for module, field, role in module_roles:
-            col = f"{module}__{field}"
-            if col in existing_cols:
-                selects.append(f'"{col}" AS {role}_af')
-            else:
+        for role, columns in cfg.af_columns.items():
+            present = [c for c in columns if c in existing_cols]
+            missing = [c for c in columns if c not in existing_cols]
+            if missing:
                 logger.warning(
-                    "Column '%s' not found in OC variant table — annotator may have errored",
-                    col,
+                    "Columns %s not found in OC variant table for role '%s' — "
+                    "annotator may have errored or the module version differs",
+                    ", ".join(missing),
+                    role,
+                )
+            if not present:
+                logger.error(
+                    "Role '%s' has no usable AF column; it will contribute no "
+                    "germline calls.  Expected one of: %s",
+                    role,
+                    ", ".join(columns),
                 )
                 selects.append(f"NULL AS {role}_af")
+            elif len(present) == 1:
+                selects.append(f'"{present[0]}" AS {role}_af')
+            else:
+                # Highest ancestry group wins.  SQLite's scalar MAX() returns
+                # NULL if ANY argument is NULL, so floor each column at -1 and
+                # map the all-NULL result (-1) back to NULL.
+                inner = ", ".join(f'COALESCE("{c}", -1)' for c in present)
+                selects.append(f"NULLIF(MAX({inner}), -1) AS {role}_af")
             roles.append(role)
 
         query = f"SELECT {', '.join(selects)} FROM variant"
@@ -247,11 +300,6 @@ def _exceeds_af(afs: dict[str, float | None], role: str, threshold: float) -> bo
     return af is not None and af > threshold
 
 
-def _any_1000g(afs: dict[str, float | None]) -> bool:
-    af = afs.get("thousandgenomes")
-    return af is not None and af > 0.0
-
-
 def classify_variants(
     rows: list[OutputRow],
     oc_data: dict[VariantKey, dict[str, float | None]],
@@ -268,7 +316,10 @@ def classify_variants(
         hotspots: Allele-level Cancer Hotspot keys (rescue set).
         pon_gdc: Variant keys from the GDC Panel of Normals.
         pon_gatk: Variant keys from the GATK best-practices Panel of Normals.
-        af_threshold: Population AF above which a variant is germline candidate.
+        af_threshold: Population AF above which a variant is a germline
+            candidate.  Applied uniformly to every database, 1000 Genomes
+            included — 1000 Genomes was previously removed on any non-zero AF,
+            which its 2504 samples cannot distinguish from a single carrier.
 
     Returns:
         (retained_rows, stats)
@@ -301,7 +352,7 @@ def classify_variants(
             germline_reason = "aou"
         elif _exceeds_af(afs, "esp6500", af_threshold):
             germline_reason = "esp6500"
-        elif _any_1000g(afs):
+        elif _exceeds_af(afs, "thousandgenomes", af_threshold):
             germline_reason = "thousandgenomes"
 
         if germline_reason is None:
