@@ -323,6 +323,7 @@ def _tmb_figure(atlas_stats: AtlasStats) -> go.Figure | None:
         tmb = s.tmb_per_mb
         traces.append(go.Box(
             name=name,
+            x=[name],  # precomputed boxes need an explicit category, else all land at x=0
             q1=[tmb.p25],
             median=[tmb.median],
             q3=[tmb.p75],
@@ -346,7 +347,10 @@ def _tmb_figure(atlas_stats: AtlasStats) -> go.Figure | None:
         **_base_layout(
             title="Tumor Mutational Burden by Study",
             yaxis_title="Mutations per megabase",
-            height=420,
+            xaxis={"type": "category", "tickangle": -30, "showgrid": False},
+            width=max(480, 90 * len(traces) + 160),
+            height=460,
+            margin={"l": 70, "r": 40, "t": 50, "b": 130},
             showlegend=False,
         )
     )
