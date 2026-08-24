@@ -107,8 +107,10 @@ def dedupe_case_variants(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     Returns:
         ``(deduped, n_dropped)``.
     """
-    alt = pd.to_numeric(df["alt_depth"], errors="coerce").fillna(-1)
-    total = pd.to_numeric(df["total_depth"], errors="coerce").fillna(-1)
+    # cast for the same reason min_alt_depth_mask does: to_numeric is typed as
+    # returning a scalar for scalar input, and only the Series branch has fillna.
+    alt = cast(pd.Series, pd.to_numeric(df["alt_depth"], errors="coerce")).fillna(-1)
+    total = cast(pd.Series, pd.to_numeric(df["total_depth"], errors="coerce")).fillna(-1)
     ranked = (
         df.assign(_alt_rank=alt, _total_rank=total)
         .sort_values(["_alt_rank", "_total_rank"], ascending=False, kind="mergesort")
