@@ -83,9 +83,15 @@ rule cptac_open_mutations:
         import json
         import sys
 
-        from cancer_mutation_atlas.artifact_filter import dedupe_case_variants, min_alt_depth_mask
+        from cancer_mutation_atlas.artifact_filter import (
+            dedupe_case_variants,
+            gdc_sample_ids,
+            min_alt_depth_mask,
+        )
 
         df_meta = pd.read_csv(input.metadata)
+        # The tumour sample the file came from, not the case -- see gdc_sample_ids.
+        df_meta["cma_sample"], _n_fallback = gdc_sample_ids(df_meta)
 
         n_files = len(df_meta)
         n_cases = df_meta["submitter_id"].nunique()
@@ -132,7 +138,7 @@ rule cptac_open_mutations:
             if chunk.empty:
                 n_no_variant_rows += 1
                 continue
-            chunk["sample"] = row.submitter_id
+            chunk["sample"] = row.cma_sample
 
             # Atlas-wide low-confidence-call floor (germline_filter.min_tumor_ad),
             # applied per aliquot BEFORE a case's MAFs are merged below -- same
@@ -224,11 +230,15 @@ rule cptac_open_samples:
     output:
         f"{OUT}/CPTAC_open/samples.tsv",
     run:
+        from cancer_mutation_atlas.artifact_filter import gdc_sample_ids
+
         df = pd.read_csv(input.metadata)
-        samples = df.drop_duplicates(subset="submitter_id")
+        df["cma_sample"], _n_fallback = gdc_sample_ids(df)
+        samples = df.drop_duplicates(subset="cma_sample")
         pd.DataFrame({
-            "sample":   samples["submitter_id"],
-            # One GDC case per patient; the column is required either way.
+            # The tumour sample barcode; the GDC case is the patient it
+            # belongs to (see artifact_filter.gdc_sample_ids).
+            "sample":   samples["cma_sample"],
             "patient":  samples["submitter_id"],
             "oncotree": samples["oncotree_code"],
             "study":    "CPTAC_open",

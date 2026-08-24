@@ -43,28 +43,32 @@ rule tcga_metadata:
 # --- Mutations: parse per-aliquot ensemble masked MAFs --------------------
 
 rule tcga_mutations:
-    """Parse TCGA ensemble masked MAFs into CMA mutations.tsv, merging ALL of a
-    case's aliquot MAFs.
+    """Parse TCGA ensemble masked MAFs into CMA mutations.tsv, reading every
+    aliquot MAF a case has.
 
-    A case (submitter_id) is both the sample unit and the patient, but GDC may
-    have several aliquot MAFs per case (replicate aliquots, or distinct tumor
-    samples -- primary vs metastatic/recurrent).  This rule used to select one MAF
-    per case, by tumor-sample priority, because unioning disparate tumors' calls
-    inflated that *sample's* apparent mutation count.  Collation now counts
-    patients: a variant counts once per patient however many of their aliquots
-    report it (see collate.collapse_to_patients), so selecting one file only
-    discards real variants.  Every aliquot MAF is therefore read, in the same two
-    passes ALCHEMIST and CPTAC_open use:
+    The patient is the case (submitter_id); the sample is the tumour sample the
+    file came from (tumor_sample_barcode).  GDC may hold several aliquot MAFs per
+    case -- replicate aliquots of one sample, or genuinely distinct tumour samples
+    (primary vs metastatic/recurrent) -- so rows are stamped with the sample
+    barcode and it is collation that unions a patient's samples.
+
+    This rule used to select one MAF per case by tumour-sample priority, because
+    unioning disparate tumours' calls inflated that sample's apparent mutation
+    count.  Counting patients (collate.collapse_to_patients) removes the reason:
+    a variant counts once per patient however many of their samples report it, so
+    selecting one file only discarded real variants.  Two passes, as ALCHEMIST and
+    CPTAC_open use:
 
       1. Depth filter -- each aliquot's rows are filtered on minimum tumor
-         alt-depth (germline_filter.min_tumor_ad) BEFORE the case's aliquots are
-         merged, so a low-confidence call in one aliquot can't be rescued by
-         deduplicating against a passing call in another.
-      2. Union + dedupe -- the case's surviving rows are concatenated under the
-         case-level submitter_id and deduplicated on (contig, start, ref, alt,
-         sample), keeping the highest total_depth observation.
+         alt-depth (germline_filter.min_tumor_ad) BEFORE anything is merged, so a
+         low-confidence call in one aliquot can't be rescued by deduplicating
+         against a passing call in another.
+      2. Union + dedupe -- surviving rows are concatenated and deduplicated on
+         (contig, start, ref, alt, sample) via artifact_filter.dedupe_case_variants.
+         Replicate aliquots of ONE sample collapse here; two different samples of
+         one patient stay separate rows and collapse later, at collation.
 
-    Only MAFs for samples kept by tcga_samples are considered — samples whose
+    Only MAFs for samples kept by tcga_samples are considered -- samples whose
     capture design has no BED are dropped upstream, so their files aren't opened."""
     group: "tcga"
     input:
@@ -79,22 +83,29 @@ rule tcga_mutations:
         import json
         import sys
 
-        from cancer_mutation_atlas.artifact_filter import dedupe_case_variants, min_alt_depth_mask
+        from cancer_mutation_atlas.artifact_filter import (
+            dedupe_case_variants,
+            gdc_sample_ids,
+            min_alt_depth_mask,
+        )
 
         df_meta = pd.read_csv(input.metadata)
+        # The tumour sample the file came from, not the case -- see tcga_samples.
+        df_meta["cma_sample"], _n_fallback = gdc_sample_ids(df_meta)
 
         # Keep only files for samples that survived the capture-kit filter.
         kept_samples = set(pd.read_csv(input.samples, sep="\t")["sample"])
-        df_meta = df_meta[df_meta["submitter_id"].isin(kept_samples)]
+        df_meta = df_meta[df_meta["cma_sample"].isin(kept_samples)]
 
-        # Read every aliquot MAF a case has; the case-level merge happens below.
+        # Read every aliquot MAF a case has; the sample-level merge happens below.
         df_meta = df_meta.drop_duplicates(subset="file_id")
         n_files = len(df_meta)
-        n_extra_alia = n_files - df_meta["submitter_id"].nunique()
+        n_samples = df_meta["cma_sample"].nunique()
+        n_extra_alia = n_files - n_samples
         if n_extra_alia:
-            print(f"INFO [tcga_mutations]: {n_files} MAF(s) for "
-                  f"{df_meta['submitter_id'].nunique()} case(s) -- merging "
-                  f"{n_extra_alia} extra aliquot MAF(s)", file=sys.stderr)
+            print(f"INFO [tcga_mutations]: {n_files} MAF(s) for {n_samples} tumour "
+                  f"sample(s) in {df_meta['submitter_id'].nunique()} case(s) -- merging "
+                  f"{n_extra_alia} replicate aliquot MAF(s)", file=sys.stderr)
 
         MAF_COLS = [
             "Chromosome", "Start_Position", "Reference_Allele",
@@ -140,7 +151,7 @@ rule tcga_mutations:
             })
             chunk["alt_depth"] = pd.to_numeric(chunk["alt_depth"], errors="coerce")
             chunk["total_depth"] = pd.to_numeric(chunk["total_depth"], errors="coerce")
-            chunk["sample"] = row.submitter_id
+            chunk["sample"] = row.cma_sample
 
             n_total_raw += len(chunk)
             # Pass 1: per-aliquot depth filter (germline_filter.min_tumor_ad, the
@@ -252,7 +263,14 @@ rule tcga_samples:
     run:
         import json
 
-        meta = pd.read_csv(input.metadata).drop_duplicates(subset="submitter_id")
+        from cancer_mutation_atlas.artifact_filter import gdc_sample_ids
+
+        meta = pd.read_csv(input.metadata)
+        # One row per tumour SAMPLE, keyed by its barcode; the case is the patient.
+        meta["cma_sample"], n_no_barcode = gdc_sample_ids(meta)
+        meta = meta.drop_duplicates(subset="cma_sample")
+        # Kits are resolved per case (gdc_tcga_capture_kits.py), so every sample
+        # of a case inherits its case's design.
         kits = pd.read_csv(input.kits)[["submitter_id", "kit_safe_name"]].drop_duplicates()
         df = meta.merge(kits, on="submitter_id", how="left")
         # A sample with no row in capture_kits.TCGA.csv (CSV stale vs. metadata)
@@ -270,9 +288,8 @@ rule tcga_samples:
         dropped = df[~keep]
 
         pd.DataFrame({
-            "sample":  kept["submitter_id"],
-            # The GDC case IS the patient for TCGA; collation still needs the
-            # column stated (see cancer_mutation_atlas.io.read_samples).
+            # The tumour sample barcode; the GDC case is the patient it belongs to.
+            "sample":  kept["cma_sample"],
             "patient": kept["submitter_id"],
             "oncotree": kept["oncotree_code"],
             "study":   "TCGA",
@@ -284,6 +301,8 @@ rule tcga_samples:
         }
         stats = {
             "input_samples": int(len(df)),
+            "input_patients": int(df["submitter_id"].nunique()),
+            "samples_without_barcode": int(n_no_barcode),
             "output_samples": int(len(kept)),
             "dropped_uncovered_kit": int(len(dropped)),
             "dropped_by_kit": dropped_by_kit,

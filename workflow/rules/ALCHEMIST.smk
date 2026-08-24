@@ -86,9 +86,15 @@ rule alchemist_mutations:
         import json
         import sys
 
-        from cancer_mutation_atlas.artifact_filter import dedupe_case_variants, min_alt_depth_mask
+        from cancer_mutation_atlas.artifact_filter import (
+            dedupe_case_variants,
+            gdc_sample_ids,
+            min_alt_depth_mask,
+        )
 
         df_meta = pd.read_csv(input.metadata).drop_duplicates(subset="file_id")
+        # The tumour sample the file came from, not the case -- see gdc_sample_ids.
+        df_meta["cma_sample"], _n_fallback = gdc_sample_ids(df_meta)
 
         MAF_COLS = [
             "Chromosome", "Start_Position", "Reference_Allele",
@@ -137,7 +143,7 @@ rule alchemist_mutations:
             })
             chunk["alt_depth"] = pd.to_numeric(chunk["alt_depth"], errors="coerce")
             chunk["total_depth"] = pd.to_numeric(chunk["total_depth"], errors="coerce")
-            chunk["sample"] = row.submitter_id
+            chunk["sample"] = row.cma_sample
 
             n_total_raw += len(chunk)
             # Pass 1: per-aliquot depth filter, applied before any merging across
@@ -221,10 +227,15 @@ rule alchemist_samples:
     output:
         f"{OUT}/ALCHEMIST/samples.tsv",
     run:
-        samples = pd.read_csv(input.metadata).drop_duplicates(subset="submitter_id")
+        from cancer_mutation_atlas.artifact_filter import gdc_sample_ids
+
+        samples = pd.read_csv(input.metadata)
+        samples["cma_sample"], _n_fallback = gdc_sample_ids(samples)
+        samples = samples.drop_duplicates(subset="cma_sample")
         pd.DataFrame({
-            "sample": samples["submitter_id"],
-            # One GDC case per patient; the column is required either way.
+            # The tumour sample barcode; the GDC case is the patient it
+            # belongs to (see artifact_filter.gdc_sample_ids).
+            "sample": samples["cma_sample"],
             "patient": samples["submitter_id"],
             "oncotree": samples["oncotree_code"],
             "study": "ALCHEMIST",

@@ -87,10 +87,14 @@ rule fm_mutations:
         import json
         import sys
 
-        from cancer_mutation_atlas.artifact_filter import min_alt_depth_mask
+        from cancer_mutation_atlas.artifact_filter import gdc_sample_ids, min_alt_depth_mask
 
         df_meta = pd.read_csv(input.metadata)
         df_meta = df_meta[df_meta["data_type"] == "Aggregated Somatic Mutation"]
+        # The tumour sample the file came from, not the case -- see gdc_sample_ids.
+        # FM has exactly one MAF per case, so this is an identity in practice;
+        # it is written the same way as the other GDC studies so they cannot drift.
+        df_meta["cma_sample"], _n_fallback = gdc_sample_ids(df_meta)
         if df_meta.empty:
             raise ValueError(
                 f"No 'Aggregated Somatic Mutation' rows found in {input.metadata} "
@@ -131,7 +135,7 @@ rule fm_mutations:
             if chunk.empty:
                 n_no_variant_rows += 1
                 continue
-            chunk["sample"] = row.submitter_id
+            chunk["sample"] = row.cma_sample
             chunks.append(chunk)
 
         if not chunks:
@@ -249,12 +253,16 @@ rule fm_samples:
     output:
         f"{OUT}/FM/samples.tsv",
     run:
+        from cancer_mutation_atlas.artifact_filter import gdc_sample_ids
+
         df = pd.read_csv(input.metadata)
         df = df[df["data_type"] == "Aggregated Somatic Mutation"]
-        samples = df.drop_duplicates(subset="submitter_id")
+        df["cma_sample"], _n_fallback = gdc_sample_ids(df)
+        samples = df.drop_duplicates(subset="cma_sample")
         pd.DataFrame({
-            "sample": samples["submitter_id"],
-            # One GDC case per patient; the column is required either way.
+            # The tumour sample barcode; the GDC case is the patient it
+            # belongs to (see artifact_filter.gdc_sample_ids).
+            "sample": samples["cma_sample"],
             "patient": samples["submitter_id"],
             "oncotree": samples["oncotree_code"],
             "study": "FM",

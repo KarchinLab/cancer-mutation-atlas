@@ -134,9 +134,18 @@ def fetch_submitter_ids(file_ids: list[str]) -> list[str]:
     return list(dict.fromkeys(submitter_ids))  # deduplicate, preserve order
 
 
-def fetch_kit_by_case(case_ids: list[str]) -> dict[str, tuple[str, str]]:
-    """Return {submitter_id: (kit_name, kit_url)} for as many cases as GDC has data."""
+def fetch_kit_by_case(case_ids: list[str]) -> tuple[dict[str, tuple[str, str]], dict[str, set[str]]]:
+    """Return ({submitter_id: (kit_name, kit_url)}, {submitter_id: {kit_name, ...}}).
+
+    The first is the kit the case is assigned: the first one GDC returns for it.
+    The second records *every* distinct kit seen for the case, so a case whose
+    aliquots were captured on different kits can be counted rather than silently
+    resolved to whichever came back first.  Nothing acts on the second yet --
+    assigning per-aliquot kits (and so giving such a patient the union of their
+    designs at collation) would need the kit keyed by aliquot, not by case.
+    """
     kit_by_case: dict[str, tuple[str, str]] = {}
+    kits_seen: dict[str, set[str]] = {}
 
     for i in range(0, len(case_ids), CASE_BATCH):
         batch = case_ids[i : i + CASE_BATCH]
@@ -162,7 +171,7 @@ def fetch_kit_by_case(case_ids: list[str]) -> dict[str, tuple[str, str]]:
         for hit in resp.json()["data"]["hits"]:
             for case in hit.get("cases", []):
                 sid = case.get("submitter_id")
-                if not sid or sid in kit_by_case:
+                if not sid:
                     continue
                 for rg in (
                     hit.get("analysis", {})
@@ -172,7 +181,8 @@ def fetch_kit_by_case(case_ids: list[str]) -> dict[str, tuple[str, str]]:
                     name = rg.get("target_capture_kit_name")
                     url = rg.get("target_capture_kit_target_region") or ""
                     if name:
-                        kit_by_case[sid] = (name, url)
+                        kits_seen.setdefault(sid, set()).add(name)
+                        kit_by_case.setdefault(sid, (name, url))
                         break
 
         n_done = min(i + CASE_BATCH, len(case_ids))
@@ -181,7 +191,7 @@ def fetch_kit_by_case(case_ids: list[str]) -> dict[str, tuple[str, str]]:
             file=sys.stderr,
         )
 
-    return kit_by_case
+    return kit_by_case, kits_seen
 
 
 def main() -> None:
@@ -216,7 +226,7 @@ def main() -> None:
 
     print(f"Querying {len(case_ids)} TCGA cases for capture kit info...", file=sys.stderr)
 
-    kit_by_case = fetch_kit_by_case(case_ids)
+    kit_by_case, kits_seen = fetch_kit_by_case(case_ids)
 
     rows = []
     for sid in case_ids:
@@ -233,6 +243,20 @@ def main() -> None:
     # there is assayable regardless of which kit the case actually used.
     n_fallback = int(cast(pd.Series, df["kit_safe_name"].isna()).sum())
     df["kit_safe_name"] = df["kit_safe_name"].fillna(FALLBACK_DESIGN)
+
+    # Cases whose aliquots were captured on more than one kit.  They are assigned
+    # the first kit GDC returned, so this is the size of what that arbitrary pick
+    # papers over -- report it rather than leave it invisible.
+    mixed = {sid: sorted(k) for sid, k in kits_seen.items() if len(k) > 1}
+    df["n_kits_seen"] = df["submitter_id"].map(lambda s: len(kits_seen.get(s, ())))
+    if mixed:
+        print(
+            f"\nNOTE: {len(mixed)} case(s) have aliquots on more than one capture kit; "
+            "each is assigned the first kit GDC returned.", file=sys.stderr)
+        for sid, kits in list(mixed.items())[:10]:
+            print(f"    {sid}: {', '.join(kits)}", file=sys.stderr)
+        if len(mixed) > 10:
+            print(f"    ... and {len(mixed) - 10} more", file=sys.stderr)
 
     df.to_csv(output_path, index=False)
 

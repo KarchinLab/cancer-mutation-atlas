@@ -83,6 +83,32 @@ def min_alt_depth_mask(alt_depth: pd.Series, min_tumor_ad: int) -> pd.Series:
     return ~(depth < min_tumor_ad)
 
 
+def gdc_sample_ids(df: pd.DataFrame) -> tuple[pd.Series, int]:
+    """The CMA ``sample`` column for one GDC study's metadata rows.
+
+    GDC's case ``submitter_id`` is the *patient*; the tumour sample a file came
+    from is ``tumor_sample_barcode`` (``cases.samples.submitter_id``, fetched by
+    ``scripts/gdc-uuid-oncotree.py``).  Every GDC study used to write the case id
+    into both the sample and patient columns, so a case with two tumour samples
+    -- a primary and a metastasis, say -- presented as a single sample and the
+    patient collapse had nothing to collapse.  Sharing this helper keeps the five
+    of them from drifting apart on it again.
+
+    A row with no barcode falls back to the case id.  That is the old behaviour,
+    and it stays correct for a case with one tumour sample; it only understates
+    the rare case whose barcode GDC did not return.
+
+    Returns:
+        ``(sample_ids, n_fallback)`` -- the ids, and how many fell back.
+    """
+    case_id = cast(pd.Series, df["submitter_id"])
+    if "tumor_sample_barcode" not in df.columns:
+        return case_id, len(df)
+    barcode = cast(pd.Series, df["tumor_sample_barcode"])
+    missing = cast(pd.Series, barcode.isna() | (barcode.astype(str).str.strip() == ""))
+    return cast(pd.Series, barcode.where(~missing, case_id)), int(missing.sum())
+
+
 #: The identity of one mutation record: a variant as seen in one case.
 CASE_VARIANT_KEY = ["contig", "start", "ref", "alt", "sample"]
 
