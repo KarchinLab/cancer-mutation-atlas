@@ -641,7 +641,7 @@ def test_tcga_samples(tcga_workflow_dir: Path) -> None:
 
 @pytest.mark.snakemake_integration
 def test_tcga_prep_stats(tcga_workflow_dir: Path) -> None:
-    """TCGA prep_stats.json reflects the multi-aliquot merge and clean refs."""
+    """TCGA prep_stats.json counts tumour samples, and refs are clean."""
     result = _run_snakemake(tcga_workflow_dir, "prepared/TCGA/prep_stats.json")
     assert result.returncode == 0
 
@@ -652,8 +652,11 @@ def test_tcga_prep_stats(tcga_workflow_dir: Path) -> None:
     # with hg38-matching refs.
     assert stats["input_mutation_records"] == 4
     assert stats["output_mutation_records"] == 4
-    assert stats["input_samples"] == 3
-    assert stats["output_samples"] == 3
+    # Four tumour samples across three cases: TCGA-AA-0001 contributes two.
+    # Prep counts samples; the patient collapse at collation is what reduces
+    # these to three counting units.
+    assert stats["input_samples"] == 4
+    assert stats["output_samples"] == 4
     assert isinstance(stats.get("dropped_mutation_records"), dict)
     assert isinstance(stats.get("dropped_samples"), dict)
     _assert_prep_stats_reconcile(stats)
