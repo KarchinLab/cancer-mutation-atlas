@@ -190,8 +190,27 @@ germline_filter:
   # GATK best-practices Panel of Normals (hg38, publicly accessible via HTTPS).
   gatk_pon_url: "https://storage.googleapis.com/gatk-best-practices/somatic-hg38/1000g_pon.hg38.vcf.gz"
 
-  # GDC Panel of Normals.  Set to a URL or local path once identified.
+  # GDC Panel of Normals.  Manual download: GDC serves these as a .tar holding
+  # a .vcf.gz plus its .tbi, so there is no URL curl can fetch straight into a
+  # usable file.  Download the file, extract the .vcf.gz, and put it under
+  # tools/ like the other manual reference inputs, then set gdc_pon_path to it
+  # (relative to base_dir, or an absolute path).  Note the filename must
+  # contain "gdc": cma germline-filter sorts --pon files into the GDC and GATK
+  # buckets by name.
+  #
+  # gatk4_mutect2_4136_pon (GDC file 6c4c4a48-3589-4fc0-b1fd-ce56e88c06e4) is
+  # the panel matching GDC's current GATK4 Mutect2 caller: 13,106,202 sites,
+  # GRCh38, sites-only.  The MuTect2.PON.4136 / .5210 files are from the older
+  # GATK3 pipeline.
+  #
+  #   tar xOf gatk4_mutect2_4136_pon.vcf.tar gatk4_mutect2_4136_pon.vcf.gz \
+  #     > <base_dir>/tools/gdc_pon.gatk4_mutect2_4136.vcf.gz
+  #
   # See: https://docs.gdc.cancer.gov/Data/Bioinformatics_Pipelines/DNA_Seq_Variant_Calling_Pipeline/
+  gdc_pon_path: null
+
+  # Alternative to gdc_pon_path, if a directly-downloadable .vcf.gz URL ever
+  # exists.  Ignored when gdc_pon_path is set.
   gdc_pon_url: null
 
   # OpenCravat module names as installed in your OC environment.
