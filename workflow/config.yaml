@@ -207,7 +207,7 @@ germline_filter:
   #     > <base_dir>/tools/gdc_pon.gatk4_mutect2_4136.vcf.gz
   #
   # See: https://docs.gdc.cancer.gov/Data/Bioinformatics_Pipelines/DNA_Seq_Variant_Calling_Pipeline/
-  gdc_pon_path: null
+  gdc_pon_path: "tools/gdc_pon.gatk4_mutect2_4136.vcf.gz"
 
   # Alternative to gdc_pon_path, if a directly-downloadable .vcf.gz URL ever
   # exists.  Ignored when gdc_pon_path is set.
