@@ -280,13 +280,119 @@ def test_classify_removes_high_gnomad4() -> None:
     assert stats.removed_freq_gnomad4 == 1
 
 
-def test_classify_removes_1000g_presence() -> None:
+def _write_ancestry_oc_sqlite(path: Path, rows: list[dict]) -> None:
+    """OC database with gnomAD/ESP/AoU per-ancestry columns, as OC really emits."""
+    import sqlite3
+    cols = [
+        "gnomad4__af_afr", "gnomad4__af_amr", "gnomad4__af_asj", "gnomad4__af_eas",
+        "gnomad4__af_fin", "gnomad4__af_mid", "gnomad4__af_nfe", "gnomad4__af_rem",
+        "gnomad4__af_sas", "gnomad4__af_ami", "gnomad4__af",
+        "esp6500__aa_pop_af", "esp6500__ea_pop_af",
+        "allofus250k__gvs_afr_af", "allofus250k__gvs_amr_af",
+        "allofus250k__gvs_eas_af", "allofus250k__gvs_eur_af",
+        "allofus250k__gvs_oth_af", "allofus250k__gvs_sas_af",
+        "allofus250k__gvs_mid_af", "allofus250k__gvs_max_af",
+        "alfa__total_freq", "regeneron__ALL_AF", "thousandgenomes__af",
+    ]
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            'CREATE TABLE variant ("original_input__chrom" TEXT, '
+            '"original_input__pos" INTEGER, "original_input__ref_base" TEXT, '
+            '"original_input__alt_base" TEXT, '
+            + ", ".join(f'"{c}" REAL' for c in cols) + ")"
+        )
+        for row in rows:
+            conn.execute(
+                f"INSERT INTO variant VALUES ({','.join('?' * (4 + len(cols)))})",
+                (row["chrom"], row["pos"], row["ref"], row["alt"],
+                 *(row.get(c) for c in cols)),
+            )
+
+
+def test_parse_oc_takes_max_across_ancestry_groups(tmp_path: Path) -> None:
+    """A role's AF is the highest of its ancestry columns, not one group's."""
+    db = tmp_path / "oc.sqlite"
+    _write_ancestry_oc_sqlite(db, [
+        {"chrom": "chr1", "pos": 100, "ref": "A", "alt": "G",
+         "gnomad4__af_nfe": 0.0, "gnomad4__af_sas": 0.003, "gnomad4__af_afr": 0.0001,
+         "esp6500__ea_pop_af": 0.0, "esp6500__aa_pop_af": 0.002},
+    ])
+    afs = parse_oc_output(db)[("chr1", 100, "A", "G")]
+    assert afs["gnomad4"] == pytest.approx(0.003)
+    assert afs["esp6500"] == pytest.approx(0.002)
+
+
+def test_parse_oc_all_null_ancestry_columns_yield_none(tmp_path: Path) -> None:
+    """MAX() over columns that are all NULL must stay None, not become -1."""
+    db = tmp_path / "oc.sqlite"
+    _write_ancestry_oc_sqlite(db, [
+        {"chrom": "chr1", "pos": 100, "ref": "A", "alt": "G", "alfa__total_freq": 0.01},
+    ])
+    afs = parse_oc_output(db)[("chr1", 100, "A", "G")]
+    assert afs["gnomad4"] is None
+    assert afs["esp6500"] is None
+    assert afs["aou"] is None
+    assert afs["alfa"] == pytest.approx(0.01)
+
+
+def test_parse_oc_ignores_small_cohort_columns(tmp_path: Path) -> None:
+    """Bottleneck groups are excluded: one carrier there already clears 0.0004.
+
+    gnomad4__af_ami (Amish, n~450) and allofus250k__gvs_mid_af cannot express
+    an AF below the threshold at all, so including them would reinstate the
+    presence rule this filter just removed.  allofus250k__gvs_max_af is AoU's
+    own maximum and includes gvs_mid_af, so it is excluded too.
+    """
+    db = tmp_path / "oc.sqlite"
+    _write_ancestry_oc_sqlite(db, [
+        {"chrom": "chr1", "pos": 100, "ref": "A", "alt": "G",
+         "gnomad4__af_ami": 0.002, "gnomad4__af_nfe": 0.0,
+         "allofus250k__gvs_mid_af": 0.002, "allofus250k__gvs_max_af": 0.002,
+         "allofus250k__gvs_eur_af": 0.0},
+    ])
+    afs = parse_oc_output(db)[("chr1", 100, "A", "G")]
+    assert afs["gnomad4"] == pytest.approx(0.0)
+    assert afs["aou"] == pytest.approx(0.0)
+
+
+def test_classify_removes_variant_common_in_one_non_european_ancestry() -> None:
+    """The bug this replaced: gnomAD was read on af_nfe only.
+
+    A variant at 0.3% in South Asians and absent in Europeans cleared the old
+    af_nfe check, and pooled AF would not catch it either (~0.00015 once
+    divided by the SAS share of the cohort).
+    """
+    row = _row("chr1", 100, "A", "G")
+    oc = _make_oc(("chr1", 100, "A", "G"), gnomad4=0.003)
+    retained, stats = classify_variants([row], oc_data=oc, hotspots=frozenset(),
+                                        pon_gdc=frozenset(), pon_gatk=frozenset())
+    assert len(retained) == 0
+    assert stats.removed_freq_gnomad4 == 1
+
+
+def test_classify_removes_1000g_above_threshold() -> None:
     row = _row("chr1", 200, "C", "T")
-    oc = _make_oc(("chr1", 200, "C", "T"), thousandgenomes=0.0001)
+    oc = _make_oc(("chr1", 200, "C", "T"), thousandgenomes=0.01)
     retained, stats = classify_variants([row], oc_data=oc, hotspots=frozenset(),
                                         pon_gdc=frozenset(), pon_gatk=frozenset())
     assert len(retained) == 0
     assert stats.removed_freq_1000g == 1
+
+
+def test_classify_keeps_1000g_below_threshold() -> None:
+    """1000G is held to af_threshold like every other database.
+
+    It used to be removed on any AF > 0.  1000G phase 3 is 2504 samples /
+    5008 haplotypes, so its smallest non-zero AF (~0.0002) is below the
+    0.0004 every other database must clear — the presence rule removed
+    single-carrier observations that gnomAD, with ~800k samples, calls rare.
+    """
+    row = _row("chr1", 200, "C", "T")
+    oc = _make_oc(("chr1", 200, "C", "T"), thousandgenomes=0.0002)
+    retained, stats = classify_variants([row], oc_data=oc, hotspots=frozenset(),
+                                        pon_gdc=frozenset(), pon_gatk=frozenset())
+    assert len(retained) == 1
+    assert stats.removed_freq_1000g == 0
 
 
 def test_classify_removes_high_aou() -> None:
@@ -350,7 +456,7 @@ def test_classify_stats_total_removed_property() -> None:
     ]
     oc = {}
     oc.update(_make_oc(("chr1", 100, "A", "G"), gnomad4=0.002))
-    oc.update(_make_oc(("chr1", 200, "C", "T"), thousandgenomes=0.0001))
+    oc.update(_make_oc(("chr1", 200, "C", "T"), thousandgenomes=0.01))
     _retained, stats = classify_variants(rows, oc_data=oc, hotspots=frozenset(),
                                         pon_gdc=frozenset(), pon_gatk=frozenset())
     assert stats.total_input == 3
@@ -383,7 +489,7 @@ def test_classify_keeps_variant_missing_from_oc_output() -> None:
 
 
 def test_classify_1000g_af_zero_is_not_germline() -> None:
-    """1000G AF = 0.0 should NOT trigger the germline filter (check is AF > 0)."""
+    """1000G AF = 0.0 is not germline (the check is AF > af_threshold)."""
     row = _row("chr1", 500, "A", "T")
     oc = _make_oc(("chr1", 500, "A", "T"), thousandgenomes=0.0)
     retained, stats = classify_variants([row], oc_data=oc, hotspots=frozenset(),

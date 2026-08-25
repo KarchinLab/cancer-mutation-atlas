@@ -161,6 +161,10 @@ gdc_wgs_artifact_filter:
 # ---------------------------------------------------------------------------
 germline_filter:
   # Population AF above which a variant is classified as germline candidate.
+  # Applied uniformly to every database, 1000 Genomes included.  (1000 Genomes
+  # was previously removed on any non-zero AF; with 2504 samples its smallest
+  # non-zero AF is ~0.0002, so that rule removed single-carrier observations
+  # below the bar every other database had to clear.)
   af_threshold: 0.0004
 
   # Minimum tumor alt-allele read depth to include a variant.  Atlas-wide floor,
@@ -186,24 +190,45 @@ germline_filter:
   # GATK best-practices Panel of Normals (hg38, publicly accessible via HTTPS).
   gatk_pon_url: "https://storage.googleapis.com/gatk-best-practices/somatic-hg38/1000g_pon.hg38.vcf.gz"
 
-  # GDC Panel of Normals.  Set to a URL or local path once identified.
+  # GDC Panel of Normals.  Manual download: GDC serves these as a .tar holding
+  # a .vcf.gz plus its .tbi, so there is no URL curl can fetch straight into a
+  # usable file.  Download the file, extract the .vcf.gz, and put it under
+  # tools/ like the other manual reference inputs, then set gdc_pon_path to it
+  # (relative to base_dir, or an absolute path).  Note the filename must
+  # contain "gdc": cma germline-filter sorts --pon files into the GDC and GATK
+  # buckets by name.
+  #
+  # gatk4_mutect2_4136_pon (GDC file 6c4c4a48-3589-4fc0-b1fd-ce56e88c06e4) is
+  # the panel matching GDC's current GATK4 Mutect2 caller: 13,106,202 sites,
+  # GRCh38, sites-only.  The MuTect2.PON.4136 / .5210 files are from the older
+  # GATK3 pipeline.
+  #
+  #   tar xOf gatk4_mutect2_4136_pon.vcf.tar gatk4_mutect2_4136_pon.vcf.gz \
+  #     > <base_dir>/tools/gdc_pon.gatk4_mutect2_4136.vcf.gz
+  #
   # See: https://docs.gdc.cancer.gov/Data/Bioinformatics_Pipelines/DNA_Seq_Variant_Calling_Pipeline/
+  gdc_pon_path: "tools/gdc_pon.gatk4_mutect2_4136.vcf.gz"
+
+  # Alternative to gdc_pon_path, if a directly-downloadable .vcf.gz URL ever
+  # exists.  Ignored when gdc_pon_path is set.
   gdc_pon_url: null
 
   # OpenCravat module names as installed in your OC environment.
   # Adjust these to match the exact slugs shown by `oc module list`.
-  # Convention: keys ending in _af_field name the AF column within a module;
-  # the plain keys are the module slugs passed to `oc run -a`.
+  # These slugs are passed to `oc run -a`, and that is all they do.
+  #
+  # Which AF COLUMN each module is read on is NOT configured here: it lives in
+  # AF_COLUMNS in src/cancer_mutation_atlas/germline.py, because the choice is
+  # not a free parameter.  gnomAD and ESP are read across every ancestry group
+  # (highest wins) rather than on one group's column or a pooled total, and
+  # bottleneck groups whose smallest non-zero AF already exceeds af_threshold
+  # are excluded.  The former *_af_field keys here named columns that do not
+  # exist in the OC output at all and were never read; they have been removed
+  # rather than corrected, so there is one place to change.
   oc_modules:
     gnomad4: "gnomad4"
-    gnomad4_af_field: "af_nfe"           # field in gnomad4 module; use non-cancer AF
     alfa: "alfa"
-    alfa_af_field: "total_af"
     regeneron: "regeneron"
-    regeneron_af_field: "af"
     aou: "allofus250k"
-    aou_af_field: "af"
     esp6500: "esp6500"
-    esp6500_af_field: "af"
     thousandgenomes: "thousandgenomes"
-    thousandgenomes_af_field: "af"

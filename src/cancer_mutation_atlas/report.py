@@ -658,7 +658,7 @@ def _germline_filter_section(gf: GermlineFilterStats) -> str:
         ("Regeneron BRAVO (population freq)", gf.removed_freq_regeneron),
         ("All of Us (population freq)", gf.removed_freq_aou),
         ("ESP6500 (population freq)", gf.removed_freq_esp6500),
-        ("1000 Genomes (any presence)", gf.removed_freq_1000g),
+        ("1000 Genomes (population freq)", gf.removed_freq_1000g),
         ("GDC Panel of Normals", gf.removed_pon_gdc),
         ("GATK Panel of Normals", gf.removed_pon_gatk),
     ]

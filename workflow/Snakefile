@@ -84,6 +84,9 @@ STANDARD_CHROMS = {f"chr{i}" for i in range(1, 23)} | {"chrX", "chrY"}
 
 GF = config.get("germline_filter", {})
 _GDC_PON_URL  = GF.get("gdc_pon_url")
+# Local, manually-downloaded GDC PoN (see config.yaml).  Takes precedence over
+# _GDC_PON_URL.  Path.__truediv__ leaves an absolute path unchanged.
+_GDC_PON_PATH = str(Path(BASE) / GF["gdc_pon_path"]) if GF.get("gdc_pon_path") else None
 _GATK_PON_URL = GF.get("gatk_pon_url", "https://storage.googleapis.com/gatk-best-practices/somatic-hg38/1000g_pon.hg38.vcf.gz")
 _HOTSPOTS_XLS = f"{BASE}/{GF.get('cancer_hotspots_xls', 'tools/hotspots_v2.xls')}"
 _AF_THRESHOLD  = GF.get("af_threshold", 0.0004)
@@ -373,8 +376,8 @@ rule germline_gatk_pon:
 rule germline_download_gdc_pon:
     """Download GDC Panel of Normals.
 
-    Set germline_filter.gdc_pon_url in config.yaml before running.
-    This rule is only scheduled when gdc_pon_url is non-null (see _pon_inputs).
+    Only scheduled when gdc_pon_url is set and gdc_pon_path is not; GDC serves
+    its PoN as a .tar, so in practice use gdc_pon_path (see config.yaml).
     """
     group: "germline"
     output:
@@ -405,7 +408,9 @@ rule germline_opencravat:
         f"{OUT}/oc_output/oc_input.tsv.sqlite",
     params:
         out_dir=f"{OUT}/oc_output",
-        # Keys ending in _af_field are column names, not module slugs; skip them.
+        # Tolerated for older config.yaml files that still carry *_af_field
+        # keys: those named AF columns, not module slugs, and are no longer
+        # used at all (the columns live in germline.AF_COLUMNS).
         modules=" ".join(str(v) for k, v in _OC_MODULES.items()
                          if not k.endswith("_af_field")),
     shell:
@@ -413,9 +418,17 @@ rule germline_opencravat:
 
 
 def _pon_inputs():
-    """Return the list of PoN inputs depending on whether GDC PoN URL is set."""
+    """Return the list of PoN inputs, adding the GDC PoN if one is configured.
+
+    A configured gdc_pon_path is used in place: the file is a manual download
+    that lives under base_dir, not a pipeline output, so it is never copied
+    into prepared/.  Snakemake fails up front if it is missing, since no rule
+    produces it.
+    """
     inputs = [f"{OUT}/resources/gatk_pon.vcf.gz"]
-    if _GDC_PON_URL:
+    if _GDC_PON_PATH:
+        inputs.append(_GDC_PON_PATH)
+    elif _GDC_PON_URL:
         inputs.append(f"{OUT}/resources/gdc_pon.vcf.gz")
     return inputs
 
