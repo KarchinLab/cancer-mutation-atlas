@@ -380,6 +380,27 @@ a separate, narrower bait→target correction for one design only (see the TCGA 
 | CPTAC_open | Single hg38 BED, one design for the whole cohort | Illumina Nextera Rapid Capture Exome v1.2 targeted-regions manifest BED (`cptac_open_capture_bed`, manual download); stripped to BED3, padded (`coverage_pad_bp`) and re-merged, then hg19 → hg38 liftover | CPTAC sequenced its WXS with **one capture kit consortium-wide**, so there is no per-kit design system and no `panel` column — this single BED is the denominator for every CPTAC_open sample. Required: with `cptac_open_capture_bed` unset the study can't be built. Same physical kit/BED as ALCHEMIST's. | `cptac_open_coverage_hg19` → `cptac_open_liftover_coverage` |
 | ALCHEMIST | Single hg38 BED4, one design for the whole cohort | Illumina Nextera Rapid Capture Exome v1.2 targeted-regions manifest BED (`alchemist_capture_bed`, manual download); BED4 with col 4 = `nextera_rapid_capture_exome`, padded (`coverage_pad_bp`) per design and re-merged, then hg19 → hg38 liftover | Kit confirmed from GDC WXS BAM read-group metadata (catalog FC-140-1003). **No per-case kit resolution exists yet** (unlike TCGA's `gdc_tcga_capture_kits.py`): a large fraction of cases report no `target_capture_kit_name`, and every case is provisionally assigned to this one panel. Revisit if a second design turns out to matter. Same physical kit/BED as CPTAC_open's, kept as a separate config key. | `alchemist_capture_bed_hg19` → `alchemist_liftover_coverage` |
 
+**cBioPortal panel designs (no rule reads these yet).**
+`scripts/fetch_cbioportal_panel_beds.py` fetches the cBioPortal coverage designs that
+are directly downloadable and normalises them to hg38: the IWG-PM myeloid panel for
+mds_iwg_2022, prad_p1000's intersected WES target BED, the Broad ICE exome as an
+unconfirmed proxy for cll_broad_2022, and MSK-IMPACT 341/410/468. Every source is a
+plain public URL, so like Agilent V2 and VCRome above these are **generated into
+`prepared/resources/panels/` at run time, not committed and not manual `tools/`
+downloads**. The committed half is `workflow/resources/cbioportal_panel_sources.json`
+— source URLs plus SHA-256s, the drift lock; regenerate and diff it to detect an
+upstream design moving.
+
+The BEDs are **unpadded**: `coverage_pad_bp` is applied pre-liftover per design, so a
+study rule consuming one must either re-run the script with `--pad` or accept padding
+the hg38 BED post-hoc. Those studies are not in `STUDY_SPEC` yet (CMA-73).
+
+The MSK-IMPACT 341/410/468 designs serve **no** study: CMA-47 routes every MSK-IMPACT
+sample through AACR GENIE instead, as the de-duplicated source. They are retained only
+as an independent check on GENIE's own MSK-IMPACT disclosures in
+`genomic_information.txt`, which that decision makes load-bearing. See
+[`notes/2026-08-25-cbioportal-panel-coverage.md`](../notes/2026-08-25-cbioportal-panel-coverage.md).
+
 ### Sample Identification & OncoTree Mapping
 
 | Study | Sample ID Field | Source File | OncoTree Source | Fallback | Snakemake Rules |
