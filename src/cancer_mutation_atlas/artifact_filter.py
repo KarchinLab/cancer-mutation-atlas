@@ -83,6 +83,70 @@ def min_alt_depth_mask(alt_depth: pd.Series, min_tumor_ad: int) -> pd.Series:
     return ~(depth < min_tumor_ad)
 
 
+def gdc_sample_ids(df: pd.DataFrame) -> tuple[pd.Series, int]:
+    """The CMA ``sample`` column for one GDC study's metadata rows.
+
+    GDC's case ``submitter_id`` is the *patient*; the tumour sample a file came
+    from is ``tumor_sample_barcode`` (``cases.samples.submitter_id``, fetched by
+    ``scripts/gdc-uuid-oncotree.py``).  Every GDC study used to write the case id
+    into both the sample and patient columns, so a case with two tumour samples
+    -- a primary and a metastasis, say -- presented as a single sample and the
+    patient collapse had nothing to collapse.  Sharing this helper keeps the five
+    of them from drifting apart on it again.
+
+    A row with no barcode falls back to the case id.  That is the old behaviour,
+    and it stays correct for a case with one tumour sample; it only understates
+    the rare case whose barcode GDC did not return.
+
+    Returns:
+        ``(sample_ids, n_fallback)`` -- the ids, and how many fell back.
+    """
+    case_id = cast(pd.Series, df["submitter_id"])
+    if "tumor_sample_barcode" not in df.columns:
+        return case_id, len(df)
+    barcode = cast(pd.Series, df["tumor_sample_barcode"])
+    missing = cast(pd.Series, barcode.isna() | (barcode.astype(str).str.strip() == ""))
+    return cast(pd.Series, barcode.where(~missing, case_id)), int(missing.sum())
+
+
+#: The identity of one mutation record: a variant as seen in one case.
+CASE_VARIANT_KEY = ["contig", "start", "ref", "alt", "sample"]
+
+
+def dedupe_case_variants(df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Collapse a case's repeated calls of one variant to its best-supported row.
+
+    Every MAF-based study can list the same variant for one case more than once --
+    twice inside a single file, or once per aliquot file after a ``merge_all``
+    union.  All of them resolve it the same way, and with the same rule collation
+    later uses when a patient's several *samples* report a variant
+    (``collate._depth_rank``): prefer a row that has an alt depth at all, then the
+    largest ``alt_depth``, then the largest ``total_depth``.  Keeping one rule
+    across both stages means the depth and VAF that reach
+    ``atlas.per_patient.parquet`` are the deepest call for that patient no matter
+    which stage did the collapsing.
+
+    The sort is stable and the surviving rows are returned in their original
+    order, so the result depends only on the input rows, not on how they were
+    ordered by depth.
+
+    Returns:
+        ``(deduped, n_dropped)``.
+    """
+    # cast for the same reason min_alt_depth_mask does: to_numeric is typed as
+    # returning a scalar for scalar input, and only the Series branch has fillna.
+    alt = cast(pd.Series, pd.to_numeric(df["alt_depth"], errors="coerce")).fillna(-1)
+    total = cast(pd.Series, pd.to_numeric(df["total_depth"], errors="coerce")).fillna(-1)
+    ranked = (
+        df.assign(_alt_rank=alt, _total_rank=total)
+        .sort_values(["_alt_rank", "_total_rank"], ascending=False, kind="mergesort")
+        .drop_duplicates(subset=CASE_VARIANT_KEY)
+        .sort_index()
+        .drop(columns=["_alt_rank", "_total_rank"])
+    )
+    return ranked, len(df) - len(ranked)
+
+
 # ---------------------------------------------------------------------------
 # Result type
 # ---------------------------------------------------------------------------

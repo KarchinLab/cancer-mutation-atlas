@@ -27,7 +27,7 @@ Engineered attrition counters — the tests assert exact values:
       unknown_mutation_records                         == 1  (SYN_GHOST_0001)
       samples_missing_oncotree.AACR_genie              == 1  (SYN_GENIE_0005 blank → excluded)
       uncovered_unique_variants                        >= 1  (chr2 outside-panel)
-      samples_below_min_tmb_coverage.AACR_genie        == 1  (SYN_GENIE_0004; 0005 excluded)
+      patients_below_min_tmb_coverage.AACR_genie        == 1  (SYN_GENIE_0004; 0005 excluded)
       per_study.AACR_genie.mutations_with_bad_read_data    >= 1  (alt > total depth)
 
     REBC VCF drop counts:
@@ -313,8 +313,9 @@ def test_genie_samples(workflow_dir: Path) -> None:
 
     samples = pd.read_csv(workflow_dir / "prepared" / "AACR_genie" / "samples.tsv", sep="\t")
     assert not samples.empty
-    assert {"sample", "oncotree", "study", "panel"}.issubset(samples.columns)
+    assert {"sample", "patient", "oncotree", "study", "panel"}.issubset(samples.columns)
     assert (samples["study"] == "AACR_genie").all()
+    assert samples["patient"].str.startswith("SYN_PATIENT_").all()
     assert samples["sample"].str.startswith("SYN_GENIE_").all(), "fixture IDs should be anonymized"
 
 
@@ -484,8 +485,12 @@ def test_rebc_samples(rebc_workflow_dir: Path) -> None:
 
     samples = pd.read_csv(rebc_workflow_dir / "prepared" / "REBC" / "samples.tsv", sep="\t")
     assert not samples.empty
-    assert {"sample", "oncotree", "study"}.issubset(samples.columns)
+    assert {"sample", "patient", "oncotree", "study"}.issubset(samples.columns)
     assert (samples["study"] == "REBC").all()
+    # The sample is the tumour sample barcode; the case is the patient it
+    # belongs to.  One sample per case in the fixture, so they pair up 1:1.
+    assert set(samples["patient"]) == {"SYN-REBC-0001", "SYN-REBC-0002"}
+    assert set(samples["sample"]) == {"SYN-REBC-0001-01A", "SYN-REBC-0002-01A"}
     assert samples["sample"].str.startswith("SYN-REBC-").all(), "fixture IDs should be anonymized"
 
 
@@ -525,12 +530,13 @@ def tcga_workflow_dir(workflow_dir: Path) -> Path:
 
 @pytest.mark.snakemake_integration
 def test_tcga_mutations(tcga_workflow_dir: Path) -> None:
-    """TCGA ensemble MAFs -> multi-aliquot selection -> ref-validation -> mutations.tsv.
+    """TCGA ensemble MAFs -> per-sample rows -> ref-validation -> mutations.tsv.
 
-    Case TCGA-AA-0001 has two aliquot MAFs (a Primary Tumor and a Metastatic);
-    tcga_mutations keeps exactly one MAF per case, preferring the Primary Tumor,
-    so the Primary's EGFR call reaches mutations.tsv and the Metastatic aliquot's
-    PTEN call does not.
+    Case TCGA-AA-0001 has two aliquot MAFs from two different tumour SAMPLES (a
+    Primary Tumor and a Metastatic).  Each is stamped with its own
+    tumor_sample_barcode, so both the Primary's EGFR call and the Metastatic's
+    PTEN call reach mutations.tsv under distinct sample ids; it is collation that
+    unions them into the one patient TCGA-AA-0001 (CMA-44).
     """
     result = _run_snakemake(tcga_workflow_dir, "prepared/TCGA/mutations.tsv")
     assert result.returncode == 0, "Snakemake failed for TCGA mutations"
@@ -544,24 +550,27 @@ def test_tcga_mutations(tcga_workflow_dir: Path) -> None:
     assert df["contig"].str.startswith("chr").all(), "GDC MAF chroms should gain the chr prefix"
     assert (df["start"] > 0).all(), "positions should be 1-based"
 
-    # Multi-aliquot selection: the Primary Tumor MAF (EGFR chr7:55,191,822) is
-    # kept; the Metastatic aliquot MAF (PTEN chr10:87,864,470) is dropped.
+    # Both of TCGA-AA-0001's tumour samples contribute -- the Primary Tumor MAF
+    # (EGFR chr7:55,191,822) and the Metastatic one (PTEN chr10:87,864,470) --
+    # each under its own sample barcode.
     loci = set(zip(df["contig"], df["start"]))
-    assert ("chr7", 55_191_822) in loci, "Primary Tumor aliquot's EGFR call should survive"
-    assert ("chr10", 87_864_470) not in loci, (
-        "Metastatic aliquot's PTEN call must be excluded by MAF selection"
-    )
-    # The three kept cases each contribute one variant; TCGA-AA-0001 is one row.
-    assert set(df["sample"]) == {"TCGA-AA-0001", "TCGA-BB-0002", "TCGA-CC-0003"}
-    assert len(df) == 3
+    assert ("chr7", 55_191_822) in loci, "Primary Tumor sample's EGFR call should survive"
+    assert ("chr10", 87_864_470) in loci, "Metastatic sample's PTEN call should survive too"
+    assert set(df["sample"]) == {
+        "TCGA-AA-0001-01A-01D-A000-10",
+        "TCGA-AA-0001-06A-01D-A000-10",
+        "TCGA-BB-0002-01A-01D-A000-10",
+        "TCGA-CC-0003-01A-01D-A000-10",
+    }, "mutations are keyed by tumour sample barcode, not by case"
+    assert len(df) == 4
 
-    # The drop-count sidecar records the collapsed aliquot MAF.
+    # Each file is now its own sample, so nothing is a replicate aliquot to merge.
     with open(tcga_workflow_dir / "prepared" / "TCGA" / "mutations_drop_counts.json") as f:
         drops = json.load(f)
-    assert drops["files_collapsed_multi_maf"] == 1, (
-        "one extra aliquot MAF (the Metastatic one) should be collapsed away"
+    assert drops["extra_aliquot_mafs_merged"] == 0, (
+        "TCGA-AA-0001's two MAFs are two distinct samples, not replicates of one"
     )
-    assert drops["variants_output"] == 3
+    assert drops["variants_output"] == 4
 
 
 @pytest.mark.snakemake_integration
@@ -595,41 +604,59 @@ def test_tcga_coverage(tcga_workflow_dir: Path) -> None:
 
 @pytest.mark.snakemake_integration
 def test_tcga_samples(tcga_workflow_dir: Path) -> None:
-    """TCGA metadata + capture kits + coverage -> samples.tsv (one row per case)."""
+    """TCGA metadata + capture kits + coverage -> samples.tsv (one row per sample)."""
     result = _run_snakemake(tcga_workflow_dir, "prepared/TCGA/samples.tsv")
     assert result.returncode == 0
 
     samples = pd.read_csv(tcga_workflow_dir / "prepared" / "TCGA" / "samples.tsv", sep="\t")
     assert not samples.empty
-    assert {"sample", "oncotree", "study", "panel"}.issubset(samples.columns)
+    assert {"sample", "patient", "oncotree", "study", "panel"}.issubset(samples.columns)
     assert (samples["study"] == "TCGA").all()
     assert samples["sample"].str.startswith("TCGA-").all()
-    # One row per case (TCGA-AA-0001's two aliquots collapse to one sample), and
-    # every case's design has a BED so nothing is dropped.
-    assert set(samples["sample"]) == {"TCGA-AA-0001", "TCGA-BB-0002", "TCGA-CC-0003"}
+    # One row per tumour SAMPLE: TCGA-AA-0001 contributes two (Primary and
+    # Metastatic), both naming the case as their patient.  Every design has a BED
+    # so nothing is dropped.
+    assert set(samples["sample"]) == {
+        "TCGA-AA-0001-01A-01D-A000-10",
+        "TCGA-AA-0001-06A-01D-A000-10",
+        "TCGA-BB-0002-01A-01D-A000-10",
+        "TCGA-CC-0003-01A-01D-A000-10",
+    }
+    assert set(samples["patient"]) == {"TCGA-AA-0001", "TCGA-BB-0002", "TCGA-CC-0003"}
+    assert (samples["patient"] != samples["sample"]).all(), (
+        "the sample barcode is finer than the case id it belongs to"
+    )
+    # Both of the case's samples inherit the case's capture design.
+    aa = samples[samples["patient"] == "TCGA-AA-0001"]
+    assert len(aa) == 2 and set(aa["panel"]) == {"agilent_v2"}
     assert set(samples["panel"]) == {"agilent_v2", "vcrome", "intersection"}
 
     with open(tcga_workflow_dir / "prepared" / "TCGA" / "samples_dropout_stats.json") as f:
         stats = json.load(f)
-    assert stats["input_samples"] == 3
-    assert stats["output_samples"] == 3
+    assert stats["input_samples"] == 4
+    assert stats["input_patients"] == 3
+    assert stats["output_samples"] == 4
     assert stats["dropped_uncovered_kit"] == 0
 
 
 @pytest.mark.snakemake_integration
 def test_tcga_prep_stats(tcga_workflow_dir: Path) -> None:
-    """TCGA prep_stats.json reflects the multi-aliquot collapse and clean refs."""
+    """TCGA prep_stats.json counts tumour samples, and refs are clean."""
     result = _run_snakemake(tcga_workflow_dir, "prepared/TCGA/prep_stats.json")
     assert result.returncode == 0
 
     with open(tcga_workflow_dir / "prepared" / "TCGA" / "prep_stats.json") as f:
         stats = json.load(f)
     assert stats["study"] == "TCGA"
-    # Three variants read (one per kept aliquot MAF), all with hg38-matching refs.
-    assert stats["input_mutation_records"] == 3
-    assert stats["output_mutation_records"] == 3
-    assert stats["input_samples"] == 3
-    assert stats["output_samples"] == 3
+    # Four variants read (one per aliquot MAF, all of which are now read), all
+    # with hg38-matching refs.
+    assert stats["input_mutation_records"] == 4
+    assert stats["output_mutation_records"] == 4
+    # Four tumour samples across three cases: TCGA-AA-0001 contributes two.
+    # Prep counts samples; the patient collapse at collation is what reduces
+    # these to three counting units.
+    assert stats["input_samples"] == 4
+    assert stats["output_samples"] == 4
     assert isinstance(stats.get("dropped_mutation_records"), dict)
     assert isinstance(stats.get("dropped_samples"), dict)
     _assert_prep_stats_reconcile(stats)
@@ -688,7 +715,7 @@ def test_fm_mutations(fm_workflow_dir: Path) -> None:
 
     # Sample IDs come from metadata.FM.txt's submitter_id, not the MAF's own
     # (unused) Tumor_Sample_Barcode column.
-    assert set(df["sample"]) == {"SYN-FM-0001", "SYN-FM-0002"}
+    assert set(df["sample"]) == {"SYN-FM-0001_sample", "SYN-FM-0002_sample"}
 
 
 @pytest.mark.snakemake_integration
@@ -698,9 +725,12 @@ def test_fm_samples(fm_workflow_dir: Path) -> None:
     assert result.returncode == 0
 
     samples = pd.read_csv(fm_workflow_dir / "prepared" / "FM" / "samples.tsv", sep="\t")
-    assert {"sample", "oncotree", "study"}.issubset(samples.columns)
+    assert {"sample", "patient", "oncotree", "study"}.issubset(samples.columns)
     assert (samples["study"] == "FM").all()
-    assert set(samples["sample"]) == {"SYN-FM-0001", "SYN-FM-0002"}, (
+    # FM has exactly one MAF per case, so the sample barcode splits nothing --
+    # it is still one sample per patient, just named at the right level.
+    assert set(samples["patient"]) == {"SYN-FM-0001", "SYN-FM-0002"}
+    assert set(samples["sample"]) == {"SYN-FM-0001_sample", "SYN-FM-0002_sample"}, (
         "SYN-FM-0003 has no Aggregated Somatic Mutation MAF and should be dropped"
     )
 
@@ -826,7 +856,7 @@ def test_full_atlas_collation(rebc_workflow_dir: Path) -> None:
     # Panel B covers ~65 kb < 100 kb threshold.  Both Panel B samples are below
     # the threshold, but SYN_GENIE_0005 (blank oncotree) is now excluded before
     # indexing, leaving only SYN_GENIE_0004 in the below-TMB count.
-    assert dropout["samples_below_min_tmb_coverage"].get("AACR_genie", 0) == 1, (
+    assert dropout["patients_below_min_tmb_coverage"].get("AACR_genie", 0) == 1, (
         "Only SYN_GENIE_0004 remains on Panel B after the blank-oncotree exclusion"
     )
     # Bad read data: SYN_GENIE_0002's alt_depth=50 > total_depth=30

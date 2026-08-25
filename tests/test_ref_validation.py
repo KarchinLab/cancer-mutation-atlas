@@ -456,25 +456,34 @@ def _make_report_fixtures(tmp_path: Path):  # type: ignore[return]
     """Shared setup for report tests: returns (dropout_stats, atlas_stats)."""
     from collections import Counter
 
-    from cancer_mutation_atlas.collate import collate, compute_atlas_stats
+    from cancer_mutation_atlas.collate import (
+        collapse_to_patients,
+        collate,
+        compute_atlas_stats,
+    )
     from cancer_mutation_atlas.model import CoverageIndex, Interval, Mutation, Sample
 
+    collapsed = collapse_to_patients(
+        [Sample("S1", "LUAD", "Study1")],
+        [Mutation("chr1", 500_000, "A", "T", "S1")],
+        "Study1",
+    )
     itc = CoverageIndex()
-    itc.add_study(
-        samples=[Sample("S1", "LUAD", "Study1")],
-        intervals=[Interval("chr1", 0, 1_000_000)],
+    itc.add_coverage("Study1", [Interval("chr1", 0, 1_000_000)])
+    itc.add_patients(collapsed.units)
+
+    rows, _, dropout_stats, patient_rows, patient_coverage = collate(
+        itc, collapsed.mutations
     )
-    rows, _, dropout_stats, _, sample_coverage = collate(
-        itc, [Mutation("chr1", 500_000, "A", "T", "S1")]
+    patient_variant_counts: dict[tuple[str, str], int] = Counter(
+        (r.patient, r.oncotree) for r in patient_rows
     )
-    sample_variant_counts: dict[str, int] = Counter(r.sample for r in
-        [m for m in [Mutation("chr1", 500_000, "A", "T", "S1")]])
     atlas_stats = compute_atlas_stats(
         rows=rows,
-        sample_coverage=sample_coverage,
-        sample_variant_counts=sample_variant_counts,
-        oncotree_sample_counts=dropout_stats.oncotree_sample_counts,
-        samples_below_min_tmb_coverage=dropout_stats.samples_below_min_tmb_coverage,
+        patient_coverage=patient_coverage,
+        patient_variant_counts=patient_variant_counts,
+        oncotree_patient_counts=dropout_stats.oncotree_patient_counts,
+        patients_below_min_tmb_coverage=dropout_stats.patients_below_min_tmb_coverage,
     )
     return dropout_stats, atlas_stats
 

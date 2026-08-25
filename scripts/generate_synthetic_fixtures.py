@@ -65,18 +65,21 @@ REBC — 2 samples, one VCF per case (hg38 native, WGS coverage):
     SYN-REBC-0002: 5 variants, 5 pass filters, 1 of those dropped_low_ad
     Net: 7 covered variants from REBC in the atlas.
 
-TCGA -- 3 cases, 4 aliquot MAFs (hg38 native, WXS ensemble masked MAFs):
-    TCGA-AA-0001 (COAD, agilent_v2): TWO aliquot MAFs exercising multi-aliquot
-        selection -- a Primary Tumor MAF (chr7 EGFR, KEPT) and a Metastatic MAF
-        (chr10 PTEN, DROPPED); tcga_mutations keeps only the Primary's variant.
+TCGA -- 3 cases / 4 tumour samples, 4 aliquot MAFs (hg38 native, WXS ensemble
+masked MAFs):
+    TCGA-AA-0001 (COAD, agilent_v2): TWO tumour samples, so the one case whose
+        sample and patient ids differ -- a Primary Tumor MAF (chr7 EGFR,
+        barcode ...-01A) and a Metastatic MAF (chr10 PTEN, barcode ...-06A).
+        Each keeps its own sample id through prep; collation unions them into
+        the single patient TCGA-AA-0001 and counts each variant once.
     TCGA-BB-0002 (GBM, vcrome):        single Primary Tumor MAF (chr17 TP53).
     TCGA-CC-0003 (LUAD, intersection): single Primary Tumor MAF (chr3 CTNNB1).
     Precomputed (bypass network, mirroring REBC): metadata.TCGA.txt + dropped
         (GDC API + oncotree), capture_kits.TCGA.csv (GDC BAM query), and the
         per-design capture_kits/<design>.bed (GitHub/Synapse + liftover).
         tcga_coverage / tcga_samples / tcga_mutations run for real.
-    Net: 3 covered variants from TCGA in the atlas (the Metastatic aliquot's
-    variant is excluded by MAF selection).
+    Net: 4 covered variants from TCGA in the atlas, over 3 patient units (both
+    of TCGA-AA-0001's samples contribute, provided its design covers both loci).
 
 FM — 3 cases, one aggregated MAF per case (hg38 native mutations; coverage
      reconstructed from synthetic GENIE-style panel disclosures + liftover):
@@ -192,12 +195,12 @@ _REBC_UUID2 = "b2c3d4e5-f6a7-8901-bcde-f12345678901"
 # TCGA is the most involved study to fixture because of two extra mechanisms
 # REBC/FM don't have (see workflow/rules/TCGA.smk):
 #
-#   1. Multi-aliquot MAF selection (tcga_mutations): GDC may have several aliquot
-#      MAFs per case; exactly one is kept, preferring the highest-priority tumor
-#      sample (Primary > New-Primary > Recurrent > Metastatic).  Case TCGA-AA-0001
-#      has TWO MAFs (a Primary Tumor and a Metastatic aliquot) with a different
-#      variant in each; the Primary is selected, so its variant reaches
-#      mutations.tsv and the Metastatic aliquot's variant does not.
+#   1. Sample vs patient identity (tcga_samples / tcga_mutations): GDC may have
+#      several aliquot MAFs per case, from more than one tumour sample.  Rows are
+#      keyed by tumor_sample_barcode and the case is recorded as the patient, so
+#      collation is what unions them.  Case TCGA-AA-0001 has TWO MAFs (a Primary
+#      Tumor and a Metastatic sample) with a different variant in each; both
+#      reach mutations.tsv, under different sample ids and one patient.
 #
 #   2. Capture-kit -> coverage-design assignment.  Normally tcga_capture_kits
 #      queries GDC BAM read-group metadata and tcga_capture_kit_beds downloads
@@ -214,12 +217,12 @@ _REBC_UUID2 = "b2c3d4e5-f6a7-8901-bcde-f12345678901"
 # hg38.fa when --tools-dir is supplied (same path as REBC).
 # Each variant entry: (chrom, pos_1based, placeholder_ref, alt).
 
-# Case TCGA-AA-0001 (COAD, agilent_v2) -- TWO aliquot MAFs to exercise selection.
+# Case TCGA-AA-0001 (COAD, agilent_v2) -- TWO aliquot MAFs to exercise the merge.
 _TCGA_AA_PRIMARY_VARIANTS = [
-    ("chr7", 55_191_822, "T", "G"),    # EGFR L858R (hg38) -- kept (Primary Tumor)
+    ("chr7", 55_191_822, "T", "G"),    # EGFR L858R (hg38) -- Primary Tumor aliquot
 ]
 _TCGA_AA_MET_VARIANTS = [
-    ("chr10", 87_864_470, "A", "C"),   # PTEN region -- DROPPED (Metastatic aliquot)
+    ("chr10", 87_864_470, "A", "C"),   # PTEN region -- Metastatic aliquot (merged in)
 ]
 # Case TCGA-BB-0002 (GBM, vcrome) -- single Primary Tumor MAF.
 _TCGA_BB_VARIANTS = [
@@ -701,13 +704,19 @@ def _write_rebc_metadata(
     metadata_dir = out_dir / "precomputed" / "metadata"
     metadata_dir.mkdir(parents=True, exist_ok=True)
     path = metadata_dir / "metadata.REBC.txt"
+    # tumor_sample_barcode is appended, not inserted: the awk rule keys on
+    # col3/col4 by position.  rebc_samples and rebc_mutations both build the CMA
+    # sample id from it (artifact_filter.gdc_sample_ids), so it must be present.
     path.write_text(
         "submitter_id,file_id,workflow_type,data_type,oncotree_code,"
-        "case_id,primary_diagnosis,tissue_or_organ_of_origin,file_name\n"
+        "case_id,primary_diagnosis,tissue_or_organ_of_origin,file_name,"
+        "tumor_sample_barcode,tumor_sample_type\n"
         f"SYN-REBC-0001,{uuid1},GATK4 MuTect2,Raw Simple Somatic Mutation,"
-        f"BRCA,SYNTHETIC,SYNTHETIC,SYNTHETIC,{fname1}\n"
+        f"BRCA,SYNTHETIC,SYNTHETIC,SYNTHETIC,{fname1},"
+        f"SYN-REBC-0001-01A,Primary Tumor\n"
         f"SYN-REBC-0002,{uuid2},GATK4 MuTect2,Raw Simple Somatic Mutation,"
-        f"GBM,SYNTHETIC,SYNTHETIC,SYNTHETIC,{fname2}\n"
+        f"GBM,SYNTHETIC,SYNTHETIC,SYNTHETIC,{fname2},"
+        f"SYN-REBC-0002-01A,Primary Tumor\n"
     )
     print(f"  REBC metadata   → {path}")
 
@@ -1223,15 +1232,17 @@ def main() -> None:
     print("    unknown_mutation_records                == 1  (SYN_GHOST_0001)")
     print("    per_study.AACR_genie.samples_missing_oncotree == 1  (SYN_GENIE_0005)")
     print("    uncovered_unique_variants               >= 1  (CHR2_OUT position)")
-    print("    per_study.AACR_genie.samples_below_min_tmb_coverage == 2  (Panel B)")
+    print("    per_study.AACR_genie.patients_below_min_tmb_coverage == 2  (Panel B)")
     print("    per_study.AACR_genie.mutations_with_bad_read_data   >= 1")
     print("  REBC VCF drop counts:")
     print("    dropped_filter   == 1  (FILTER=germline in case 1)")
     print("    dropped_normal_gt == 1  (normal GT=0/1 in case 1)")
     print("    dropped_low_ad   == 1  (alt_depth=3 in case 2)")
-    print("  TCGA multi-aliquot MAF selection:")
-    print("    files_collapsed_multi_maf == 1  (TCGA-AA-0001 Metastatic aliquot dropped)")
-    print("    variants_output           == 3  (EGFR + TP53 + CTNNB1; PTEN excluded)")
+    print("  TCGA sample vs patient identity:")
+    print("    samples.tsv rows          == 4  (TCGA-AA-0001 has 2 tumour samples)")
+    print("    distinct patients         == 3")
+    print("    extra_aliquot_mafs_merged == 0  (no replicate aliquots of one sample)")
+    print("    variants_output           == 4  (EGFR + PTEN + TP53 + CTNNB1)")
     print("    samples (all 3 cases kept, every design has a BED)")
     print("  FM prep stats:")
     print("    input_samples == 3, output_samples == 2  (SYN-FM-0003 has no aggregated MAF)")

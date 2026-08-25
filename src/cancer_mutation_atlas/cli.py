@@ -15,9 +15,9 @@ from cancer_mutation_atlas.io import (
     read_germline_filter_stats,
     read_liftover_stats,
     read_oncotree_codes,
+    read_patient_coverage,
     read_prep_stats,
     read_ref_validation_stats,
-    read_sample_coverage,
     write_atlas_stats,
     write_dropout_stats,
     write_germline_filter_stats,
@@ -25,9 +25,9 @@ from cancer_mutation_atlas.io import (
     write_oc_input,
     write_output,
     write_parquet_oncotree,
-    write_parquet_per_sample,
+    write_parquet_per_patient,
     write_parquet_study,
-    write_sample_coverage,
+    write_patient_coverage,
     write_uncovered,
 )
 from cancer_mutation_atlas.vcf import vcfs_to_mutations
@@ -42,12 +42,14 @@ def _cmd_collate(args: argparse.Namespace) -> None:
         logger.info("Loaded %d valid OncoTree codes from %s", len(valid_codes), args.oncotree_codes)
 
     logger.info("Loading studies from %s", args.manifest)
-    itc, mutations, excluded_oncotree, excluded_sample_ids = load_studies(
-        args.manifest, valid_codes
+    itc, mutations, excluded_oncotree, excluded_sample_ids, collapse_stats = load_studies(
+        args.manifest,
+        valid_codes,
+        exclude_multi_oncotree_patients=args.exclude_multi_oncotree_patients,
     )
 
-    rows, uncovered, dropout_stats, sample_rows, sample_coverage = collate(
-        itc, mutations, excluded_oncotree, excluded_sample_ids
+    rows, uncovered, dropout_stats, patient_rows, patient_coverage = collate(
+        itc, mutations, excluded_oncotree, excluded_sample_ids, collapse_stats
     )
     logger.info("Collated %d unique variants (%d uncovered)", len(rows), len(uncovered))
 
@@ -68,9 +70,12 @@ def _cmd_collate(args: argparse.Namespace) -> None:
         write_dropout_stats(args.dropout_stats, dropout_stats)
         logger.info("Wrote collation dropout stats to %s", args.dropout_stats)
 
-    if args.sample_coverage:
-        write_sample_coverage(args.sample_coverage, sample_coverage)
-        logger.info("Wrote sample coverage records (%d samples) to %s", len(sample_coverage), args.sample_coverage)
+    if args.patient_coverage:
+        write_patient_coverage(args.patient_coverage, patient_coverage)
+        logger.info(
+            "Wrote patient coverage records (%d patient units) to %s",
+            len(patient_coverage), args.patient_coverage,
+        )
 
     if args.parquet_oncotree:
         write_parquet_oncotree(args.parquet_oncotree, rows)
@@ -80,9 +85,11 @@ def _cmd_collate(args: argparse.Namespace) -> None:
         write_parquet_study(args.parquet_study, rows)
         logger.info("Wrote study parquet to %s", args.parquet_study)
 
-    if args.parquet_per_sample:
-        write_parquet_per_sample(args.parquet_per_sample, sample_rows)
-        logger.info("Wrote per-sample parquet to %s (%d rows)", args.parquet_per_sample, len(sample_rows))
+    if args.parquet_per_patient:
+        write_parquet_per_patient(args.parquet_per_patient, patient_rows)
+        logger.info(
+            "Wrote per-patient parquet to %s (%d rows)", args.parquet_per_patient, len(patient_rows)
+        )
 
 
 def _cmd_compute_atlas_stats(args: argparse.Namespace) -> None:
@@ -95,22 +102,32 @@ def _cmd_compute_atlas_stats(args: argparse.Namespace) -> None:
     rows = read_output(args.atlas)
     logger.info("Loaded %d filtered variants from %s", len(rows), args.atlas)
 
-    sample_coverage = read_sample_coverage(args.sample_coverage)
-    logger.info("Loaded coverage for %d samples from %s", len(sample_coverage), args.sample_coverage)
+    patient_coverage = read_patient_coverage(args.patient_coverage)
+    logger.info(
+        "Loaded coverage for %d patient units from %s",
+        len(patient_coverage), args.patient_coverage,
+    )
 
     dropout_stats = read_dropout_stats(args.dropout_stats)
 
-    # Build per-sample variant counts from the filtered per-sample parquet.
-    table = pq.read_table(args.parquet_per_sample, columns=["sample"])
-    sample_variant_counts: dict[str, int] = Counter(table.column("sample").to_pylist())
-    logger.info("Counted variants for %d samples from %s", len(sample_variant_counts), args.parquet_per_sample)
+    # Build per-patient variant counts from the filtered per-patient parquet.
+    # The unit key is (patient, oncotree): a patient with two cancer types is two
+    # units with separate variant counts.
+    table = pq.read_table(args.parquet_per_patient, columns=["patient", "oncotree"])
+    patient_variant_counts: dict[tuple[str, str], int] = Counter(
+        zip(table.column("patient").to_pylist(), table.column("oncotree").to_pylist())
+    )
+    logger.info(
+        "Counted variants for %d patient units from %s",
+        len(patient_variant_counts), args.parquet_per_patient,
+    )
 
     atlas_stats = compute_atlas_stats(
         rows=rows,
-        sample_coverage=sample_coverage,
-        sample_variant_counts=sample_variant_counts,
-        oncotree_sample_counts=dropout_stats.oncotree_sample_counts,
-        samples_below_min_tmb_coverage=dropout_stats.samples_below_min_tmb_coverage,
+        patient_coverage=patient_coverage,
+        patient_variant_counts=patient_variant_counts,
+        oncotree_patient_counts=dropout_stats.oncotree_patient_counts,
+        patients_below_min_tmb_coverage=dropout_stats.patients_below_min_tmb_coverage,
     )
 
     write_atlas_stats(args.output, atlas_stats)
@@ -184,11 +201,13 @@ def _cmd_germline_filter(args: argparse.Namespace) -> None:
         write_parquet_oncotree(args.parquet_oncotree, retained)
     if args.parquet_study:
         write_parquet_study(args.parquet_study, retained)
-    if args.parquet_per_sample and args.parquet_per_sample_in:
-        from cancer_mutation_atlas.io import filter_parquet_per_sample
+    if args.parquet_per_patient and args.parquet_per_patient_in:
+        from cancer_mutation_atlas.io import filter_parquet_per_patient
         retained_keys = {(r.contig, r.start, r.ref, r.alt) for r in retained}
-        n = filter_parquet_per_sample(args.parquet_per_sample_in, args.parquet_per_sample, retained_keys)
-        logger.info("Wrote %d per-sample rows to %s", n, args.parquet_per_sample)
+        n = filter_parquet_per_patient(
+            args.parquet_per_patient_in, args.parquet_per_patient, retained_keys
+        )
+        logger.info("Wrote %d per-patient rows to %s", n, args.parquet_per_patient)
     if args.stats:
         write_germline_filter_stats(args.stats, stats)
         logger.info("Wrote germline filter stats to %s", args.stats)
@@ -264,11 +283,19 @@ def main(argv: list[str] | None = None) -> None:
         help="Optional path for a JSON file of collation dropout/attrition statistics.",
     )
     p_collate.add_argument(
-        "--sample-coverage",
+        "--patient-coverage",
         type=Path,
         default=None,
-        dest="sample_coverage",
-        help="Optional path for a JSON file of per-sample coverage records (used for post-filter TMB).",
+        dest="patient_coverage",
+        help="Optional path for a JSON file of per-patient coverage records (used for post-filter TMB).",
+    )
+    p_collate.add_argument(
+        "--exclude-multi-oncotree-patients",
+        action="store_true",
+        dest="exclude_multi_oncotree_patients",
+        help="Drop patients whose samples carry more than one OncoTree code instead "
+        "of emitting one unit per code.  Their frequency is reported either way, in "
+        "the patient_collapse section of the dropout stats.",
     )
     p_collate.add_argument(
         "--parquet-oncotree",
@@ -285,11 +312,11 @@ def main(argv: list[str] | None = None) -> None:
         help="Optional path for a parquet file with one row per variant+study.",
     )
     p_collate.add_argument(
-        "--parquet-per-sample",
+        "--parquet-per-patient",
         type=Path,
         default=None,
-        dest="parquet_per_sample",
-        help="Optional path for a parquet file with one row per variant+sample (includes VAF).",
+        dest="parquet_per_patient",
+        help="Optional path for a parquet file with one row per variant+patient unit (includes VAF).",
     )
     p_collate.set_defaults(func=_cmd_collate)
 
@@ -300,10 +327,10 @@ def main(argv: list[str] | None = None) -> None:
     )
     p_cas.add_argument("--atlas", type=Path, required=True,
                        help="Germline-filtered atlas.tsv produced by cma germline-filter.")
-    p_cas.add_argument("--parquet-per-sample", type=Path, required=True, dest="parquet_per_sample",
-                       help="Filtered per-sample parquet produced by cma germline-filter.")
-    p_cas.add_argument("--sample-coverage", type=Path, required=True, dest="sample_coverage",
-                       help="sample_coverage.json produced by cma collate.")
+    p_cas.add_argument("--parquet-per-patient", type=Path, required=True, dest="parquet_per_patient",
+                       help="Filtered per-patient parquet produced by cma germline-filter.")
+    p_cas.add_argument("--patient-coverage", type=Path, required=True, dest="patient_coverage",
+                       help="patient_coverage.json produced by cma collate.")
     p_cas.add_argument("--dropout-stats", type=Path, required=True, dest="dropout_stats",
                        help="collate_dropout.json produced by cma collate.")
     p_cas.add_argument("--output", type=Path, required=True,
@@ -409,10 +436,10 @@ def main(argv: list[str] | None = None) -> None:
                       help="Optional parquet output (one row per variant+oncotree_type).")
     p_gf.add_argument("--parquet-study", type=Path, default=None, dest="parquet_study",
                       help="Optional parquet output (one row per variant+study).")
-    p_gf.add_argument("--parquet-per-sample-in", type=Path, default=None, dest="parquet_per_sample_in",
-                      help="Unfiltered per-sample parquet (produced by cma collate).")
-    p_gf.add_argument("--parquet-per-sample", type=Path, default=None, dest="parquet_per_sample",
-                      help="Output path for germline-filtered per-sample parquet.")
+    p_gf.add_argument("--parquet-per-patient-in", type=Path, default=None, dest="parquet_per_patient_in",
+                      help="Unfiltered per-patient parquet (produced by cma collate).")
+    p_gf.add_argument("--parquet-per-patient", type=Path, default=None, dest="parquet_per_patient",
+                      help="Output path for germline-filtered per-patient parquet.")
     p_gf.add_argument("--stats", type=Path, default=None,
                       help="Optional JSON file of germline filter statistics.")
     p_gf.set_defaults(func=_cmd_germline_filter)

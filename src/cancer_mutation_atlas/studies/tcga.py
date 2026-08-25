@@ -19,14 +19,17 @@ SPEC = StudySpec(
         min_tumor_ad=True,
         coverage_type="panel",
         coverage_padding=True,
-        aliquot_policy="select_one",
+        aliquot_policy="merge_all",
+        patient_id_source="GDC case submitter_id (TCGA-XX-XXXX); the sample is the\n            tumour sample barcode, so a case with a primary and a metastasis is\n            two samples of one patient",
         artifact_filter="none",
         source_qc_filter="none",
         rationale=(
             "GDC ensemble masked WXS MAFs; GDC's own masking already removes the "
-            "germline/PoN class.  One MAF per case is selected (primary > "
-            "new-primary > recurrent > metastatic) rather than merged, so a case's "
-            "count is not the union of biologically distinct tumours.  Coverage is "
+            "germline/PoN class.  All of a case's aliquot MAFs are merged, with the "
+            "depth floor applied per aliquot first -- the former select-one rule "
+            "(primary > new-primary > recurrent > metastatic) existed to stop a "
+            "sample's count becoming the union of biologically distinct tumours, "
+            "which counting patients rather than samples now handles.  Coverage is "
             "per capture design, with an intersection fallback."
         ),
     ),

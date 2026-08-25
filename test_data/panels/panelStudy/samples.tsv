@@ -1,5 +1,5 @@
-sample	oncotree	study	panel
-SP001	LUAD	PanelStudy	comprehensive
-SP002	LUAD	PanelStudy	comprehensive
-SP003	SKCM	PanelStudy	targeted
-SP004	COAD	PanelStudy	targeted
+sample	patient	oncotree	study	panel
+SP001	SP001	LUAD	PanelStudy	comprehensive
+SP002	SP002	LUAD	PanelStudy	comprehensive
+SP003	SP003	SKCM	PanelStudy	targeted
+SP004	SP004	COAD	PanelStudy	targeted

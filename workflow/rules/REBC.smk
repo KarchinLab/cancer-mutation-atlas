@@ -36,10 +36,16 @@ rule rebc_mutect2_list:
 rule rebc_mutations:
     """Convert MuTect2 VCFs to CMA mutations.tsv.
 
-    Uses the case-level submitter_id from the metadata as the sample name so
-    that it matches rebc_samples, which also uses submitter_id.  GDC MuTect2
-    VCFs carry an aliquot-level ##tumor_sample= barcode that would otherwise
-    mismatch and cause every REBC mutation to be counted as unknown.
+    Rewrites each VCF's aliquot-level ##tumor_sample= barcode to the tumour
+    SAMPLE barcode the metadata carries, which is what rebc_samples writes.  The
+    override exists because the two must agree exactly -- a mismatch makes every
+    REBC mutation an unknown sample -- and it is metadata, not the VCF header,
+    that both sides can be keyed from.
+
+    Until CMA-44 it rewrote them to the case submitter_id instead, which merged a
+    case's several VCFs into one apparent sample: the variants they shared then
+    turned up at collation as duplicate (sample, variant) records for one patient
+    rather than as a patient with two samples.
     """
     group: "rebc"
     input:
@@ -50,6 +56,7 @@ rule rebc_mutations:
     run:
         import json
         from pathlib import Path
+        from cancer_mutation_atlas.artifact_filter import gdc_sample_ids
         from cancer_mutation_atlas.vcf import vcfs_to_mutations
 
         df = pd.read_csv(input.csv)  # header preserved by updated awk rule
@@ -63,10 +70,11 @@ rule rebc_mutations:
             Path(f"{REBC_DATA_DIR}/{row.file_id}/{row.file_name}")
             for row in df.itertuples()
         ]
-        # Override the aliquot-level ##tumor_sample barcode with the case-level
-        # submitter_id so mutations match the sample IDs in rebc_samples.
+        # Override the VCF's aliquot barcode with the tumour sample barcode, the
+        # same id rebc_samples writes (see artifact_filter.gdc_sample_ids).
+        df["cma_sample"], _n_fallback = gdc_sample_ids(df)
         sample_id_override = {
-            Path(f"{REBC_DATA_DIR}/{row.file_id}/{row.file_name}"): row.submitter_id
+            Path(f"{REBC_DATA_DIR}/{row.file_id}/{row.file_name}"): row.cma_sample
             for row in df.itertuples()
         }
         drop_counts = vcfs_to_mutations(
@@ -174,7 +182,7 @@ rule rebc_artifact_filter:
 # --- Samples: derive from metadata ----------------------------------------
 
 rule rebc_samples:
-    """Build CMA samples.tsv: one row per submitter_id that has a MuTect2 raw-SNV VCF.
+    """Build CMA samples.tsv: one row per tumour SAMPLE with a MuTect2 raw-SNV VCF.
 
     Submitters whose only files are from other callers (MuSE, VarScan2, Strelka, ...)
     are dropped here, matching the 'not_mutect2_data_type' drop counted in
@@ -187,12 +195,19 @@ rule rebc_samples:
     output:
         f"{OUT}/REBC/samples.tsv",
     run:
-        df = pd.read_csv(input.metadata)
-        m2 = pd.read_csv(input.mutect2)
-        df = df[df["submitter_id"].isin(m2["submitter_id"])]
-        samples = df.drop_duplicates(subset="submitter_id")
+        from cancer_mutation_atlas.artifact_filter import gdc_sample_ids
+
+        # Built from the MuTect2 rows themselves, not from every metadata row of a
+        # case that happens to have one: those rows are the VCFs rebc_mutations
+        # reads, so the sample ids on the two sides cannot disagree.
+        df = pd.read_csv(input.mutect2)
+        df["cma_sample"], _n_fallback = gdc_sample_ids(df)
+        samples = df.drop_duplicates(subset="cma_sample")
         pd.DataFrame({
-            "sample": samples["submitter_id"],
+            # The tumour sample barcode; the GDC case is the patient it
+            # belongs to (see artifact_filter.gdc_sample_ids).
+            "sample": samples["cma_sample"],
+            "patient": samples["submitter_id"],
             "oncotree": samples["oncotree_code"],
             "study": "REBC",
         }).to_csv(output[0], sep="\t", index=False)

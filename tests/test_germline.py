@@ -27,10 +27,10 @@ def _row(chrom: str, pos: int, ref: str, alt: str) -> OutputRow:
         alt=alt,
         oncotree_types=["LUAD"],
         oncotree_variant_counts=[1],
-        oncotree_sample_counts=[100],
+        oncotree_patient_counts=[100],
         studies=["TEST"],
         study_variant_counts=[1],
-        study_sample_counts=[100],
+        study_patient_counts=[100],
     )
 
 

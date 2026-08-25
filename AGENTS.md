@@ -52,9 +52,19 @@ Key invariants:
 
 Each study produces three normalised files under `prepared/<STUDY>/` —
 `coverage.bed`, `mutations.tsv`, `samples.tsv` — which `cma collate` consumes via
-an auto-generated `prepared/manifest.json`. `coverage`, `samples`, and
-`prep_stats` are genuinely study-specific (kept per-study); only byte-identical
-families like `validate_refs` are candidates for templating off `STUDY_SPEC`.
+an auto-generated `prepared/manifest.json`.
+
+- **The atlas counts patients, merging samples.** `samples.tsv` carries a required
+  `patient` column, and collation collapses a study's samples onto patient by
+  OncoTree units before counting anything (`collate.collapse_to_patients`);
+  every count downstream -- denominators, TMB, the per-patient parquet -- is per
+  patient. Prep stages still count samples. Studies merge everything a case
+  has rather than selecting among its files; `patient_id_source` in each
+  `StudySpec` records where the ids come from.
+
+`coverage`, `samples`, and `prep_stats` are genuinely study-specific (kept
+per-study); only byte-identical families like `validate_refs` are candidates for
+templating off `STUDY_SPEC`.
 
 See `workflow/README.md` for the full data documentation and the "Adding a new
 study" onboarding steps.

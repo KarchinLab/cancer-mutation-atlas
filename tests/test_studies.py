@@ -42,6 +42,7 @@ def _policy(**overrides) -> StudyPolicy:
         "coverage_type": "panel",
         "coverage_padding": True,
         "aliquot_policy": "single",
+        "patient_id_source": "the source's case identifier; one case per patient",
         "artifact_filter": "none",
         "source_qc_filter": "none",
         "rationale": "a rationale long enough to clear the substantive-text check applied above",
@@ -158,6 +159,11 @@ class TestPolicyStructuralChecks:
         with pytest.raises(ValueError, match="rationale is required"):
             _policy(rationale="  ").validate("TEST")
 
+    def test_blank_patient_id_source_is_rejected(self):
+        # Without it, a study's samples are each counted as a separate patient.
+        with pytest.raises(ValueError, match="patient_id_source is required"):
+            _policy(patient_id_source="  ").validate("TEST")
+
     @pytest.mark.parametrize("field_name,bad_value", [
         ("coverage_type", "exome"),
         ("aliquot_policy", "pick_best"),
@@ -204,6 +210,7 @@ class TestDiscovery:
             "        has_depth_data=False, min_tumor_ad=False,\n"
             "        coverage_type='whole_genome', coverage_padding=False,\n"
             "        aliquot_policy='single', artifact_filter='none',\n"
+            "        patient_id_source='synthetic probe case id',\n"
             "        source_qc_filter='none',\n"
             "        rationale='synthetic probe study used only by the discovery test above',\n"
             "    ),\n"
@@ -276,6 +283,13 @@ class TestDeclarationsMatchDocumentedBehaviour:
                     f"{study}: the gdc_wgs regime targets WGS artifact classes; "
                     "applying it to selected-region data needs separate validation"
                 )
+
+    def test_select_one_is_not_a_legal_aliquot_policy(self):
+        # Collation counts patients, so keeping one of a case's files can only
+        # lose real variants -- CMA-44 removed the policy rather than the usage.
+        assert "select_one" not in ALIQUOT_POLICIES
+        with pytest.raises(ValueError, match="aliquot_policy='select_one'"):
+            _policy(aliquot_policy="select_one").validate("TEST")
 
     def test_merge_all_studies_apply_the_depth_floor(self):
         # Merging a case's aliquots without a per-aliquot floor lets a shallow

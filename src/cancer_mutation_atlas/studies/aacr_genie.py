@@ -26,12 +26,17 @@ SPEC = StudySpec(
         coverage_type="panel",
         coverage_padding=True,
         aliquot_policy="single",
+        patient_id_source="GENIE PATIENT_ID (data_clinical_sample.txt)",
         artifact_filter="genie_panel",
         source_qc_filter="none",
         rationale=(
             "Multi-panel tumour-only targeted sequencing, hg19 input.  Artifact "
             "control is cohort-level (whole-panel dropout plus curated and "
-            "data-driven site blacklists) rather than per-row depth."
+            "data-driven site blacklists) rather than per-row depth.  One file "
+            "per sample, but ~12% of patients contribute several samples (CMA-66), "
+            "so this is the study where the patient collapse does the most work: "
+            "those samples are unioned at collation, over the union of their "
+            "panels, and counted once."
         ),
     ),
 )
