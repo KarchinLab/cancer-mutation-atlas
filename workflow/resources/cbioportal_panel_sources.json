@@ -1,0 +1,196 @@
+{
+  "generated_by": "scripts/fetch_cbioportal_panel_beds.py",
+  "issue": "CMA-76 (subset of CMA-48)",
+  "assembly": "hg38",
+  "bed_convention": "0-based half-open, merged, chr-prefixed canonical contigs",
+  "pad_bp": 0,
+  "panels": [
+    {
+      "name": "impact341",
+      "description": "MSK-IMPACT 341-gene panel targets (b37 contigs). QC cross-check on GENIE's MSK-IMPACT footprints; not a coverage input for any study",
+      "studies": [],
+      "source_url": "https://raw.githubusercontent.com/mskcc/voyager_resources/master/targets/IMPACT341/b37/picard_targets.interval_list",
+      "source_sha256": "213c9cfbd7ae92a3bb54d98f10c2dfc0706ffbf9823c579f5e57b4cc6009d289",
+      "source_assembly": "hg19",
+      "source_format": "interval_list",
+      "source_intervals": 5166,
+      "source_merged_bp": 930312,
+      "dropped_non_canonical_contig_intervals": 0,
+      "merged_intervals": 5166,
+      "merged_bp": 930312,
+      "liftover": {
+        "chain": "/private/tmp/claude-501/-Users-cvaske-orca-workspaces-cancer-mutation-atlas-cma-76-msk-direct-download-studies/6edd8057-f5b3-4c96-b0a2-c3276bdc946b/scratchpad/tools/hg19ToHg38.over.chain.gz",
+        "intervals_in": 5166,
+        "intervals_unmapped": 1,
+        "intervals_out_premerge": 5165,
+        "bp_out_premerge": 930186
+      },
+      "output_intervals": 5165,
+      "output_bp": 930186,
+      "output_file": "impact341.hg38.bed.gz"
+    },
+    {
+      "name": "impact410",
+      "description": "MSK-IMPACT 410-gene panel targets (b37 contigs). QC cross-check on GENIE's MSK-IMPACT footprints; not a coverage input for any study",
+      "studies": [],
+      "source_url": "https://raw.githubusercontent.com/mskcc/voyager_resources/master/targets/IMPACT410/b37/picard_targets.interval_list",
+      "source_sha256": "6f21e3ff65d64e6d3a49b7d2e0a9882ff9f1b73f3c69c8e73fd88e69ff96e475",
+      "source_assembly": "hg19",
+      "source_format": "interval_list",
+      "source_intervals": 5768,
+      "source_merged_bp": 1055466,
+      "dropped_non_canonical_contig_intervals": 0,
+      "merged_intervals": 5768,
+      "merged_bp": 1055466,
+      "liftover": {
+        "chain": "/private/tmp/claude-501/-Users-cvaske-orca-workspaces-cancer-mutation-atlas-cma-76-msk-direct-download-studies/6edd8057-f5b3-4c96-b0a2-c3276bdc946b/scratchpad/tools/hg19ToHg38.over.chain.gz",
+        "intervals_in": 5768,
+        "intervals_unmapped": 1,
+        "intervals_out_premerge": 5767,
+        "bp_out_premerge": 1055340
+      },
+      "output_intervals": 5767,
+      "output_bp": 1055340,
+      "output_file": "impact410.hg38.bed.gz"
+    },
+    {
+      "name": "impact468",
+      "description": "MSK-IMPACT 468-gene panel targets (b37 contigs). QC cross-check on GENIE's MSK-IMPACT footprints; not a coverage input for any study",
+      "studies": [],
+      "source_url": "https://raw.githubusercontent.com/mskcc/voyager_resources/master/targets/IMPACT468/b37/picard_targets.interval_list",
+      "source_sha256": "ddd1306e477635f3fd16479783154febe025a6cd3cfc6f09be3d0f1db3d32130",
+      "source_assembly": "hg19",
+      "source_format": "interval_list",
+      "source_intervals": 6585,
+      "source_merged_bp": 1285563,
+      "dropped_non_canonical_contig_intervals": 0,
+      "merged_intervals": 6544,
+      "merged_bp": 1285563,
+      "liftover": {
+        "chain": "/private/tmp/claude-501/-Users-cvaske-orca-workspaces-cancer-mutation-atlas-cma-76-msk-direct-download-studies/6edd8057-f5b3-4c96-b0a2-c3276bdc946b/scratchpad/tools/hg19ToHg38.over.chain.gz",
+        "intervals_in": 6544,
+        "intervals_unmapped": 1,
+        "intervals_out_premerge": 6543,
+        "bp_out_premerge": 1285440
+      },
+      "output_intervals": 6543,
+      "output_bp": 1285440,
+      "output_file": "impact468.hg38.bed.gz"
+    },
+    {
+      "name": "mds_iwg_pm.all",
+      "description": "IWG-PM (IPSS-M) targets, every tile: gene exons + rsID genotyping tiles + CNV/Y-loss probes",
+      "studies": [
+        "mds_iwg_2022"
+      ],
+      "source_url": "https://raw.githubusercontent.com/papaemmelab/IPSSMstudy/main/bed/iwg-pm-targets.bed",
+      "source_sha256": "5efc8860461ab93fd36da767aa1eeff052020902cee98f641ebaefffa79906bf",
+      "source_assembly": "hg19",
+      "source_format": "bed",
+      "source_intervals": 3819,
+      "source_merged_bp": 602978,
+      "dropped_non_canonical_contig_intervals": 0,
+      "merged_intervals": 3808,
+      "merged_bp": 602978,
+      "liftover": {
+        "chain": "/private/tmp/claude-501/-Users-cvaske-orca-workspaces-cancer-mutation-atlas-cma-76-msk-direct-download-studies/6edd8057-f5b3-4c96-b0a2-c3276bdc946b/scratchpad/tools/hg19ToHg38.over.chain.gz",
+        "intervals_in": 3808,
+        "intervals_unmapped": 2,
+        "intervals_out_premerge": 3806,
+        "bp_out_premerge": 602754
+      },
+      "output_intervals": 3806,
+      "output_bp": 602754,
+      "output_file": "mds_iwg_pm.all.hg38.bed.gz"
+    },
+    {
+      "name": "mds_iwg_pm.genes_only",
+      "description": "IWG-PM (IPSS-M) targets, restricted to tiles naming a gene in cBioPortal's MDSIWG152 panel",
+      "studies": [
+        "mds_iwg_2022"
+      ],
+      "source_url": "https://raw.githubusercontent.com/papaemmelab/IPSSMstudy/main/bed/iwg-pm-targets.bed",
+      "source_sha256": "5efc8860461ab93fd36da767aa1eeff052020902cee98f641ebaefffa79906bf",
+      "source_assembly": "hg19",
+      "source_format": "bed",
+      "source_intervals": 3819,
+      "source_merged_bp": 602978,
+      "dropped_non_canonical_contig_intervals": 0,
+      "gene_panel_id": "MDSIWG152",
+      "gene_filter": {
+        "panel_genes": 152,
+        "panel_genes_matched": 152,
+        "panel_genes_without_tiles": [],
+        "tile_names_unmatched": 1463,
+        "aliases_unused": []
+      },
+      "intervals_after_gene_filter": 2356,
+      "merged_intervals": 2345,
+      "merged_bp": 456301,
+      "liftover": {
+        "chain": "/private/tmp/claude-501/-Users-cvaske-orca-workspaces-cancer-mutation-atlas-cma-76-msk-direct-download-studies/6edd8057-f5b3-4c96-b0a2-c3276bdc946b/scratchpad/tools/hg19ToHg38.over.chain.gz",
+        "intervals_in": 2345,
+        "intervals_unmapped": 1,
+        "intervals_out_premerge": 2344,
+        "bp_out_premerge": 456177
+      },
+      "output_intervals": 2344,
+      "output_bp": 456177,
+      "output_file": "mds_iwg_pm.genes_only.hg38.bed.gz"
+    },
+    {
+      "name": "prad_p1000_wes_intersect",
+      "description": "Armenia 2018 Supplementary Table 8: the authors' intersected WES target BED",
+      "studies": [
+        "prad_p1000"
+      ],
+      "source_url": "https://media.springernature.com/original/springer-static/esm/art%3A10.1038%2Fs41588-018-0078-z/MediaObjects/41588_2018_78_MOESM8_ESM.txt",
+      "source_sha256": "a3b9bd176bf49ceca5f373beaabe9cd979193b22f90d7c8a1411d580e8e650d9",
+      "source_assembly": "hg19",
+      "source_format": "bed",
+      "source_intervals": 204578,
+      "source_merged_bp": 36569040,
+      "dropped_non_canonical_contig_intervals": 0,
+      "merged_intervals": 203968,
+      "merged_bp": 36569040,
+      "liftover": {
+        "chain": "/private/tmp/claude-501/-Users-cvaske-orca-workspaces-cancer-mutation-atlas-cma-76-msk-direct-download-studies/6edd8057-f5b3-4c96-b0a2-c3276bdc946b/scratchpad/tools/hg19ToHg38.over.chain.gz",
+        "intervals_in": 203968,
+        "intervals_unmapped": 156,
+        "intervals_out_premerge": 203728,
+        "bp_out_premerge": 36566999
+      },
+      "output_intervals": 203440,
+      "output_bp": 36512248,
+      "output_file": "prad_p1000_wes_intersect.hg38.bed.gz"
+    },
+    {
+      "name": "broad_ice_exome",
+      "description": "Broad ICE whole_exome_illumina_coding_v1 targets, native hg38. PROXY: not confirmed to be cll_broad_2022's exact design",
+      "studies": [
+        "cll_broad_2022"
+      ],
+      "source_url": "https://storage.googleapis.com/gcp-public-data--broad-references/hg38/v0/HybSelOligos/whole_exome_illumina_coding_v1/whole_exome_illumina_coding_v1.Homo_sapiens_assembly38.targets.interval_list",
+      "source_sha256": "a5a481bd61b40c3346d97c180cfb2a56e36c7091c444532e1e4796b708340b90",
+      "source_assembly": "hg38",
+      "source_format": "interval_list",
+      "source_intervals": 217159,
+      "source_merged_bp": 38692858,
+      "dropped_non_canonical_contig_intervals": 0,
+      "merged_intervals": 216451,
+      "merged_bp": 38692858,
+      "liftover": null,
+      "output_intervals": 216451,
+      "output_bp": 38692858,
+      "reference_only": {
+        "hg19": {
+          "url": "https://storage.googleapis.com/gcp-public-data--broad-references/hg19/v0/HybSelOligos/whole_exome_illumina_coding_v1/whole_exome_illumina_coding_v1.Homo_sapiens_assembly19.targets.interval_list",
+          "sha256": "1de903367e7335a203ec2ae5c2371c5c22718f653d74dec4118484311d57114d",
+          "merged_intervals": 217234,
+          "merged_bp": 37693246
+        }
+      },
+      "output_file": "broad_ice_exome.hg38.bed.gz"
+    }
+  ]
+}
