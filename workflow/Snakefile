@@ -22,6 +22,8 @@ Studies:
                     reviewed WHO 2016/MDS type OncoTree mapping; GRCh37)
   9. cll_broad_2022 (cBioPortal REST API; matched tumour-normal WES/WGS;
                       GRCh37 mutations; Broad ICE exome denominator)
+ 10. pan_origimed_2020 (cBioPortal REST API; tumour-only Chinese pan-cancer;
+                        mixed per-row builds; reconstructed CSYS 450-gene panel)
 
 Usage (from the repo root):
   snakemake --snakefile workflow/Snakefile -n                # dry run
