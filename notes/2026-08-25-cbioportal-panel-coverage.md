@@ -207,135 +207,71 @@ could not download:
 
 # CMA-78: building a design from a gene list
 
-`pan_origimed_2020` (10,194 samples) and `brca_metabric` (2,433) published a
-list of gene names and no coordinates. To give them a coverage denominator,
-`scripts/panel_to_hg38_bed.py` takes the coding exons of each named gene and
-calls that the covered region.
+`pan_origimed_2020` (10,194 samples) and `brca_metabric` (2,433) published gene
+lists and no coordinates. `scripts/panel_to_hg38_bed.py` builds a coverage
+denominator from the coding exons of each named gene.
 
-Gene lists come from cBioPortal's gene-panel API — `pan_origimed_2020_panel`
-(450 genes) and `METABRIC_173` (173). Both resolve without a single manual
-symbol fix.
+Gene lists come from cBioPortal's gene-panel API (`pan_origimed_2020_panel` and
+`METABRIC_173`). Coordinates come from UCSC's `ncbiRefSeqSelect` table, which
+provides one representative transcript per gene. Each exon is clipped to
+`[cdsStart, cdsEnd)`, excluding UTRs. UCSC publishes the table for both hg19 and
+hg38, so this path needs no liftover. The manifest records the SHA-256 of both
+inputs, and rebuilds are byte-identical.
 
-## Coordinates come from a downloaded table, not a per-gene API
+An earlier version resolved each symbol through Ensembl REST: about 775 calls,
+a retry layer, and a hard block when the GRCh37 endpoint failed. The downloaded
+table runs in one second.
 
-The builder reads UCSC's `ncbiRefSeqSelect` table: one representative
-transcript per gene, published for hg19 and hg38 alike, 2.5 MB. Coding exons
-are each exon clipped to `[cdsStart, cdsEnd)`, so UTR ends are excluded.
+## Padding
 
-An earlier version resolved every symbol through Ensembl REST instead. That
-meant ~775 calls across the three registered panels, a retry layer for the 429s
-and 503s that came back, and — during CMA-78 — a hard block, because Ensembl's
-GRCh37 endpoint returned 500 or timed out on essentially every request while
-the GRCh38 one was fine. A 152-gene run took over 28 minutes and never
-finished. The same run against the downloaded table takes one second.
+`--pad` defaults to `coverage_pad_bp` from `workflow/config.yaml`; a missing key
+is an error rather than a silent 15. Unlike `fetch_cbioportal_panel_beds.py`, it
+banks these designs with padding because the reconstructed exon boundaries are
+not a published artifact worth preserving unpadded.
 
-Two other things fall out of the switch. There is no liftover anywhere in this
-path: UCSC publishes the table for both builds, so an hg19 comparison and an
-hg38 output are the same method rather than one plus a chain file. And the
-build is reproducible by hash — the manifest records the SHA-256 of both the
-gene list and the annotation table, and a rebuild is byte-identical.
+METABRIC's methods describe ±500 bp per gene, but that is bait layout rather
+than a callable region. Using it would make `brca_metabric` about 30 times more
+permissive at each exon edge than every other panel study.
 
-The Ensembl path also had a defect worth recording, since it is easy to repeat:
-the symbol lookup passed `expand=1`, which inlines every transcript and every
-exon of every gene. `canonical_transcript` is returned without it. That flag
-alone was what made the batch lookups fail.
-
-## Padding: 15 bp, from the config
-
-`--pad` defaults to `coverage_pad_bp` read out of `workflow/config.yaml`, not a
-hardcoded 15, so the two cannot drift. A missing key is an error rather than a
-silent fallback.
-
-This differs from `fetch_cbioportal_panel_beds.py`, which banks its designs
-unpadded and leaves padding to the study rule. That script handles real target
-files, where an unpadded copy faithfully records a published artifact. There is
-no faithful unpadded artifact here — the exon boundaries are already a
-reconstruction — so nothing is preserved by withholding the pad. Output is
-native to the requested build, so the pre-liftover ordering problem that made
-`prad_p1000_coverage_panel` re-run the fetcher with `--pad` does not arise.
-
-METABRIC's Methods describe a ±500 bp window around each gene. That describes
-the assay's bait layout, not the region the atlas will call variants in. Using
-it would make `brca_metabric`'s denominator ~30x more permissive at every exon
-edge than every other panel study. The config value is used instead.
-
-## Calibration: how wrong is this?
+## Calibration
 
 `MDSIWG152` is the only panel where the atlas holds both a gene list and the
-real published target file (`iwg-pm-targets.bed`, banked by CMA-76). Rebuilding
-it from its 152 symbols and diffing against the real file is the only available
-measure of the method's error. `scripts/calibrate_gene_panel_bed.py` does this,
-in hg19, against the gene-named tiles only — the panel's 1,425 rsID genotyping
-tiles and CNV probes are not something any gene list could imply.
+real target file (`iwg-pm-targets.bed`, CMA-76).
+`scripts/calibrate_gene_panel_bed.py` rebuilds it from symbols and diffs the
+two in hg19, against gene-named tiles only — the 1,425 rsID and CNV tiles are
+not something a gene list could imply.
 
-At the atlas's 15 bp pad:
+At 15 bp padding, bp-level **recall is 94.1%** and **precision is 92.7%**.
+Misses shrink the denominator and overstate prevalence; excess inflates it and
+understates prevalence. Total footprint lands within 1.5% of the real design,
+but that is two errors partly cancelling. Median per-gene recall is 0.94, with
+69 of 152 genes above 0.95.
 
-| | bp |
-|---|---|
-| reconstruction | 534,537 |
-| real design | 526,640 |
-| shared | 495,596 |
+Twelve genes account for 92% of the excess: IWG-PM covers one hotspot tile, but
+the reconstruction takes the whole CDS. Examples are ALK (240→4,863 bp), KDM5D
+(100→4,620), EGFR (254→3,633), JAK3 (120→3,375), and PIK3CA (240→3,207). TERT
+fails both ways: the panel targets its promoter (302 bp), the method takes its
+coding exons (3,399 bp), and they share only 16 bp.
 
-- **Recall 94.1%** — the reconstruction covers 94.1% of the real design. What it
-  misses makes the denominator too small, which **overstates** prevalence.
-- **Precision 92.7%** — 7.3% of the reconstruction is region the assay never
-  targeted. That makes the denominator too big, which **understates** prevalence,
-  and admits variants from places the assay could not call.
-- Total footprint lands within 1.5% of the real design, but that near-match is
-  two errors partly cancelling, not agreement.
+Misses are more diffuse: the top twelve account for 32%. One transcript is
+insufficient for genes such as GNAS (0.28 recall), CDKN2A (0.55; two reading
+frames with alternative first exons), and CUX1. Six non-coding miRNAs contribute
+0 bp and are unreachable by this method.
 
-Median per-gene recall is 0.94; 69 of 152 genes clear 0.95.
-
-### The error is concentrated, and predictable
-
-92% of the over-claim comes from twelve genes, all the same case: IWG-PM covers
-them with one small hotspot tile, and the reconstruction takes the entire
-coding sequence.
-
-| gene | reconstruction | real design | excess |
-|---|---|---|---|
-| ALK | 4,863 | 240 | 4,724 |
-| KDM5D | 4,620 | 100 | 4,520 |
-| EGFR | 3,633 | 254 | 3,422 |
-| TERT | 3,399 | 302 | 3,383 |
-| JAK3 | 3,375 | 120 | 3,260 |
-| PIK3CA | 3,207 | 240 | 2,987 |
-
-TERT is the worst case and fails in both directions at once: the panel targets
-the promoter (302 bp), the reconstruction takes the coding exons (3,399 bp),
-and the two share 16 bp. A coding-exon method cannot reach a promoter.
-
-The misses are more diffuse — the top twelve are only 32% of the total — and
-come from genes where one representative transcript is not enough:
-
-- **GNAS** (recall 0.28) and **CUX1**: many isoforms, one transcript chosen.
-- **CDKN2A** (0.55): two reading frames from alternative first exons; picking
-  one transcript structurally loses the other.
-- **six miRNAs** (`MIR142`, `MIR1267`, `MIR516A1`, `MIR516B2`, `MIR632`,
-  `MIR891A`): non-coding, so there is no CDS to take. 1,402 bp, and unreachable
-  by any version of this method.
-
-### What this implies for the two studies
-
-The gene classes that break the method are present in both target panels:
-
-- `pan_origimed_2020_panel`: TERT, plus ABL1, ALK, BRAF, FGFR2, MYB, NTRK1, RET,
-  ROS1 — and the assay is documented as targeting select introns of 39
-  rearrangement genes, which no coding-exon reconstruction will produce. Also
-  CDKN2A, GNAS, U2AF1.
-- `METABRIC_173`: ALK, BRAF, CDKN2A, ROS1. No miRNAs and no TERT, so its
-  reconstruction should be the cleaner of the two.
-
-One caveat on transferring the 94% / 93% numbers: MDSIWG152 is a myeloid panel
-carrying solid-tumour genes as hotspot-only tiles, which is what drives the
-over-claim. Both target panels are described as full-gene designs, so their
-over-claim is likely **smaller** than the calibration suggests. The under-claim
-side — isoforms, promoters, targeted introns — should transfer roughly as
-measured, and is worse for OrigiMed than for METABRIC.
+These rates do not transfer directly. MDSIWG152 is a myeloid panel that covers
+solid-tumour genes with hotspot-only tiles, driving the excess. Both target
+panels use full-gene designs, so their excess is likely smaller. Missing
+coverage should transfer more closely and is likely worse for OrigiMed (TERT,
+nine rearrangement genes, and documented intron targeting) than for METABRIC
+(ALK, BRAF, CDKN2A, and ROS1; no miRNAs or TERT).
 
 ## Output
 
-Three panels, hg38, padded 15 bp, into `prepared/resources/panels/`:
+The script writes three hg38 BEDs, padded by 15 bp, to
+`prepared/resources/panels/`. The generated BEDs are not committed. The
+committed `workflow/resources/gene_panel_sources.json` manifest detects source
+drift: a changed `gene_list_sha256` or `annotation_sha256` means an upstream
+source moved.
 
 | panel | genes | intervals | bp |
 |---|---|---|---|
@@ -343,31 +279,18 @@ Three panels, hg38, padded 15 bp, into `prepared/resources/panels/`:
 | `METABRIC_173` | 173/173 | 4,132 | 891,119 |
 | `MDSIWG152` | 146/152 | 2,480 | 535,305 |
 
-`MDSIWG152` is built for calibration only and must never be wired in as a
-coverage denominator — `mds_iwg_2022` has the real design. OrigiMed's one
-unresolved gene is `PCA3`, a lncRNA with no coding sequence.
+OrigiMed's unresolved gene is `PCA3`, a lncRNA. `MDSIWG152` is built for
+calibration only — `mds_iwg_2022` has the real design.
 
-The BEDs are generated output and are not committed. The manifest at
-`workflow/resources/gene_panel_sources.json` is, and is the drift lock:
-regenerate to a scratch directory, diff it, and a changed `gene_list_sha256` or
-`annotation_sha256` means an upstream source moved.
+All three BEDs are sorted and disjoint. They cover BRAF V600E, TP53 R175H, KRAS
+G12D, PIK3CA H1047R, and SF3B1 K700E. Only `pan_origimed_2020_panel` covers AR,
+matching the gene lists.
 
-### Verification
+## Wiring
 
-Rebuilds are byte-identical. All three BEDs are sorted and disjoint. All three
-cover BRAF V600E (chr7:140,753,336), TP53 R175H (chr17:7,675,088), KRAS G12D
-(chr12:25,245,350), PIK3CA H1047R (chr3:179,234,297) and SF3B1 K700E
-(chr2:197,402,110). Only `pan_origimed_2020_panel` covers AR
-(chrX:67,723,701), which is the correct answer — AR is on OrigiMed's gene list
-and on neither of the other two.
-
-## Not wired into the workflow yet
-
-Neither study is in `STUDY_SPEC`, so there is no rule chain to attach a
-coverage rule to. This follows CMA-76 → CMA-82: bank the design and commit the
-manifest now, and let the study's own `.smk` add its coverage rule when CMA-73
-onboards it. The builder is already shaped for that — `--only`, `--pad`,
-`--manifest` — so the rule is the same shape as `prad_p1000_coverage_panel`:
+Neither target study is in `STUDY_SPEC`. When CMA-73 onboards them, CMA-85 and
+CMA-86 will add coverage rules to their study-specific `.smk` files, following
+the `prad_p1000` pattern:
 
 ```python
 rule brca_metabric_coverage_panel:
@@ -381,7 +304,5 @@ rule brca_metabric_coverage_panel:
         " --only METABRIC_173 --pad {params.pad} --manifest {output.manifest}"
 ```
 
-No liftover inputs, unlike the CMA-76 panels — this path is native hg38.
-
-Whoever wires these in should read the calibration section first. The
-denominators are approximations with known, named failure modes, not designs.
+Read the calibration section first. These are approximations with known failure
+modes, not designs.
