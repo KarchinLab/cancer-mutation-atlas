@@ -29,10 +29,11 @@ network); this script does only the HTTP calls and file writing.
 Usage
 -----
     uv run scripts/cbioportal_download.py <study_id> <output_dir> [--manifest FILE]
+        [--sample-list-category CATEGORY]
 
 Writes ``<output_dir>/data_mutations.txt``, ``<output_dir>/data_clinical_sample.txt``,
 and a small provenance manifest (record counts, molecular profile id, sample
-list id, referenceGenome) to ``--manifest`` (default
+list id/category, referenceGenome) to ``--manifest`` (default
 ``<output_dir>/download_manifest.json``). Both TSVs are **generated output**,
 not committed -- same convention as every other study's ``data/<STUDY>/`` tree.
 """
@@ -92,21 +93,35 @@ def discover_mutation_profile(api_base: str, study_id: str) -> str:
     return mutation_profiles[0]
 
 
-def discover_sample_list(api_base: str, study_id: str) -> str:
-    """The 'every sample in the study' sample-list id.
+def discover_sample_list(
+    api_base: str, study_id: str, category: str | None = None,
+) -> str:
+    """Resolve a requested category, or the usual all-study sample-list id.
 
     Prefers the ``all_cases_in_study`` category (present for every public
     study); falls back to ``all_cases_with_mutation_data`` for the rare study
     that omits it."""
     lists = _get(api_base, f"/studies/{study_id}/sample-lists")
     by_category = {sl["category"]: sl["sampleListId"] for sl in lists}
-    for category in ("all_cases_in_study", "all_cases_with_mutation_data"):
-        if category in by_category:
-            return by_category[category]
+    if category is not None:
+        if category not in by_category:
+            sys.exit(
+                f"ERROR: sample-list category {category!r} is absent for {study_id} "
+                f"(categories present: {sorted(by_category)})"
+            )
+        return by_category[category]
+    for candidate in ("all_cases_in_study", "all_cases_with_mutation_data"):
+        if candidate in by_category:
+            return by_category[candidate]
     sys.exit(
         f"ERROR: no 'all samples' sample list found for {study_id} "
         f"(categories present: {sorted(by_category)})"
     )
+
+
+def fetch_sample_list_ids(api_base: str, sample_list_id: str) -> list[str]:
+    """Sample ids belonging to one cBioPortal sample list."""
+    return _get(api_base, f"/sample-lists/{sample_list_id}/sample-ids")
 
 
 def fetch_samples(api_base: str, study_id: str) -> list[dict]:
@@ -180,6 +195,14 @@ def main() -> None:
         "--clinical-attribute", action="append", default=[], metavar="ID",
         help="additional SAMPLE clinical attribute to include (repeatable)",
     )
+    parser.add_argument(
+        "--sample-list-category", default=None, metavar="CATEGORY",
+        help=(
+            "restrict mutations and clinical rows to this cBioPortal sample-list "
+            "category (for example all_cases_with_mutation_data); by default the "
+            "usual all-cases preference is used"
+        ),
+    )
     args = parser.parse_args()
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -189,10 +212,21 @@ def main() -> None:
 
     print(f"[{args.study_id}] resolving molecular profile + sample list", file=sys.stderr)
     profile_id = discover_mutation_profile(args.api_base, args.study_id)
-    sample_list_id = discover_sample_list(args.api_base, args.study_id)
+    sample_list_id = discover_sample_list(
+        args.api_base, args.study_id, args.sample_list_category,
+    )
 
     print(f"[{args.study_id}] fetching samples", file=sys.stderr)
     samples = fetch_samples(args.api_base, args.study_id)
+    if args.sample_list_category is not None:
+        selected_ids = set(fetch_sample_list_ids(args.api_base, sample_list_id))
+        fetched_ids = {s["sampleId"] for s in samples}
+        if missing := selected_ids - fetched_ids:
+            sys.exit(
+                f"ERROR: {len(missing)} sample(s) in {sample_list_id} were absent "
+                "from the study sample endpoint"
+            )
+        samples = [s for s in samples if s["sampleId"] in selected_ids]
 
     print(f"[{args.study_id}] fetching ONCOTREE_CODE", file=sys.stderr)
     oncotree = fetch_sample_attribute(args.api_base, args.study_id, "ONCOTREE_CODE")
@@ -220,6 +254,7 @@ def main() -> None:
         )
 
     clinical_rows = []
+    selected_sample_ids = {s["sampleId"] for s in samples}
     for s in samples:
         row = {
             "SAMPLE_ID": s["sampleId"],
@@ -241,10 +276,14 @@ def main() -> None:
         "reference_genome": study.get("referenceGenome"),
         "molecular_profile_id": profile_id,
         "sample_list_id": sample_list_id,
+        "sample_list_category": args.sample_list_category,
         "n_samples": len(samples),
         "n_samples_without_oncotree_code": n_no_oncotree,
         "additional_clinical_attributes": {
-            key: {"n_present": len(values), "n_missing": len(samples) - len(values)}
+            key: {
+                "n_present": len(selected_sample_ids & values.keys()),
+                "n_missing": len(selected_sample_ids - values.keys()),
+            }
             for key, values in extra_clinical.items()
         },
         "n_mutations": len(mutations),

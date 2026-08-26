@@ -4,9 +4,9 @@
 base_dir: "../../.."
 
 # Studies to build (subset of [AACR_genie, REBC, TCGA, FM, CPTAC_open, ALCHEMIST,
-# prad_p1000, mds_iwg_2022]).  Default: all.
+# prad_p1000, mds_iwg_2022, cll_broad_2022]).  Default: all.
 # Override per-run: snakemake --config studies='["TCGA"]'
-# studies: ["AACR_genie", "REBC", "TCGA", "FM", "CPTAC_open", "ALCHEMIST", "prad_p1000", "mds_iwg_2022"]
+# studies: ["AACR_genie", "REBC", "TCGA", "FM", "CPTAC_open", "ALCHEMIST", "prad_p1000", "mds_iwg_2022", "cll_broad_2022"]
 
 # UCSC liftOver tool and chain file for hg19 → hg38.
 # Relative to base_dir.
