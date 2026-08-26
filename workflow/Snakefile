@@ -24,6 +24,12 @@ Studies:
                       GRCh37 mutations; Broad ICE exome denominator)
  10. pan_origimed_2020 (cBioPortal REST API; tumour-only Chinese pan-cancer;
                         mixed per-row builds; reconstructed CSYS 450-gene panel)
+ 11. brca_metabric    (cBioPortal REST API; 2,433 METABRIC_173-panel breast cancer
+                        cases; mixed per-row builds; reconstructed 173-gene panel)
+ 12. dlbcl_duke_2017  (cBioPortal REST API; 1,001 DLBCL WES cases, single design;
+                        no depth columns in the source MAF; mutations mixed
+                        per-row (6,935 GRCh37 + 1 native GRCh38); Agilent
+                        SureSelect V5 coverage, native hg38, CMA-79)
 
 Usage (from the repo root):
   snakemake --snakefile workflow/Snakefile -n                # dry run

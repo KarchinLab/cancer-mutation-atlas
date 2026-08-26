@@ -84,6 +84,13 @@ Panels covered
         records how far the two disagree.  Note the design covers the study's
         984 exome samples, not the 1,075 cBioPortal labels `WXS`.
 
+  agilent_v5
+        Agilent SureSelect Human All Exon V5, for dlbcl_duke_2017.  Native hg38,
+        from the same AstraZeneca-NGS/reference_data source as agilent_v2 -- a
+        plain public URL, no SureDesign account needed (CMA-79).  Confirmed
+        against a real SureDesign delivery of catalog 5190-6208/6209: 99.7-99.8%
+        mutual bp overlap, same design.
+
 Usage
 -----
     uv run scripts/fetch_cbioportal_panel_beds.py workflow/resources/panels \\
@@ -137,6 +144,10 @@ BROAD_ICE_URL = (
     "https://storage.googleapis.com/gcp-public-data--broad-references/{build}/v0/HybSelOligos/"
     "whole_exome_illumina_coding_v1/whole_exome_illumina_coding_v1."
     "Homo_sapiens_{assembly}.targets.interval_list"
+)
+AGILENT_V5_URL = (
+    "https://raw.githubusercontent.com/AstraZeneca-NGS/reference_data/"
+    "master/hg38/bed/Exome-Agilent_V5.bed"
 )
 
 
@@ -266,6 +277,20 @@ PANELS: tuple[PanelSpec, ...] = (
             "cohort, every alternative design does not)"
         ),
         reference_urls={"hg19": BROAD_ICE_URL.format(build="hg19", assembly="assembly19")},
+    ),
+    PanelSpec(
+        name="agilent_v5",
+        url=AGILENT_V5_URL,
+        fmt="bed",
+        assembly="hg38",
+        studies=("dlbcl_duke_2017",),
+        description=(
+            "Agilent SureSelect Human All Exon V5, native hg38, from "
+            "AstraZeneca-NGS/reference_data (already the source for TCGA's "
+            "agilent_v2). CMA-79 skipped SureDesign entirely after confirming this "
+            "file against a real SureDesign delivery of catalog 5190-6208/6209: "
+            "99.7-99.8% mutual bp overlap (50.49 Mb vs 50.45 Mb), same design"
+        ),
     ),
 )
 
