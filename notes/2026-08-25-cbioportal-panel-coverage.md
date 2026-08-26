@@ -134,10 +134,19 @@ explicit alias map (`IWG_PM_GENE_ALIASES`): `MLL`/`MLL2`/`MLL3` →
 names also mix gene and SNP tokens (`CBL;RS2510152`, `RS16754;WT1`), so a tile
 is kept when *any* `;`-token resolves to a panel gene.
 
-### `broad_ice_exome` is still a proxy
+### `broad_ice_exome` was a proxy; CMA-81 confirmed it
 
 CMA-48 flagged the Broad ICE design as an unconfirmed stand-in for
-`cll_broad_2022`, and nothing here confirms it. It is banked as a proxy.
+`cll_broad_2022`, and nothing *here* confirmed it — it was banked as a proxy.
+**CMA-81 has since confirmed it** and the manifest description no longer says
+PROXY. No source names the study's kit, so the confirmation is empirical: ICE
+contains 99.98% of the study's 40,401 calls at the atlas's 15 bp pad, uniformly
+across all six cohorts, while every alternative design leaves 0.5-13% of them in
+territory it never baited. See
+`notes/2026-08-25-cll-broad-2022-ice-confirmation.md` and
+`scripts/cll_broad_2022_capture_design_check.py`; that note also records the
+sample-scope trap for whoever onboards the study (the design covers 984 exome
+samples, not the 1,075 cBioPortal labels `WXS`).
 
 Broad publishes ICE natively in hg38, so that file is used directly and never
 lifted — strictly better than lifting the hg19 copy. The hg19 file is
