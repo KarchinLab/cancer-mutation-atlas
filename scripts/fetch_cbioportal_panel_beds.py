@@ -74,11 +74,15 @@ Panels covered
 
   broad_ice_exome
         Broad "ICE" (whole_exome_illumina_coding_v1) targets, for
-        cll_broad_2022.  UNCONFIRMED as that study's exact design -- CMA-48
-        flagged it as a proxy and it is still a proxy here.  Broad publishes
-        this design natively in hg38, so it is taken from the hg38 path
-        directly and never lifted; the hg19 path is downloaded too, purely so
-        the manifest records how far the two disagree.
+        cll_broad_2022.  Banked as a proxy by CMA-76; CONFIRMED by CMA-81,
+        which could find no kit named in any source but showed ICE contains
+        99.98% of the study's calls in every cohort while every alternative
+        design leaves 0.5-13% of them in unbaited territory
+        (scripts/cll_broad_2022_capture_design_check.py).  Broad publishes this
+        design natively in hg38, so it is taken from the hg38 path directly and
+        never lifted; the hg19 path is downloaded too, purely so the manifest
+        records how far the two disagree.  Note the design covers the study's
+        984 exome samples, not the 1,075 cBioPortal labels `WXS`.
 
 Usage
 -----
@@ -255,7 +259,9 @@ PANELS: tuple[PanelSpec, ...] = (
         studies=("cll_broad_2022",),
         description=(
             "Broad ICE whole_exome_illumina_coding_v1 targets, native hg38. "
-            "PROXY: not confirmed to be cll_broad_2022's exact design"
+            "Confirmed as cll_broad_2022's design by CMA-81 (no kit is named in "
+            "any source; ICE contains 99.98% of the study's calls in every "
+            "cohort, every alternative design does not)"
         ),
         reference_urls={"hg19": BROAD_ICE_URL.format(build="hg19", assembly="assembly19")},
     ),

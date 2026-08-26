@@ -166,7 +166,7 @@
     },
     {
       "name": "broad_ice_exome",
-      "description": "Broad ICE whole_exome_illumina_coding_v1 targets, native hg38. PROXY: not confirmed to be cll_broad_2022's exact design",
+      "description": "Broad ICE whole_exome_illumina_coding_v1 targets, native hg38. Confirmed as cll_broad_2022's design by CMA-81 (no kit is named in any source; ICE contains 99.98% of the study's calls in every cohort, every alternative design does not)",
       "studies": [
         "cll_broad_2022"
       ],
