@@ -21,33 +21,37 @@ snakemake --snakefile workflow/Snakefile --directory <base_dir> -j8  # full run
 
 The workflow proceeds in the following stages:
 
-1. **GENIE prep** — applies AACR-GENIE artifact filters (whole-panel dropout
-   for panels failing per-panel QC, site-level blacklist for variants
-   recurring at >5% in any one panel; see
-   [workflow/README.md](workflow/README.md#aacr-genie-artifact-filtering)),
-   then lifts mutation and coverage coordinates from hg19 to hg38, validates
-   reference alleles against hg38.fa, and writes normalised
-   `mutations.tsv`, `samples.tsv`, and `coverage.bed` files.
+1. **Study prep** -- one `workflow/rules/<STUDY>.smk` per study, run
+   independently. Each parses its own source format (MAF, VCF, or a REST
+   API), applies whatever study-specific artifact/QC regime it declared (see
+   `StudyPolicy` in
+   [`studies/_spec.py`](src/cancer_mutation_atlas/studies/_spec.py)), lifts
+   hg19 coordinates to hg38 where the source isn't already hg38-native,
+   validates reference alleles against hg38.fa, and writes the three
+   normalised files every study must produce: `mutations.tsv`,
+   `samples.tsv`, and `coverage.bed`. The studies currently onboarded --
+   `cancer_mutation_atlas.studies.ALL_STUDIES` is the live list -- span GDC
+   MAFs, GDC VCFs, a Synapse MAF release, and the cBioPortal REST API; see
+   [workflow/README.md's Study Data Documentation](workflow/README.md#study-data-documentation)
+   for the source, filters and rule chain of each, and
+   [Adding a new study](workflow/README.md#adding-a-new-study) for the
+   contract a new one has to satisfy.
 
-2. **REBC prep** — parses MuTect2 VCFs, applies VCF-level filters (FILTER
-   field, normal-genotype check, minimum alt read depth), validates reference
-   alleles, and writes the same normalised outputs.
-
-3. **Patient union** -- collapses every study's samples onto patients before
+2. **Patient union** -- collapses every study's samples onto patients before
    anything is counted, so prevalence is a per-patient quantity regardless of
    how a study delivers its data (see
    [Counting unit: the patient](#counting-unit-the-patient)).
 
-4. **Collation** -- merges all study outputs into
+3. **Collation** -- merges all study outputs into
    `prepared/atlas.germline_unfiltered.tsv`, computing per-variant prevalence
    across OncoTree types and studies.
 
-5. **Germline filtering** -- annotates variants with population allele
+4. **Germline filtering** -- annotates variants with population allele
    frequencies (via OpenCravat / 1000 Genomes), removes common germline
    variants, rescues known cancer hotspots, and applies Panel of Normals
    filters to produce the final `prepared/atlas.tsv`.
 
-6. **Reporting** -- generates `prepared/qc_report.html` (attrition and QC
+5. **Reporting** -- generates `prepared/qc_report.html` (attrition and QC
    statistics) and `prepared/exploration.html` (interactive variant explorer).
 
 All intermediate and final outputs land in `prepared/` inside the base
