@@ -199,5 +199,110 @@ could not download:
   `nbl_target_2018_pub` (Roche NimbleGen SeqCap EZ v2.0), MSK-IMPACT505,
   `acc_2019`'s FoundationOne arm, `crc_sysucc_2022` (HapOnco WESPlus).
 - **Group 3 (build from gene list):** `pan_origimed_2020` (450 genes),
-  `brca_metabric` (`METABRIC_173`). Both need the `panel_to_hg38_bed.py`
-  gene→exon builder CMA-48 sketched, which does not exist in this repo yet.
+  `brca_metabric` (`METABRIC_173`). Handled by CMA-78 —
+  `scripts/panel_to_hg38_bed.py` builds both, and the section below measures how
+  far the result sits from a real design.
+
+---
+
+# CMA-78: building a design from a gene list
+
+`pan_origimed_2020` (10,194 samples) and `brca_metabric` (2,433) published gene
+lists and no coordinates. `scripts/panel_to_hg38_bed.py` builds a coverage
+denominator from the coding exons of each named gene.
+
+Gene lists come from cBioPortal's gene-panel API (`pan_origimed_2020_panel` and
+`METABRIC_173`). Coordinates come from UCSC's `ncbiRefSeqSelect` table, which
+provides one representative transcript per gene. Each exon is clipped to
+`[cdsStart, cdsEnd)`, excluding UTRs. UCSC publishes the table for both hg19 and
+hg38, so this path needs no liftover. The manifest records the SHA-256 of both
+inputs, and rebuilds are byte-identical.
+
+An earlier version resolved each symbol through Ensembl REST: about 775 calls,
+a retry layer, and a hard block when the GRCh37 endpoint failed. The downloaded
+table runs in one second.
+
+## Padding
+
+`--pad` defaults to `coverage_pad_bp` from `workflow/config.yaml`; a missing key
+is an error rather than a silent 15. Unlike `fetch_cbioportal_panel_beds.py`, it
+banks these designs with padding because the reconstructed exon boundaries are
+not a published artifact worth preserving unpadded.
+
+METABRIC's methods describe ±500 bp per gene, but that is bait layout rather
+than a callable region. Using it would make `brca_metabric` about 30 times more
+permissive at each exon edge than every other panel study.
+
+## Calibration
+
+`MDSIWG152` is the only panel where the atlas holds both a gene list and the
+real target file (`iwg-pm-targets.bed`, CMA-76).
+`scripts/calibrate_gene_panel_bed.py` rebuilds it from symbols and diffs the
+two in hg19, against gene-named tiles only — the 1,425 rsID and CNV tiles are
+not something a gene list could imply.
+
+At 15 bp padding, bp-level **recall is 94.1%** and **precision is 92.7%**.
+Misses shrink the denominator and overstate prevalence; excess inflates it and
+understates prevalence. Total footprint lands within 1.5% of the real design,
+but that is two errors partly cancelling. Median per-gene recall is 0.94, with
+69 of 152 genes above 0.95.
+
+Twelve genes account for 92% of the excess: IWG-PM covers one hotspot tile, but
+the reconstruction takes the whole CDS. Examples are ALK (240→4,863 bp), KDM5D
+(100→4,620), EGFR (254→3,633), JAK3 (120→3,375), and PIK3CA (240→3,207). TERT
+fails both ways: the panel targets its promoter (302 bp), the method takes its
+coding exons (3,399 bp), and they share only 16 bp.
+
+Misses are more diffuse: the top twelve account for 32%. One transcript is
+insufficient for genes such as GNAS (0.28 recall), CDKN2A (0.55; two reading
+frames with alternative first exons), and CUX1. Six non-coding miRNAs contribute
+0 bp and are unreachable by this method.
+
+These rates do not transfer directly. MDSIWG152 is a myeloid panel that covers
+solid-tumour genes with hotspot-only tiles, driving the excess. Both target
+panels use full-gene designs, so their excess is likely smaller. Missing
+coverage should transfer more closely and is likely worse for OrigiMed (TERT,
+nine rearrangement genes, and documented intron targeting) than for METABRIC
+(ALK, BRAF, CDKN2A, and ROS1; no miRNAs or TERT).
+
+## Output
+
+The script writes three hg38 BEDs, padded by 15 bp, to
+`prepared/resources/panels/`. The generated BEDs are not committed. The
+committed `workflow/resources/gene_panel_sources.json` manifest detects source
+drift: a changed `gene_list_sha256` or `annotation_sha256` means an upstream
+source moved.
+
+| panel | genes | intervals | bp |
+|---|---|---|---|
+| `pan_origimed_2020_panel` | 449/450 | 6,912 | 1,448,895 |
+| `METABRIC_173` | 173/173 | 4,132 | 891,119 |
+| `MDSIWG152` | 146/152 | 2,480 | 535,305 |
+
+OrigiMed's unresolved gene is `PCA3`, a lncRNA. `MDSIWG152` is built for
+calibration only — `mds_iwg_2022` has the real design.
+
+All three BEDs are sorted and disjoint. They cover BRAF V600E, TP53 R175H, KRAS
+G12D, PIK3CA H1047R, and SF3B1 K700E. Only `pan_origimed_2020_panel` covers AR,
+matching the gene lists.
+
+## Wiring
+
+Neither target study is in `STUDY_SPEC`. When CMA-73 onboards them, CMA-85 and
+CMA-86 will add coverage rules to their study-specific `.smk` files, following
+the `prad_p1000` pattern:
+
+```python
+rule brca_metabric_coverage_panel:
+    output:
+        bed_gz=f"{OUT}/resources/panels/METABRIC_173.hg38.bed.gz",
+        manifest=f"{OUT}/brca_metabric/coverage_panel_manifest.json",
+    params:
+        pad=COVERAGE_PAD_BP,
+    shell:
+        "python {SCRIPTS}/panel_to_hg38_bed.py {OUT}/resources/panels"
+        " --only METABRIC_173 --pad {params.pad} --manifest {output.manifest}"
+```
+
+Read the calibration section first. These are approximations with known failure
+modes, not designs.

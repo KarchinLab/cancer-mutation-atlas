@@ -1,0 +1,98 @@
+{
+  "generated_by": "scripts/panel_to_hg38_bed.py",
+  "issue": "CMA-78 (group 3 of CMA-48)",
+  "assembly": "hg38",
+  "bed_convention": "0-based half-open, merged, chr-prefixed canonical contigs",
+  "pad_bp": 15,
+  "method": "UCSC ncbiRefSeqSelect coding exons, per gene symbol",
+  "panels": [
+    {
+      "name": "pan_origimed_2020_panel",
+      "description": "OrigiMed CSYS 450-gene panel, reconstructed from RefSeq Select coding exons. Misses the select introns of 39 rearrangement genes the assay also targets",
+      "studies": [
+        "pan_origimed_2020"
+      ],
+      "gene_panel_id": "pan_origimed_2020_panel",
+      "gene_list_source": "https://www.cbioportal.org/api/gene-panels/pan_origimed_2020_panel?projection=DETAILED",
+      "gene_list_sha256": "db2649f5a72044c0902bcbe575ab098ffc780dfeb968e752c066d9043be79e90",
+      "annotation_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/ncbiRefSeqSelect.txt.gz",
+      "annotation_sha256": "c57ad06a75bf02c48a69ea233fa814e9f7d653b9b586d7f81435729cc1f49828",
+      "annotation_track": "ncbiRefSeqSelect",
+      "annotation_genes_with_cds": 19277,
+      "assembly": "hg38",
+      "transcript_set": "RefSeq Select, coding exons only",
+      "genes_requested": 450,
+      "genes_resolved": 449,
+      "genes_without_coding_cds": [
+        "PCA3"
+      ],
+      "gene_coverage_frac": 0.9978,
+      "cds_exons": 6912,
+      "merged_intervals": 6912,
+      "merged_bp": 1241535,
+      "pad_bp": 15,
+      "output_intervals": 6912,
+      "output_bp": 1448895,
+      "output_file": "pan_origimed_2020_panel.hg38.bed.gz"
+    },
+    {
+      "name": "METABRIC_173",
+      "description": "METABRIC 173-gene breast panel, reconstructed from RefSeq Select coding exons",
+      "studies": [
+        "brca_metabric"
+      ],
+      "gene_panel_id": "METABRIC_173",
+      "gene_list_source": "https://www.cbioportal.org/api/gene-panels/METABRIC_173?projection=DETAILED",
+      "gene_list_sha256": "26eb56421d4aced50c7b5ea06eb8cf97f8d1778ca56a8499ec50f303175ac8a3",
+      "annotation_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/ncbiRefSeqSelect.txt.gz",
+      "annotation_sha256": "c57ad06a75bf02c48a69ea233fa814e9f7d653b9b586d7f81435729cc1f49828",
+      "annotation_track": "ncbiRefSeqSelect",
+      "annotation_genes_with_cds": 19277,
+      "assembly": "hg38",
+      "transcript_set": "RefSeq Select, coding exons only",
+      "genes_requested": 173,
+      "genes_resolved": 173,
+      "genes_without_coding_cds": [],
+      "gene_coverage_frac": 1.0,
+      "cds_exons": 4136,
+      "merged_intervals": 4136,
+      "merged_bp": 767136,
+      "pad_bp": 15,
+      "output_intervals": 4132,
+      "output_bp": 891119,
+      "output_file": "METABRIC_173.hg38.bed.gz"
+    },
+    {
+      "name": "MDSIWG152",
+      "description": "IWG-PM 152-gene MDS panel, reconstructed from RefSeq Select coding exons. CALIBRATION ONLY: the real target file is banked as mds_iwg_pm.genes_only; never use this as a coverage denominator",
+      "studies": [],
+      "gene_panel_id": "MDSIWG152",
+      "gene_list_source": "https://www.cbioportal.org/api/gene-panels/MDSIWG152?projection=DETAILED",
+      "gene_list_sha256": "24a146fcce56bc498be1d1c6cafb0a9dd2ea9a3713a4d6a88c002533b2d441db",
+      "annotation_url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/ncbiRefSeqSelect.txt.gz",
+      "annotation_sha256": "c57ad06a75bf02c48a69ea233fa814e9f7d653b9b586d7f81435729cc1f49828",
+      "annotation_track": "ncbiRefSeqSelect",
+      "annotation_genes_with_cds": 19277,
+      "assembly": "hg38",
+      "transcript_set": "RefSeq Select, coding exons only",
+      "genes_requested": 152,
+      "genes_resolved": 146,
+      "genes_without_coding_cds": [
+        "MIR1267",
+        "MIR142",
+        "MIR516A1",
+        "MIR516B2",
+        "MIR632",
+        "MIR891A"
+      ],
+      "gene_coverage_frac": 0.9605,
+      "cds_exons": 2480,
+      "merged_intervals": 2480,
+      "merged_bp": 460905,
+      "pad_bp": 15,
+      "output_intervals": 2480,
+      "output_bp": 535305,
+      "output_file": "MDSIWG152.hg38.bed.gz"
+    }
+  ]
+}
