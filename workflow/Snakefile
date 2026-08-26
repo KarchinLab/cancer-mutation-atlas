@@ -14,6 +14,12 @@ Studies:
                     WXS; merges all of a case's aliquot MAFs rather than
                     picking one; Nextera Rapid Capture Exome v1.2 coverage,
                     hg19 → hg38 liftover)
+  7. prad_p1000   (cBioPortal REST API — the first cBioPortal-sourced study;
+                    WES matched tumor-normal; mutations are hg19/hg38 MIXED
+                    per row, split before liftover; coverage is the authors'
+                    own intersected WES BED, banked by CMA-76)
+  8. mds_iwg_2022 (cBioPortal REST API; tumour-only IWG-PM targeted panel;
+                    reviewed WHO 2016/MDS type OncoTree mapping; GRCh37)
 
 Usage (from the repo root):
   snakemake --snakefile workflow/Snakefile -n                # dry run

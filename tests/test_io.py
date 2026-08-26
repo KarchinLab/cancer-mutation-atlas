@@ -11,6 +11,7 @@ from cancer_mutation_atlas.io import (
     read_samples,
     write_oc_input,
     write_prep_stats,
+    write_uncovered,
 )
 from cancer_mutation_atlas.model import Interval, Mutation, StudyPrepStats
 
@@ -114,6 +115,12 @@ def test_write_oc_input_deduplicates(tmp_path: Path) -> None:
     assert len(lines) == 2
     assert lines[0] == "chr1\t100\t+\tA\tT"
     assert lines[1] == "chr2\t200\t+\tG\tC"
+
+
+def test_write_uncovered_empty_still_creates_header(tmp_path: Path) -> None:
+    path = tmp_path / "uncovered.tsv"
+    write_uncovered(path, [])
+    assert path.read_text() == "contig\tstart\tref\talt\tcarriers\n"
 
 
 def test_compute_liftover_stats(tmp_path: Path) -> None:

@@ -56,15 +56,17 @@ def _cmd_collate(args: argparse.Namespace) -> None:
     write_output(args.output, rows)
     logger.info("Wrote output to %s", args.output)
 
-    if uncovered:
-        if args.uncovered:
-            write_uncovered(args.uncovered, uncovered)
-            logger.info("Wrote %d uncovered variants to %s", len(uncovered), args.uncovered)
-        else:
-            logger.warning(
-                "%d variants had no carriers within any coverage region (use --uncovered to save them)",
-                len(uncovered),
-            )
+    if args.uncovered:
+        # A requested output is part of the CLI contract even when it contains
+        # only the header. Snakemake declares this path and correctly treats a
+        # missing zero-row file as a failed job.
+        write_uncovered(args.uncovered, uncovered)
+        logger.info("Wrote %d uncovered variants to %s", len(uncovered), args.uncovered)
+    elif uncovered:
+        logger.warning(
+            "%d variants had no carriers within any coverage region (use --uncovered to save them)",
+            len(uncovered),
+        )
 
     if args.dropout_stats:
         write_dropout_stats(args.dropout_stats, dropout_stats)
