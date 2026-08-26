@@ -80,9 +80,10 @@ def min_alt_depth_mask(alt_depth: pd.Series, min_tumor_ad: int) -> pd.Series:
     simply unknown.
     """
     depth = cast(pd.Series, pd.to_numeric(alt_depth, errors="coerce"))
-    # Nullable integer inputs preserve pd.NA through comparisons (and through
-    # boolean inversion), whereas float NaN compares False.  Spell out the
-    # intended policy so both pandas dtypes keep unknown-depth calls.
+    # Nullable integer inputs (the dtype returned by cbioportal_prep) preserve
+    # pd.NA through comparisons (and through boolean inversion), whereas float
+    # NaN compares False.  Spell out the intended policy explicitly so both
+    # pandas dtypes keep unknown-depth calls.
     return depth.isna() | depth.ge(min_tumor_ad)
 
 
