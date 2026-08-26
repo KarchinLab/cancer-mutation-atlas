@@ -55,3 +55,21 @@ def test_fetch_sample_list_ids_uses_list_endpoint(monkeypatch):
     monkeypatch.setattr(download, "_get", fake_get)
     assert download.fetch_sample_list_ids("api", "study_sequenced") == ["S1", "S2"]
     assert calls == [("api", "/sample-lists/study_sequenced/sample-ids")]
+
+
+def test_fetch_gene_panel_data_chunks_sample_ids(monkeypatch):
+    calls = []
+
+    def fake_post(api_base, path, body, **_params):
+        calls.append((api_base, path, body))
+        return [{"sampleId": sample_id, "genePanelId": "PANEL"}
+                for sample_id in body["sampleIds"]]
+
+    monkeypatch.setattr(download, "_post", fake_post)
+    rows = download.fetch_gene_panel_data(
+        "api", "study_mutations", ["S1", "S2", "S3"], chunk_size=2,
+    )
+    assert [row["sampleId"] for row in rows] == ["S1", "S2", "S3"]
+    assert [call[2] for call in calls] == [
+        {"sampleIds": ["S1", "S2"]}, {"sampleIds": ["S3"]},
+    ]

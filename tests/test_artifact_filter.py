@@ -837,6 +837,8 @@ class TestMinAltDepthMask:
         assert keep.tolist() == [True, True, False]
 
     def test_nullable_integer_missing_depth_is_kept(self):
+        # cBioPortal parsing uses pandas' nullable Int64 dtype.  Comparisons on
+        # it yield pd.NA rather than False unless missingness is explicit.
         keep = min_alt_depth_mask(pd.Series([pd.NA, 4, 5], dtype="Int64"), 5)
         assert keep.tolist() == [True, False, True]
 
