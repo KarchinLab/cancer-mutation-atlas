@@ -80,7 +80,11 @@ def min_alt_depth_mask(alt_depth: pd.Series, min_tumor_ad: int) -> pd.Series:
     simply unknown.
     """
     depth = cast(pd.Series, pd.to_numeric(alt_depth, errors="coerce"))
-    return ~(depth < min_tumor_ad)
+    # Nullable integer input (the dtype returned by cbioportal_prep) produces a
+    # nullable boolean comparison.  Fill those unknowns explicitly; otherwise
+    # pandas boolean indexing silently drops every missing-depth row despite the
+    # policy documented above.
+    return ~(depth < min_tumor_ad).fillna(False)
 
 
 def gdc_sample_ids(df: pd.DataFrame) -> tuple[pd.Series, int]:

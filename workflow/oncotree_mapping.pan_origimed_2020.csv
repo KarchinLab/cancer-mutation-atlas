@@ -1,0 +1,114 @@
+CANCER_TYPE,CANCER_TYPE_DETAILED,recommended_code
+Bone Sarcoma,Bone Sarcoma Other,BONE
+Bone Sarcoma,Chondroblastic Osteosarcoma,CHOS
+Bone Sarcoma,Ewing Sarcoma,ES
+Bone Sarcoma,Osteosarcoma,OS
+Breast Carcinoma,Breast Carcinoma Other,BRCNOS
+Breast Carcinoma,Breast Invasive Carcinoma,BRCNOS
+Breast Carcinoma,Breast Microinvasive Carcinoma,BRCNOS
+Cancer of Unknown Primary,Cancer of Unknown Primary,CUPNOS
+Carcinoma of Uterine Cervix,Cervical Adenosquamous Carcinoma,CEAS
+Carcinoma of Uterine Cervix,Cervical Squamous Cell Carcinoma,CESC
+Carcinoma of Uterine Cervix,Endometrial Adenocarcinoma,CEEN
+Carcinoma of Uterine Cervix,Small Cell Carcinoma of the Cervix,SCCE
+Colorectal Carcinoma,Colorectal Adenocarcinoma,COADREAD
+Colorectal Carcinoma,Colorectal Carcinoma Other,COADREAD
+Esophageal Carcinoma,Esophageal Adenocarcinoma,ESCA
+Esophageal Carcinoma,Esophageal Adenosquamous Carcinoma,ESCA
+Esophageal Carcinoma,Esophageal Carcinoma Other,EPDCA
+Esophageal Carcinoma,Esophageal Squamous Cell Carcinoma,ESCC
+Extrahepatic Cholangiocarcinoma,Extrahepatic Cholangiocarcinoma,EHCH
+Extrahepatic Cholangiocarcinoma,Perihilar Cholangiocarcinoma,PHCH
+Gallbladder Carcinoma,Gallbladder Adenocarcinoma,GBAD
+Gallbladder Carcinoma,Gallbladder Adenosquamous Carcinoma,GBC
+Gallbladder Carcinoma,Gallbladder Carcinoma Other,GBC
+Gastric Cancer,Gastric Adenocarcinoma,STAD
+Gastric Cancer,Gastric Carcinoma Other,STAD
+Gastrointestinal Neuroendocrine Tumor,Colorectal Neuroendocrine Tumor,RWDNET
+Gastrointestinal Neuroendocrine Tumor,Esophageal Neuroendocrine Tumor,GINET
+Gastrointestinal Neuroendocrine Tumor,Gallbladder Neuroendocrine Tumor,GINET
+Gastrointestinal Neuroendocrine Tumor,Gastric Neuroendocrine Tumor,SWDNET
+Gastrointestinal Neuroendocrine Tumor,Pancreatic Neuroendocrine Tumor,PANET
+Gastrointestinal Neuroendocrine Tumor,Small Bowel Neuroendocrine Tumor,GINET
+Head and Neck Carcinoma,Head and Neck Carcinoma Other,OHNCA
+Head and Neck Carcinoma,Head and Neck Squamous Cell Carcinoma,HNSC
+Head and Neck Carcinoma,Nasopharyngeal Carcinoma,NPC
+Intrahepatic Cholangiocarcinoma,Intrahepatic Cholangiocarcinoma,IHCH
+Intrahepatic Cholangiocarcinoma,Liver Hepatocellular Carcinoma plus Intrahepatic Cholangiocarcinoma,IHCH
+Kidney Renal Cell Carcinoma,Chromophobe Kidney Renal Cell Carcinoma,CHRCC
+Kidney Renal Cell Carcinoma,Kidney Renal Cell Carcinoma Other,RCC
+Kidney Renal Cell Carcinoma,MiT family translocation renal cell carcinoma,TRCC
+Kidney Renal Cell Carcinoma,Papillary Kidney Renal Cell Carcinoma,PRCC
+Kidney Renal Cell Carcinoma,Renal Clear Cell Carcinoma,CCRCC
+Kidney Renal Cell Carcinoma,Unclassified Kidney Renal Cell Carcinoma,URCC
+Liver Hepatocellular Carcinoma,Hepatocellular Carcinoma,HCC
+Liver Hepatocellular Carcinoma,Liver Hepatocellular Carcinoma,HCC
+Melanoma,Cutaneous Melanoma,SKCM
+Melanoma,Melanoma Other,MEL
+Non Small Cell Lung Cancer,Large Cell Lung Carcinoma,LCLC
+Non Small Cell Lung Cancer,Lung Adenocarcinoma,LUAD
+Non Small Cell Lung Cancer,Lung Adenosquamous Carcinoma,LUAS
+Non Small Cell Lung Cancer,Lung Squamous Cell Carcinoma,LUSC
+Non Small Cell Lung Cancer,Non Small Cell Lung Cancer Other,NSCLC
+Ovarian Carcinoma,Clear Cell Ovarian Cancer,CCOV
+Ovarian Carcinoma,Endometrioid Ovarian Cancer,EOV
+Ovarian Carcinoma,High-Grade Serous Ovarian Cancer,HGSOC
+Ovarian Carcinoma,Low-Grade Serous Ovarian Cancer,LGSOC
+Ovarian Carcinoma,Mucinous Ovarian Cancer,MOV
+Ovarian Carcinoma,Ovarian Adenocarcinoma,OVT
+Ovarian Carcinoma,Ovarian Carcinoma Other,OOVC
+Ovarian Carcinoma,Ovarian Granulosa Cell Tumor,GRCT
+Ovarian Carcinoma,Ovarian Serous Carcinoma,SOC
+Pancreatic Cancer,Adenosquamous Carcinoma of the Pancreas,PAASC
+Pancreatic Cancer,Intraductal Papillary Mucinous Neoplasm with an associated Invasive Carcinoma,IPMN
+Pancreatic Cancer,Pancreatic Adenocarcinoma,PAAD
+Pancreatic Cancer,Pancreatic Cancer Other,PAAD
+Pancreatic Cancer,Solid Pseudopapillary Neoplasm of the Pancreas,SPN
+Small Bowel Carcinoma,Small Bowel Adenocarcinoma,SBC
+Small Cell Lung Cancer,Small Cell Lung Cancer,SCLC
+Soft Tissue Sarcoma,Alveolar Soft Part Sarcoma,ASPS
+Soft Tissue Sarcoma,Angiosarcoma,ANGS
+Soft Tissue Sarcoma,Clear Cell Sarcoma,CCS
+Soft Tissue Sarcoma,Dedifferentiated Liposarcoma,DDLS
+Soft Tissue Sarcoma,Dermatofibrosarcoma Protuberans,DFSP
+Soft Tissue Sarcoma,Epithelioid Hemangioendothelioma,EHAE
+Soft Tissue Sarcoma,Epithelioid Sarcoma,EPIS
+Soft Tissue Sarcoma,Ewing Sarcoma,ES
+Soft Tissue Sarcoma,Extrarenal Rhabdoid Tumor,MRT
+Soft Tissue Sarcoma,Extraskeletal Myxoid Chondrosarcoma,EMCHS
+Soft Tissue Sarcoma,Fibroblastic Myofibroblastic Tumor,SARCNOS
+Soft Tissue Sarcoma,Fibromatosis,DES
+Soft Tissue Sarcoma,Fibrosarcoma,FIBS
+Soft Tissue Sarcoma,Gastrointestinal Stromal Tumor,GIST
+Soft Tissue Sarcoma,Inflammatory Myofibroblastic Tumor,IMT
+Soft Tissue Sarcoma,Leiomyosarcoma,LMS
+Soft Tissue Sarcoma,Liposarcoma,LIPO
+Soft Tissue Sarcoma,Low grade Fibromyxoid Sarcoma,LGFMS
+Soft Tissue Sarcoma,Malignant Peripheral Nerve Sheath Tumor,MPNST
+Soft Tissue Sarcoma,Malignant Small Cell Tumor,RCSNOS
+Soft Tissue Sarcoma,Mucinous Liposarcoma,MRLS
+Soft Tissue Sarcoma,Myxoid Fibrosarcoma,MFS
+Soft Tissue Sarcoma,Nerve Sheath Tumor,NST
+Soft Tissue Sarcoma,Pleomorphic Liposarcoma,PLLS
+Soft Tissue Sarcoma,Pleomorphic Rhabdomyosarcoma,PLRMS
+Soft Tissue Sarcoma,Rhabdomyosarcoma,RMS
+Soft Tissue Sarcoma,Soft Tissue Sarcoma Other,SARCNOS
+Soft Tissue Sarcoma,Solitary Fibrous Tumor,SFT
+Soft Tissue Sarcoma,Spindle Cell Sarcoma,INTS
+Soft Tissue Sarcoma,Synovial Sarcoma,SYNS
+Soft Tissue Sarcoma,Unclassified Sarcoma,SARCNOS
+Soft Tissue Sarcoma,Undifferentiated Pleomorphic Sarcoma Malignant Fibrous Histiocytoma,MFH
+Soft Tissue Sarcoma,Undifferentiated Sarcoma,MFH
+Soft Tissue Sarcoma,Well Differentiated Liposarcoma,WDLS
+Thymic Tumor,Thymic Carcinoma,THYC
+Thymic Tumor,Thymoma,THYM
+Thyroid Carcinoma,Follicular Thyroid Carcinoma,THFO
+Thyroid Carcinoma,Medullary Thyroid Carcinoma,THME
+Thyroid Carcinoma,Papillary Throid Carcinoma,THPA
+Thyroid Carcinoma,Thyroid Carcinoma Other,THYROID
+Urothelial Carcinoma,Bladder Urothelial Carcinoma,BLCA
+Urothelial Carcinoma,Urothelial Carcinoma Other,BLCA
+Uterine Corpus Endometrial Carcinoma,Uterine Clear Cell Carcinoma,UCCC
+Uterine Corpus Endometrial Carcinoma,Uterine Corpus Endometrial Carcinoma Other,UCEC
+Uterine Corpus Endometrial Carcinoma,Uterine Endometrioid Carcinoma,UEC
+Uterine Corpus Endometrial Carcinoma,Uterine Serous Carcinoma,USC
