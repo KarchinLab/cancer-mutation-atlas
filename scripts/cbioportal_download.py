@@ -29,7 +29,7 @@ network); this script does only the HTTP calls and file writing.
 Usage
 -----
     uv run scripts/cbioportal_download.py <study_id> <output_dir> [--manifest FILE]
-        [--sample-list-category CATEGORY]
+        [--sample-list-category CATEGORY] [--require-gene-panel PANEL_ID]
 
 Writes ``<output_dir>/data_mutations.txt``, ``<output_dir>/data_clinical_sample.txt``,
 and a small provenance manifest (record counts, molecular profile id, sample
@@ -185,6 +185,25 @@ def fetch_mutations(api_base: str, profile_id: str, sample_list_id: str) -> list
     )
 
 
+def fetch_gene_panel_data(
+    api_base: str, profile_id: str, sample_ids: list[str], *, chunk_size: int = 2000,
+) -> list[dict]:
+    """Fetch authoritative per-sample gene-panel assignments.
+
+    The endpoint accepts explicit sample ids rather than a sample-list id.  Keep
+    requests bounded because some cBioPortal studies contain many more samples
+    than the public server accepts in one request body.
+    """
+    rows: list[dict] = []
+    for start in range(0, len(sample_ids), chunk_size):
+        rows.extend(_post(
+            api_base,
+            f"/molecular-profiles/{profile_id}/gene-panel-data/fetch",
+            {"sampleIds": sample_ids[start:start + chunk_size]},
+        ))
+    return rows
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("study_id", help="cBioPortal study id, e.g. prad_p1000")
@@ -203,6 +222,14 @@ def main() -> None:
             "usual all-cases preference is used"
         ),
     )
+    parser.add_argument(
+        "--require-gene-panel", default=None, metavar="PANEL_ID",
+        help=(
+            "keep only samples authoritatively assigned this genePanelId by the "
+            "molecular profile's gene-panel-data endpoint; samples with no or a "
+            "different assignment are explicitly excluded"
+        ),
+    )
     args = parser.parse_args()
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -218,6 +245,8 @@ def main() -> None:
 
     print(f"[{args.study_id}] fetching samples", file=sys.stderr)
     samples = fetch_samples(args.api_base, args.study_id)
+    n_samples_before_selection = len(samples)
+    selected_ids = {s["sampleId"] for s in samples}
     if args.sample_list_category is not None:
         selected_ids = set(fetch_sample_list_ids(args.api_base, sample_list_id))
         fetched_ids = {s["sampleId"] for s in samples}
@@ -226,7 +255,39 @@ def main() -> None:
                 f"ERROR: {len(missing)} sample(s) in {sample_list_id} were absent "
                 "from the study sample endpoint"
             )
-        samples = [s for s in samples if s["sampleId"] in selected_ids]
+    n_samples_excluded_sample_list = sum(
+        1 for sample in samples if sample["sampleId"] not in selected_ids
+    )
+
+    gene_panel_census: dict[str, int] = {}
+    n_dropped_gene_panel = 0
+    if args.require_gene_panel is not None:
+        print(
+            f"[{args.study_id}] fetching gene-panel assignments ({args.require_gene_panel})",
+            file=sys.stderr,
+        )
+        panel_rows = fetch_gene_panel_data(
+            args.api_base, profile_id, [s["sampleId"] for s in samples],
+        )
+        by_sample = {row["sampleId"]: row.get("genePanelId") for row in panel_rows}
+        if len(by_sample) != len(panel_rows):
+            sys.exit("ERROR: gene-panel-data returned duplicate sample assignments")
+        for sample in samples:
+            panel = by_sample.get(sample["sampleId"])
+            label = panel or "<unassigned>"
+            gene_panel_census[label] = gene_panel_census.get(label, 0) + 1
+        keep_ids = {
+            sample_id for sample_id, panel in by_sample.items()
+            if panel == args.require_gene_panel
+        }
+        n_dropped_gene_panel = len(samples) - len(keep_ids)
+        selected_ids &= keep_ids
+        if not selected_ids:
+            sys.exit(
+                f"ERROR: no samples were assigned required panel {args.require_gene_panel!r}; "
+                f"assignments returned: {gene_panel_census}"
+            )
+    samples = [s for s in samples if s["sampleId"] in selected_ids]
 
     print(f"[{args.study_id}] fetching ONCOTREE_CODE", file=sys.stderr)
     oncotree = fetch_sample_attribute(args.api_base, args.study_id, "ONCOTREE_CODE")
@@ -239,6 +300,8 @@ def main() -> None:
 
     print(f"[{args.study_id}] fetching mutations ({profile_id}, {sample_list_id})", file=sys.stderr)
     mutations = fetch_mutations(args.api_base, profile_id, sample_list_id)
+    retained_sample_ids = {s["sampleId"] for s in samples}
+    mutations = [m for m in mutations if m["sampleId"] in retained_sample_ids]
 
     build_census: dict[str, int] = {}
     maf_rows = []
@@ -254,7 +317,7 @@ def main() -> None:
         )
 
     clinical_rows = []
-    selected_sample_ids = {s["sampleId"] for s in samples}
+    selected_sample_ids = retained_sample_ids
     for s in samples:
         row = {
             "SAMPLE_ID": s["sampleId"],
@@ -277,7 +340,12 @@ def main() -> None:
         "molecular_profile_id": profile_id,
         "sample_list_id": sample_list_id,
         "sample_list_category": args.sample_list_category,
+        "n_samples_before_selection": n_samples_before_selection,
+        "n_samples_excluded_sample_list": n_samples_excluded_sample_list,
         "n_samples": len(samples),
+        "required_gene_panel_id": args.require_gene_panel,
+        "gene_panel_census": gene_panel_census,
+        "n_samples_dropped_gene_panel": n_dropped_gene_panel,
         "n_samples_without_oncotree_code": n_no_oncotree,
         "additional_clinical_attributes": {
             key: {

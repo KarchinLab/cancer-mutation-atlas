@@ -80,7 +80,10 @@ def min_alt_depth_mask(alt_depth: pd.Series, min_tumor_ad: int) -> pd.Series:
     simply unknown.
     """
     depth = cast(pd.Series, pd.to_numeric(alt_depth, errors="coerce"))
-    return ~(depth < min_tumor_ad)
+    # Nullable integer inputs preserve pd.NA through comparisons (and through
+    # boolean inversion), whereas float NaN compares False.  Spell out the
+    # intended policy so both pandas dtypes keep unknown-depth calls.
+    return depth.isna() | depth.ge(min_tumor_ad)
 
 
 def gdc_sample_ids(df: pd.DataFrame) -> tuple[pd.Series, int]:

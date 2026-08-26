@@ -836,6 +836,12 @@ class TestMinAltDepthMask:
         keep = min_alt_depth_mask(pd.Series([None, float("nan"), 2]), 5)
         assert keep.tolist() == [True, True, False]
 
+    def test_nullable_integer_missing_depth_is_kept(self):
+        # cBioPortal parsing uses pandas' nullable Int64 dtype.  Comparisons on
+        # it yield pd.NA rather than False unless missingness is explicit.
+        keep = min_alt_depth_mask(pd.Series([pd.NA, 4, 5], dtype="Int64"), 5)
+        assert keep.tolist() == [True, False, True]
+
     def test_string_depths_from_dtype_str_maf_read(self):
         # The MAF rules read with dtype=str, so the column arrives as strings.
         keep = min_alt_depth_mask(pd.Series(["3", "5", "", "."]), 5)
