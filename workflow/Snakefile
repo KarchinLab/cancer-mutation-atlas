@@ -20,6 +20,8 @@ Studies:
                     own intersected WES BED, banked by CMA-76)
   8. mds_iwg_2022 (cBioPortal REST API; tumour-only IWG-PM targeted panel;
                     reviewed WHO 2016/MDS type OncoTree mapping; GRCh37)
+  9. cll_broad_2022 (cBioPortal REST API; matched tumour-normal WES/WGS;
+                      GRCh37 mutations; Broad ICE exome denominator)
 
 Usage (from the repo root):
   snakemake --snakefile workflow/Snakefile -n                # dry run
