@@ -133,11 +133,14 @@ def write_data_clinical_sample(rows: list[dict], path: Path) -> None:
     which every reader in this codebase already tolerates
     (``pd.read_csv(..., comment="#")``, e.g. ``genie_samples``).  Written here
     too so a reconstructed file is indistinguishable from a tarball one."""
+    columns = list(CLINICAL_SAMPLE_COLUMNS)
+    if rows:
+        columns.extend(c for c in rows[0] if c not in columns)
     with open(path, "w") as f:
-        f.writelines(f"#{col}\n" for col in CLINICAL_SAMPLE_COLUMNS)
-        f.write("\t".join(CLINICAL_SAMPLE_COLUMNS) + "\n")
+        f.writelines(f"#{col}\n" for col in columns)
+        f.write("\t".join(columns) + "\n")
         f.writelines(
-            "\t".join(str(row[c]) for c in CLINICAL_SAMPLE_COLUMNS) + "\n" for row in rows
+            "\t".join(str(row.get(c, "")) for c in columns) + "\n" for row in rows
         )
 
 
@@ -157,6 +160,45 @@ def read_data_clinical_sample(path: Path) -> pd.DataFrame:
         "patient": df["PATIENT_ID"],
         "oncotree": df["ONCOTREE_CODE"],
     })
+
+
+def map_oncotree_from_clinical(
+    clinical: pd.DataFrame, mapping: pd.DataFrame,
+    *, diagnosis_col: str, context_col: str,
+) -> pd.Series:
+    """Resolve reviewed diagnosis/context mappings, failing on any gap.
+
+    Blank context is a real reviewed key, not a wildcard. This matters for
+    therapy-related MDS, where the same WHO label intentionally maps to a
+    different OncoTree code when ``MDS_TYPE`` is ``s_t_MDS``.
+    """
+    required_clinical = {"SAMPLE_ID", diagnosis_col, context_col}
+    required_mapping = {diagnosis_col, context_col, "oncotree_code"}
+    if missing := required_clinical - set(clinical):
+        raise ValueError(f"clinical data missing required column(s): {sorted(missing)}")
+    if missing := required_mapping - set(mapping):
+        raise ValueError(f"OncoTree mapping missing required column(s): {sorted(missing)}")
+
+    keys = [diagnosis_col, context_col]
+    clinical_keys = clinical[keys].fillna("").apply(lambda c: c.str.strip())
+    mapping = mapping.copy()
+    mapping[keys] = mapping[keys].fillna("").apply(lambda c: c.str.strip())
+    if mapping.duplicated(keys).any():
+        dupes = mapping.loc[mapping.duplicated(keys, keep=False), keys]
+        raise ValueError(f"duplicate OncoTree mapping keys:\n{dupes.to_string(index=False)}")
+
+    resolved = clinical_keys.merge(mapping, on=keys, how="left", validate="many_to_one")
+    missing_mask = resolved["oncotree_code"].fillna("").str.strip().eq("")
+    if missing_mask.any():
+        unresolved = pd.concat(
+            [clinical.loc[missing_mask, ["SAMPLE_ID"]].reset_index(drop=True),
+             clinical_keys.loc[missing_mask].reset_index(drop=True)], axis=1,
+        ).drop_duplicates()
+        raise ValueError(
+            "unresolved clinical OncoTree mapping(s):\n"
+            + unresolved.to_string(index=False)
+        )
+    return cast(pd.Series, resolved["oncotree_code"].reset_index(drop=True))
 
 
 def read_data_mutations(path: Path) -> pd.DataFrame:

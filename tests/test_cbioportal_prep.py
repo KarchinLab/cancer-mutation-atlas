@@ -18,6 +18,7 @@ import pandas as pd
 import pytest
 
 from cancer_mutation_atlas.cbioportal_prep import (
+    map_oncotree_from_clinical,
     mutation_record_to_maf_row,
     normalize_contig,
     pack_liftover_bed,
@@ -221,3 +222,44 @@ def test_read_data_clinical_sample_missing_column_errors(tmp_path: Path):
     path.write_text("SAMPLE_ID\tPATIENT_ID\nS1\tP1\n")  # no ONCOTREE_CODE
     with pytest.raises(ValueError, match="ONCOTREE_CODE"):
         read_data_clinical_sample(path)
+
+
+def test_write_clinical_sample_preserves_requested_attributes(tmp_path: Path):
+    path = tmp_path / "clinical.txt"
+    write_data_clinical_sample([{
+        "SAMPLE_ID": "S1", "PATIENT_ID": "P1", "ONCOTREE_CODE": "",
+        "WHO_2016": "MDS-EB1", "MDS_TYPE": "s_t_MDS",
+    }], path)
+    df = pd.read_csv(path, sep="\t", comment="#", dtype=str)
+    assert df.loc[0, "WHO_2016"] == "MDS-EB1"
+    assert df.loc[0, "MDS_TYPE"] == "s_t_MDS"
+
+
+def test_map_oncotree_from_clinical_uses_context_and_blank_as_exact_key():
+    clinical = pd.DataFrame({
+        "SAMPLE_ID": ["S1", "S2", "S3"],
+        "WHO_2016": ["MDS-EB1"] * 3,
+        "MDS_TYPE": ["primary", "s_t_MDS", None],
+    })
+    mapping = pd.DataFrame({
+        "WHO_2016": ["MDS-EB1"] * 3,
+        "MDS_TYPE": ["primary", "s_t_MDS", None],
+        "oncotree_code": ["MDSEB1", "TMDS", "MDSEB1"],
+    })
+    got = map_oncotree_from_clinical(
+        clinical, mapping, diagnosis_col="WHO_2016", context_col="MDS_TYPE",
+    )
+    assert got.tolist() == ["MDSEB1", "TMDS", "MDSEB1"]
+
+
+def test_map_oncotree_from_clinical_errors_on_unreviewed_combination():
+    clinical = pd.DataFrame({
+        "SAMPLE_ID": ["S1"], "WHO_2016": ["new subtype"], "MDS_TYPE": ["primary"],
+    })
+    mapping = pd.DataFrame({
+        "WHO_2016": ["MDS-EB1"], "MDS_TYPE": ["primary"], "oncotree_code": ["MDSEB1"],
+    })
+    with pytest.raises(ValueError, match="S1.*new subtype"):
+        map_oncotree_from_clinical(
+            clinical, mapping, diagnosis_col="WHO_2016", context_col="MDS_TYPE",
+        )

@@ -130,8 +130,8 @@ def fetch_samples(api_base: str, study_id: str) -> list[dict]:
     return rows
 
 
-def fetch_oncotree_codes(api_base: str, study_id: str) -> dict[str, str]:
-    """{sampleId: ONCOTREE_CODE} for every sample that carries one.
+def fetch_sample_attribute(api_base: str, study_id: str, attribute_id: str) -> dict[str, str]:
+    """{sampleId: value} for every sample carrying ``attribute_id``.
 
     Same paginated GET .../clinical-data pattern as
     scripts/fetch_tcga_oncotree_cbioportal.py's fetch_study_codes -- proven
@@ -142,7 +142,7 @@ def fetch_oncotree_codes(api_base: str, study_id: str) -> dict[str, str]:
     while True:
         rows = _get(
             api_base, f"/studies/{study_id}/clinical-data",
-            clinicalDataType="SAMPLE", attributeId="ONCOTREE_CODE",
+            clinicalDataType="SAMPLE", attributeId=attribute_id,
             projection="SUMMARY", pageSize=PAGE, pageNumber=page,
         )
         for r in rows:
@@ -176,6 +176,10 @@ def main() -> None:
     parser.add_argument("output_dir", type=Path)
     parser.add_argument("--api-base", default=DEFAULT_API_BASE)
     parser.add_argument("--manifest", type=Path, default=None)
+    parser.add_argument(
+        "--clinical-attribute", action="append", default=[], metavar="ID",
+        help="additional SAMPLE clinical attribute to include (repeatable)",
+    )
     args = parser.parse_args()
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -191,7 +195,7 @@ def main() -> None:
     samples = fetch_samples(args.api_base, args.study_id)
 
     print(f"[{args.study_id}] fetching ONCOTREE_CODE", file=sys.stderr)
-    oncotree = fetch_oncotree_codes(args.api_base, args.study_id)
+    oncotree = fetch_sample_attribute(args.api_base, args.study_id, "ONCOTREE_CODE")
     n_no_oncotree = sum(1 for s in samples if s["sampleId"] not in oncotree)
     if n_no_oncotree:
         print(
@@ -208,14 +212,22 @@ def main() -> None:
         build_census[m.get("ncbiBuild", "NA")] = build_census.get(m.get("ncbiBuild", "NA"), 0) + 1
         maf_rows.append(mutation_record_to_maf_row(m))
 
-    clinical_rows = [
-        {
+    extra_clinical = {}
+    for attribute_id in args.clinical_attribute:
+        print(f"[{args.study_id}] fetching {attribute_id}", file=sys.stderr)
+        extra_clinical[attribute_id] = fetch_sample_attribute(
+            args.api_base, args.study_id, attribute_id,
+        )
+
+    clinical_rows = []
+    for s in samples:
+        row = {
             "SAMPLE_ID": s["sampleId"],
             "PATIENT_ID": s["patientId"],
             "ONCOTREE_CODE": oncotree.get(s["sampleId"], ""),
         }
-        for s in samples
-    ]
+        row.update({key: values.get(s["sampleId"], "") for key, values in extra_clinical.items()})
+        clinical_rows.append(row)
 
     mutations_path = args.output_dir / "data_mutations.txt"
     clinical_path = args.output_dir / "data_clinical_sample.txt"
@@ -231,6 +243,10 @@ def main() -> None:
         "sample_list_id": sample_list_id,
         "n_samples": len(samples),
         "n_samples_without_oncotree_code": n_no_oncotree,
+        "additional_clinical_attributes": {
+            key: {"n_present": len(values), "n_missing": len(samples) - len(values)}
+            for key, values in extra_clinical.items()
+        },
         "n_mutations": len(mutations),
         "ncbi_build_census": build_census,
         "fetched_at": datetime.now(timezone.utc).isoformat(),
