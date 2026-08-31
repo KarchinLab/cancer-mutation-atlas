@@ -325,6 +325,7 @@ rule report_atlas_stats:
         parquet_per_patient=f"{OUT}/atlas.per_patient.parquet",
         patient_coverage=f"{OUT}/patient_coverage.json",
         dropout_stats=f"{OUT}/collate_dropout.json",
+        oc_annotations=f"{OUT}/oc_output/oc_input.tsv.sqlite",
     output:
         f"{OUT}/atlas_stats.json",
     shell:
@@ -333,6 +334,7 @@ rule report_atlas_stats:
         " --parquet-per-patient {input.parquet_per_patient}"
         " --patient-coverage {input.patient_coverage}"
         " --dropout-stats {input.dropout_stats}"
+        " --oc-annotations {input.oc_annotations}"
         " --output {output}"
 
 

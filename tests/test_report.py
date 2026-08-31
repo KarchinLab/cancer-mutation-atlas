@@ -1,9 +1,11 @@
 """Tests for HTML QC report generation."""
 
+import sqlite3
 from collections import Counter
 from pathlib import Path
 
 from cancer_mutation_atlas.collate import collapse_to_patients, collate, compute_atlas_stats
+from cancer_mutation_atlas.germline import load_oc_gene_annotations
 from cancer_mutation_atlas.io import (
     read_atlas_stats,
     read_dropout_stats,
@@ -201,6 +203,36 @@ def test_generate_report_study_name_in_table(tmp_path: Path) -> None:
     out = tmp_path / "report.html"
     generate_report(*_make_stats(), out)
     assert "Study1" in out.read_text()
+
+
+def test_top_variant_labels_include_gene_and_hgvs(tmp_path: Path) -> None:
+    dropout_stats, atlas_stats = _make_stats()
+    entry = atlas_stats.top_variants[0]
+    entry.gene = "BRAF"
+    entry.hgvs = "p.V600E"
+
+    out = tmp_path / "report.html"
+    generate_report(dropout_stats, atlas_stats, out)
+
+    assert "BRAF p.V600E" in out.read_text()
+
+
+def test_load_oc_gene_annotations_prefers_protein_hgvs(tmp_path: Path) -> None:
+    database = tmp_path / "oc.sqlite"
+    with sqlite3.connect(database) as conn:
+        conn.execute(
+            'CREATE TABLE variant ("original_input__chrom", "original_input__pos", '
+            '"original_input__ref_base", "original_input__alt_base", "base__hugo", '
+            '"base__hgvsp", "base__hgvsc")'
+        )
+        conn.execute(
+            "INSERT INTO variant VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ("7", 140453136, "A", "T", "BRAF", "p.V600E", "c.1799T>A"),
+        )
+
+    annotations = load_oc_gene_annotations(database)
+
+    assert annotations[("chr7", 140453136, "A", "T")] == ("BRAF", "p.V600E")
 
 
 def test_read_dropout_stats_roundtrip(tmp_path: Path) -> None:

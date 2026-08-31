@@ -112,6 +112,16 @@ def _cmd_compute_atlas_stats(args: argparse.Namespace) -> None:
 
     dropout_stats = read_dropout_stats(args.dropout_stats)
 
+    variant_annotations = None
+    if args.oc_annotations:
+        from cancer_mutation_atlas.germline import load_oc_gene_annotations
+
+        variant_annotations = load_oc_gene_annotations(args.oc_annotations)
+        logger.info(
+            "Loaded gene/HGVS annotations for %d variants from %s",
+            len(variant_annotations), args.oc_annotations,
+        )
+
     # Build per-patient variant counts from the filtered per-patient parquet.
     # The unit key is (patient, oncotree): a patient with two cancer types is two
     # units with separate variant counts.
@@ -130,6 +140,7 @@ def _cmd_compute_atlas_stats(args: argparse.Namespace) -> None:
         patient_variant_counts=patient_variant_counts,
         oncotree_patient_counts=dropout_stats.oncotree_patient_counts,
         patients_below_min_tmb_coverage=dropout_stats.patients_below_min_tmb_coverage,
+        variant_annotations=variant_annotations,
     )
 
     write_atlas_stats(args.output, atlas_stats)
@@ -337,6 +348,10 @@ def main(argv: list[str] | None = None) -> None:
                        help="collate_dropout.json produced by cma collate.")
     p_cas.add_argument("--output", type=Path, required=True,
                        help="Output path for atlas_stats.json.")
+    p_cas.add_argument(
+        "--oc-annotations", type=Path,
+        help="Optional OpenCRAVAT SQLite output supplying gene and HGVS chart labels.",
+    )
     p_cas.set_defaults(func=_cmd_compute_atlas_stats)
 
     # report subcommand

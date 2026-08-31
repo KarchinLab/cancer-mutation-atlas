@@ -734,7 +734,15 @@ def collate(
 # Post-filter atlas statistics
 # ---------------------------------------------------------------------------
 
-def _row_to_entry(row: OutputRow, carrier_count: int, covered_samples: int) -> TopVariantEntry:
+def _row_to_entry(
+    row: OutputRow,
+    carrier_count: int,
+    covered_samples: int,
+    variant_annotations: dict[tuple[str, int, str, str], tuple[str | None, str | None]] | None = None,
+) -> TopVariantEntry:
+    gene, hgvs = (variant_annotations or {}).get(
+        (row.contig, row.start, row.ref, row.alt), (None, None)
+    )
     return TopVariantEntry(
         contig=row.contig,
         start=row.start,
@@ -743,6 +751,8 @@ def _row_to_entry(row: OutputRow, carrier_count: int, covered_samples: int) -> T
         carrier_count=carrier_count,
         covered_patients=covered_samples,
         fraction=carrier_count / covered_samples,
+        gene=gene,
+        hgvs=hgvs,
     )
 
 
@@ -752,6 +762,9 @@ def compute_atlas_stats(
     patient_variant_counts: dict[tuple[str, str], int],
     oncotree_patient_counts: dict[str, int],
     patients_below_min_tmb_coverage: dict[str, int],
+    variant_annotations: dict[
+        tuple[str, int, str, str], tuple[str | None, str | None]
+    ] | None = None,
 ) -> AtlasStats:
     """Compute post-filter atlas quality statistics.
 
@@ -851,7 +864,9 @@ def compute_atlas_stats(
 
     # --- Top variants: global and per top-N oncotree types -------------------
     top_variants = [
-        _row_to_entry(r, sum(r.study_variant_counts), sum(r.study_patient_counts))
+        _row_to_entry(
+            r, sum(r.study_variant_counts), sum(r.study_patient_counts), variant_annotations
+        )
         for r in heapq.nlargest(
             _TOP_N_GLOBAL,
             rows,
@@ -859,7 +874,9 @@ def compute_atlas_stats(
         )
     ]
     top_variants_count = [
-        _row_to_entry(r, sum(r.study_variant_counts), sum(r.study_patient_counts))
+        _row_to_entry(
+            r, sum(r.study_variant_counts), sum(r.study_patient_counts), variant_annotations
+        )
         for r in heapq.nlargest(
             _TOP_N_GLOBAL,
             rows,
@@ -882,14 +899,14 @@ def compute_atlas_stats(
 
     top_variants_by_oncotree: dict[str, list[TopVariantEntry]] = {
         t: [
-            _row_to_entry(row, vc, sc)
+            _row_to_entry(row, vc, sc, variant_annotations)
             for _, vc, sc, row in heapq.nlargest(_TOP_N_ONCOTREE, oncotree_candidates[t], key=lambda x: x[0])
         ]
         for t in top_oncotree
     }
     top_variants_by_oncotree_count: dict[str, list[TopVariantEntry]] = {
         t: [
-            _row_to_entry(row, vc, sc)
+            _row_to_entry(row, vc, sc, variant_annotations)
             for _, vc, sc, row in heapq.nlargest(_TOP_N_ONCOTREE, oncotree_candidates[t], key=lambda x: x[1])
         ]
         for t in top_oncotree

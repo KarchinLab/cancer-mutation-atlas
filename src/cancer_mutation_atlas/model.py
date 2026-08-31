@@ -305,6 +305,8 @@ class TopVariantEntry:
     carrier_count: int
     covered_patients: int
     fraction: float
+    gene: str | None = None
+    hgvs: str | None = None
 
 
 @dataclass
