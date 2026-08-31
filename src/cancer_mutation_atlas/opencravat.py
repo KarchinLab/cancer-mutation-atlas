@@ -9,7 +9,6 @@ import tempfile
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Self
 
 import pyarrow.parquet as pq
 
@@ -143,7 +142,7 @@ class AtlasDatabase:
     def close(self) -> None:
         self._conn.close()
 
-    def __enter__(self) -> Self:
+    def __enter__(self) -> AtlasDatabase:  # noqa: PYI034 -- Python 3.9 has no typing.Self
         return self
 
     def __exit__(self, *_args: object) -> None:
