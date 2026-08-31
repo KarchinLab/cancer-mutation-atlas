@@ -10,20 +10,6 @@
 # records, 6,935 are GRCh37 and 1 is native GRCh38 -- so mutations_prep splits
 # by row like prad_p1000/pan_origimed_2020, not a single hard liftover.
 
-rule dlbcl_duke_2017_download:
-    """Fetch mutation and clinical-sample data; ONCOTREE_CODE is already
-    uniform (DLBCLNOS) in the source, so no extra --clinical-attribute or
-    OncoTree crosswalk is needed."""
-    group: "dlbcl_duke_2017"
-    output:
-        mutations=f"{DLBCL_DUKE_2017_DATA_DIR}/data_mutations.txt",
-        clinical=f"{DLBCL_DUKE_2017_DATA_DIR}/data_clinical_sample.txt",
-        manifest=f"{DLBCL_DUKE_2017_DATA_DIR}/download_manifest.json",
-    shell:
-        "uv run {SCRIPTS}/cbioportal_download.py dlbcl_duke_2017 {DLBCL_DUKE_2017_DATA_DIR}"
-        " --manifest {output.manifest}"
-
-
 rule dlbcl_duke_2017_samples:
     """Pass through sample-level OncoTree and source patient identifiers."""
     group: "dlbcl_duke_2017"
@@ -136,26 +122,16 @@ rule dlbcl_duke_2017_validate_refs:
         " --output {output.tsv} --stats {output.stats} --study dlbcl_duke_2017"
 
 
-rule dlbcl_duke_2017_coverage_panel:
-    """Fetch native-hg38 Agilent V5 and apply the shared target padding."""
-    group: "dlbcl_duke_2017"
-    output:
-        bed_gz=f"{OUT}/resources/panels/agilent_v5.hg38.bed.gz",
-        manifest=f"{OUT}/dlbcl_duke_2017/coverage_panel_manifest.json",
-    params:
-        pad=COVERAGE_PAD_BP,
-    shell:
-        "uv run {SCRIPTS}/fetch_cbioportal_panel_beds.py {OUT}/resources/panels"
-        " --only agilent_v5 --pad {params.pad} --manifest {output.manifest}"
-
-
 rule dlbcl_duke_2017_coverage:
     input:
-        f"{OUT}/resources/panels/agilent_v5.hg38.bed.gz",
+        bed=f"{DLBCL_DUKE_2017_DATA_DIR}/agilent_v5.hg38.bed.gz",
+        manifest=f"{DLBCL_DUKE_2017_DATA_DIR}/coverage_panel_manifest.json",
     output:
         f"{OUT}/dlbcl_duke_2017/coverage.bed",
-    shell:
-        "gunzip -c {input} > {output}"
+    params:
+        pad=COVERAGE_PAD_BP,
+    run:
+        materialize_staged_coverage(input.bed, input.manifest, output[0], params.pad)
 
 
 rule dlbcl_duke_2017_prep_stats:

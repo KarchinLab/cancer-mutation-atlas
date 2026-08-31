@@ -1,43 +1,4 @@
 #!/usr/bin/env python3
-"""
-Download one cBioPortal study's mutation and clinical-sample data via the
-public REST API, and reconstruct ``data_mutations.txt`` / ``data_clinical_sample.txt``
-in the same real-MAF shape the datahub tarball would contain.
-
-Why the REST API and not the tarball
--------------------------------------
-CMA-82's scope asked to "confirm per study whether the tarball or the REST API
-is the route, and pick one mechanism that works for all of them."
-``https://cbioportal-datahub.s3.amazonaws.com/<studyId>.tar.gz`` returns
-**403** for both studies checked live: ``mds_iwg_2022`` (CMA-76's note) and
-``prad_p1000`` (checked directly against the S3 bucket while building this
-script, 2026-08-25). The REST API (``https://www.cbioportal.org/api``) is
-public and unauthenticated for both, so it is the one mechanism used for
-every cBioPortal study, not just this one.
-
-Why reconstructed files, not raw JSON
---------------------------------------
-The REST API returns JSON, not the tarball's TSVs. This script converts each
-mutation record into a real MAF row (same column names, same '-'-encoded
-indel convention -- confirmed against prad_p1000's own data) and each sample
-into a real ``data_clinical_sample.txt`` row, so every ``.smk`` mutations rule
-downstream is oblivious to which mechanism fetched the bytes -- see
-``cancer_mutation_atlas.cbioportal_prep`` for why that matters and what stays
-shared. The pure JSON -> row conversion lives there (testable without
-network); this script does only the HTTP calls and file writing.
-
-Usage
------
-    uv run scripts/cbioportal_download.py <study_id> <output_dir> [--manifest FILE]
-        [--sample-list-category CATEGORY] [--require-gene-panel PANEL_ID]
-
-Writes ``<output_dir>/data_mutations.txt``, ``<output_dir>/data_clinical_sample.txt``,
-and a small provenance manifest (record counts, molecular profile id, sample
-list id/category, referenceGenome) to ``--manifest`` (default
-``<output_dir>/download_manifest.json``). Both TSVs are **generated output**,
-not committed -- same convention as every other study's ``data/<STUDY>/`` tree.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -75,11 +36,6 @@ def _post(api_base: str, path: str, body: dict, **params) -> Any:
 
 
 def discover_mutation_profile(api_base: str, study_id: str) -> str:
-    """The MUTATION_EXTENDED molecular profile id for this study.
-
-    Errors rather than guessing if a study has none or more than one -- a
-    study with an unusual profile layout needs a human to look, not a script
-    that silently picks the first match."""
     profiles = _get(api_base, f"/studies/{study_id}/molecular-profiles")
     mutation_profiles = [
         p["molecularProfileId"] for p in profiles
@@ -96,11 +52,6 @@ def discover_mutation_profile(api_base: str, study_id: str) -> str:
 def discover_sample_list(
     api_base: str, study_id: str, category: str | None = None,
 ) -> str:
-    """Resolve a requested category, or the usual all-study sample-list id.
-
-    Prefers the ``all_cases_in_study`` category (present for every public
-    study); falls back to ``all_cases_with_mutation_data`` for the rare study
-    that omits it."""
     lists = _get(api_base, f"/studies/{study_id}/sample-lists")
     by_category = {sl["category"]: sl["sampleListId"] for sl in lists}
     if category is not None:
@@ -120,17 +71,10 @@ def discover_sample_list(
 
 
 def fetch_sample_list_ids(api_base: str, sample_list_id: str) -> list[str]:
-    """Sample ids belonging to one cBioPortal sample list."""
     return _get(api_base, f"/sample-lists/{sample_list_id}/sample-ids")
 
 
 def fetch_samples(api_base: str, study_id: str) -> list[dict]:
-    """[{sampleId, patientId}, ...] for every sample in the study.
-
-    GET /studies/{id}/samples returns every registered sample in one call
-    (confirmed against prad_p1000: pageSize=10_000_000 returned all 1013
-    without needing pagination), but PAGE-sized pagination is used anyway so
-    a much larger future study doesn't silently truncate."""
     rows: list[dict] = []
     page = 0
     while True:
@@ -146,12 +90,6 @@ def fetch_samples(api_base: str, study_id: str) -> list[dict]:
 
 
 def fetch_sample_attribute(api_base: str, study_id: str, attribute_id: str) -> dict[str, str]:
-    """{sampleId: value} for every sample carrying ``attribute_id``.
-
-    Same paginated GET .../clinical-data pattern as
-    scripts/fetch_tcga_oncotree_cbioportal.py's fetch_study_codes -- proven
-    against the live API. A sample with no ONCOTREE_CODE attribute is simply
-    absent from the returned dict."""
     codes: dict[str, str] = {}
     page = 0
     while True:
@@ -171,14 +109,6 @@ def fetch_sample_attribute(api_base: str, study_id: str, attribute_id: str) -> d
 
 
 def fetch_mutations(api_base: str, profile_id: str, sample_list_id: str) -> list[dict]:
-    """Every mutation record for the study's full sample list.
-
-    POST .../mutations/fetch does not paginate -- confirmed against
-    prad_p1000_mutations (61,495 rows returned in a single call with no
-    pageSize/pageNumber params at all) -- so this is one request, not a loop.
-    ``fetch_cbioportal_panel_beds.py`` and ``fetch_tcga_oncotree_cbioportal.py``
-    each learned their own endpoint's pagination behaviour the same way; this
-    is this endpoint's."""
     return _post(
         api_base, f"/molecular-profiles/{profile_id}/mutations/fetch",
         {"sampleListId": sample_list_id}, projection="DETAILED",
@@ -188,12 +118,6 @@ def fetch_mutations(api_base: str, profile_id: str, sample_list_id: str) -> list
 def fetch_gene_panel_data(
     api_base: str, profile_id: str, sample_ids: list[str], *, chunk_size: int = 2000,
 ) -> list[dict]:
-    """Fetch authoritative per-sample gene-panel assignments.
-
-    The endpoint accepts explicit sample ids rather than a sample-list id.  Keep
-    requests bounded because some cBioPortal studies contain many more samples
-    than the public server accepts in one request body.
-    """
     rows: list[dict] = []
     for start in range(0, len(sample_ids), chunk_size):
         rows.extend(_post(
@@ -205,7 +129,7 @@ def fetch_gene_panel_data(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser()
     parser.add_argument("study_id", help="cBioPortal study id, e.g. prad_p1000")
     parser.add_argument("output_dir", type=Path)
     parser.add_argument("--api-base", default=DEFAULT_API_BASE)

@@ -1,18 +1,15 @@
 # ===========================================================================
-# Study 7: prad_p1000 (cBioPortal REST API, WES matched tumor-normal)
+# Study 7: prad_p1000 (cBioPortal, WES matched tumor-normal)
 # ===========================================================================
 #
-# The first cBioPortal-sourced study (CMA-82). No study in the atlas had ever
-# used cBioPortal as a mutation/sample source before this one -- see
-# cancer_mutation_atlas.cbioportal_prep and scripts/cbioportal_download.py for
-# the shared download/parse half every cBioPortal study behind this one
-# (mds_iwg_2022, cll_broad_2022, ...) reuses.
+# The first cBioPortal-sourced study (CMA-82). See
+# cancer_mutation_atlas.cbioportal_prep for the shared parsing used by every
+# cBioPortal study and scripts/cbioportal_download.py for the off-server staging
+# step that produces the immutable files consumed here.
 #
-# Download: the datahub tarball (cbioportal-datahub.s3.amazonaws.com) returns
-# 403 for this study (checked live while building this rule, same as CMA-76's
-# finding for mds_iwg_2022), so the public REST API is the one mechanism used
-# for every cBioPortal study, not just this one -- see
-# scripts/cbioportal_download.py's module docstring.
+# Source: the protected server cannot reach cBioPortal. The REST staging script
+# runs on a networked host; its complete data/<study>/ directory is uploaded
+# before Snakemake runs. See scripts/cbioportal_download.py's module docstring.
 #
 # Mutations: NCBI_Build is per-ROW here, not per-file. Of prad_p1000's 61,495
 # mutation records, 61,441 are GRCh37, 52 are already GRCh38, and 2 are unset.
@@ -23,29 +20,9 @@
 # Coverage: the authors' own intersected WES target BED
 # (prad_p1000_wes_intersect -- the file that literally generated Armenia et
 # al.'s published calls, not a proxy design), banked in hg38 by CMA-76
-# (scripts/fetch_cbioportal_panel_beds.py). That banked BED is deliberately
-# unpadded; prad_p1000_coverage_panel regenerates it with coverage_pad_bp
-# applied pre-liftover, per the atlas-wide padding design (see "Padding is
-# deliberately not applied" in notes/2026-08-25-cbioportal-panel-coverage.md
-# and "Intron padding" in workflow/README.md) rather than padding the banked
-# post-liftover BED and accepting the ordering difference.
-
-# --- Download: cBioPortal REST API -----------------------------------------
-
-rule prad_p1000_download:
-    """Fetch prad_p1000's mutation and clinical-sample data from the public
-    cBioPortal REST API, reconstructing data_mutations.txt /
-    data_clinical_sample.txt in the same real-MAF/clinical shape a datahub
-    tarball checkout would have (see scripts/cbioportal_download.py)."""
-    group: "prad_p1000"
-    output:
-        mutations=f"{PRAD_P1000_DATA_DIR}/data_mutations.txt",
-        clinical=f"{PRAD_P1000_DATA_DIR}/data_clinical_sample.txt",
-        manifest=f"{PRAD_P1000_DATA_DIR}/download_manifest.json",
-    shell:
-        "python {SCRIPTS}/cbioportal_download.py prad_p1000 {PRAD_P1000_DATA_DIR}"
-        " --manifest {output.manifest}"
-
+# (scripts/fetch_cbioportal_panel_beds.py). The padded, lifted BED is staged on
+# a networked host and uploaded alongside the study data so the protected-server
+# workflow only decompresses it.
 
 # --- Samples: one row per case, no panel column -----------------------------
 
@@ -194,42 +171,19 @@ rule prad_p1000_validate_refs:
 
 # --- Coverage: the authors' own intersected WES BED, banked by CMA-76 ------
 
-rule prad_p1000_coverage_panel:
-    """Regenerate the prad_p1000_wes_intersect hg38 BED with coverage_pad_bp
-    applied pre-liftover (config coverage_pad_bp, default 15bp) -- the CMA-76
-    banked copy under prepared/resources/panels/ is deliberately unpadded (a
-    committed-resource choice, not a policy one), and padding must happen
-    before liftover per the atlas-wide design, so this study's own coverage
-    rule re-runs scripts/fetch_cbioportal_panel_beds.py with --pad rather than
-    padding the banked post-liftover BED (see the module docstring above and
-    "Padding is deliberately not applied" in
-    notes/2026-08-25-cbioportal-panel-coverage.md)."""
-    group: "prad_p1000"
-    input:
-        liftover=ancient(LIFTOVER_BIN),
-        chain=ancient(LIFTOVER_CHAIN),
-    output:
-        bed_gz=f"{OUT}/resources/panels/prad_p1000_wes_intersect.hg38.bed.gz",
-        manifest=f"{OUT}/prad_p1000/coverage_panel_manifest.json",
-    params:
-        pad=COVERAGE_PAD_BP,
-    shell:
-        "python {SCRIPTS}/fetch_cbioportal_panel_beds.py {OUT}/resources/panels"
-        " --only prad_p1000_wes_intersect --pad {params.pad}"
-        " --liftover {input.liftover} --chain {input.chain}"
-        " --manifest {output.manifest}"
-
-
 rule prad_p1000_coverage:
     """Decompress the padded prad_p1000_wes_intersect BED to plain BED3 --
     coverage.bed is read as plain text (io.read_coverage), not gzip."""
     group: "prad_p1000"
     input:
-        f"{OUT}/resources/panels/prad_p1000_wes_intersect.hg38.bed.gz",
+        bed=f"{PRAD_P1000_DATA_DIR}/prad_p1000_wes_intersect.hg38.bed.gz",
+        manifest=f"{PRAD_P1000_DATA_DIR}/coverage_panel_manifest.json",
     output:
         f"{OUT}/prad_p1000/coverage.bed",
-    shell:
-        "gunzip -c {input} > {output}"
+    params:
+        pad=COVERAGE_PAD_BP,
+    run:
+        materialize_staged_coverage(input.bed, input.manifest, output[0], params.pad)
 
 
 # --- Prep stats --------------------------------------------------------------

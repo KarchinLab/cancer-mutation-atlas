@@ -22,8 +22,8 @@ snakemake --snakefile workflow/Snakefile --directory <base_dir> -j8  # full run
 The workflow proceeds in the following stages:
 
 1. **Study prep** -- one `workflow/rules/<STUDY>.smk` per study, run
-   independently. Each parses its own source format (MAF, VCF, or a REST
-   API), applies whatever study-specific artifact/QC regime it declared (see
+   independently. Each parses its own source format (MAF or VCF), applies
+   whatever study-specific artifact/QC regime it declared (see
    `StudyPolicy` in
    [`studies/_spec.py`](src/cancer_mutation_atlas/studies/_spec.py)), lifts
    hg19 coordinates to hg38 where the source isn't already hg38-native,
@@ -31,7 +31,7 @@ The workflow proceeds in the following stages:
    normalised files every study must produce: `mutations.tsv`,
    `samples.tsv`, and `coverage.bed`. The studies currently onboarded --
    `cancer_mutation_atlas.studies.ALL_STUDIES` is the live list -- span GDC
-   MAFs, GDC VCFs, a Synapse MAF release, and the cBioPortal REST API; see
+   MAFs, GDC VCFs, a Synapse MAF release, and staged cBioPortal exports; see
    [workflow/README.md's Study Data Documentation](workflow/README.md#study-data-documentation)
    for the source, filters and rule chain of each, and
    [Adding a new study](workflow/README.md#adding-a-new-study) for the
