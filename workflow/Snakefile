@@ -173,6 +173,7 @@ def _all_targets():
     targets = [
         f"{OUT}/qc_report.html",       # report_main
         f"{OUT}/exploration.html",     # exploration notebook
+        f"{OUT}/cma.sqlite",           # cma_opencravat_database
     ]
     if "AACR_genie" in STUDIES:
         targets.append(f"{OUT}/AACR_genie/panel_blacklist_analysis.html")
@@ -290,6 +291,7 @@ rule cma_collate:
         parquet_oncotree=f"{OUT}/atlas.germline_unfiltered.oncotree.parquet",
         parquet_study=f"{OUT}/atlas.germline_unfiltered.study.parquet",
         parquet_per_patient=f"{OUT}/atlas.germline_unfiltered.per_patient.parquet",
+        opencravat_coverage=temp(f"{OUT}/opencravat_coverage.sqlite"),
     shell:
         "cma collate --manifest {input.manifest} --output {output.atlas} --uncovered {output.uncovered}"
         " --oncotree-codes {input.oncotree}"
@@ -298,6 +300,7 @@ rule cma_collate:
         " --parquet-oncotree {output.parquet_oncotree}"
         " --parquet-study {output.parquet_study}"
         " --parquet-per-patient {output.parquet_per_patient}"
+        " --opencravat-coverage {output.opencravat_coverage}"
 
 
 rule report_exploration_notebook:
@@ -499,3 +502,17 @@ rule germline_filter:
         " --parquet-per-patient-in {input.parquet_per_patient}"
         " --parquet-per-patient {output.parquet_per_patient}"
         " --stats {output.stats}"
+
+
+rule cma_opencravat_database:
+    """Package filtered direct variant counts and aggregate coverage for the CMA annotator."""
+    input:
+        parquet_oncotree=f"{OUT}/atlas.oncotree.parquet",
+        coverage=f"{OUT}/opencravat_coverage.sqlite",
+    output:
+        f"{OUT}/cma.sqlite",
+    shell:
+        "cma build-opencravat-db"
+        " --parquet-oncotree {input.parquet_oncotree}"
+        " --coverage-database {input.coverage}"
+        " --output {output}"

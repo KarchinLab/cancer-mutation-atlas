@@ -233,11 +233,33 @@ All outputs are written to `prepared/` (configurable via `config.yaml`).
 | `atlas.tsv` | Germline-filtered atlas: one row per variant with per-oncotree and per-study counts |
 | `atlas.oncotree.parquet` / `atlas.study.parquet` | Germline-filtered: one row per variant × OncoTree type (or study) with frequency |
 | `atlas.per_patient.parquet` | Germline-filtered: one row per variant x patient unit with depth and VAF (nullable) |
+| `cma.sqlite` | OpenCRAVAT reference database with direct OncoTree numerators and position-specific aggregate coverage |
 | `atlas.germline_unfiltered.tsv` + matching `.{oncotree,study,per_patient}.parquet` | Pre-germline-filter equivalents (all somatic calls before germline removal) |
 | `patient_coverage.json` | Per-patient-unit coverage metadata (panel, assayed bp) used for post-filter TMB |
 | `stats.json` | Collation statistics (source for QC report) |
 | `qc_report.html` | QC report with per-study attrition and liftover summary |
 | `exploration.ipynb` / `exploration.html` | Executed exploration notebook + HTML render |
+
+### OpenCRAVAT database
+
+`cma.sqlite` contains no patient identifiers and exactly two tables. `variant`
+stores direct numerator rows keyed by hg38 chromosome, 1-based position, ref,
+alt, and OncoTree code. `coverage` stores disjoint BED-style regions with a JSON
+map of direct OncoTree denominators; regions are the breakpoint-compressed
+output of collation's coverage sweep, so raw overlaps and multi-panel unions
+have already been counted correctly.
+
+OncoTree roll-up happens when a variant is annotated, rather than being
+materialized in the database. Root depth is 0 (`TISSUE`), tissue depth is 1,
+and depth -1 preserves direct codes. The portable module skeleton is under
+`opencravat_module/cma/`; copy `cma.sqlite` and the matching `oncotree.json`
+snapshot into its `data/` directory in the OpenCRAVAT modules repository.
+Dynamic-query throughput can be measured reproducibly with:
+
+```bash
+uv run scripts/benchmark_opencravat.py prepared/cma.sqlite \
+  prepared/oncotree.json --iterations 100000
+```
 
 **Per-study (under `prepared/<STUDY>/`):**
 

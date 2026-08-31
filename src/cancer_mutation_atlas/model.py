@@ -529,6 +529,26 @@ class _ContigIndex:
             return {}, {}, frozenset()
         return self._agg[i][0], self._agg[i][1], self._groups[i]
 
+    def coverage_segments(self) -> list[tuple[int, int, dict[str, int]]]:
+        """Return maximal non-overlapping regions with constant OncoTree counts.
+
+        The terminal breakpoint has no bounded region after it and is omitted.
+        Adjacent sweep regions with identical counts are coalesced because group
+        identity is irrelevant to an exported aggregate denominator.
+        """
+        segments: list[tuple[int, int, dict[str, int]]] = []
+        for i, start in enumerate(self._bp[:-1]):
+            end = self._bp[i + 1]
+            counts = self._agg[i][0]
+            if end <= start or not counts:
+                continue
+            if segments and segments[-1][1] == start and segments[-1][2] == counts:
+                previous_start, _previous_end, previous_counts = segments[-1]
+                segments[-1] = (previous_start, end, previous_counts)
+            else:
+                segments.append((start, end, dict(counts)))
+        return segments
+
     @classmethod
     def build(
         cls,
@@ -780,6 +800,23 @@ class CoverageIndex:
         """Return (oncotree_counts, study_counts) for all patients covering position."""
         oc, sc, _ = self.query_at(contig, position)
         return oc, sc
+
+    def coverage_segments(
+        self,
+    ) -> list[tuple[str, int, int, dict[str, int]]]:
+        """Export disjoint BED-style regions and their direct OncoTree counts.
+
+        Rows are maximal regions on which every OncoTree denominator is
+        constant.  Counts retain the atlas's patient-by-diagnosis unit: no
+        patient identifiers are exposed and no taxonomy roll-up is performed.
+        """
+        if not self._built:
+            self._build()
+        return [
+            (contig, start, end, counts)
+            for contig in sorted(self._index)
+            for start, end, counts in self._index[contig].coverage_segments()
+        ]
 
     def is_covered(self, unit_id: str, contig: str, position: int) -> bool:
         """Return True if the patient unit has coverage at the 0-based position."""

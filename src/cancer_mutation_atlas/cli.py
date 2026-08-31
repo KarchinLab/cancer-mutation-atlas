@@ -93,6 +93,23 @@ def _cmd_collate(args: argparse.Namespace) -> None:
             "Wrote per-patient parquet to %s (%d rows)", args.parquet_per_patient, len(patient_rows)
         )
 
+    if args.opencravat_coverage:
+        from cancer_mutation_atlas.opencravat import write_coverage_database
+
+        n_segments = write_coverage_database(args.opencravat_coverage, itc)
+        logger.info(
+            "Wrote %d aggregate coverage segments to %s",
+            n_segments,
+            args.opencravat_coverage,
+        )
+
+
+def _cmd_build_opencravat_db(args: argparse.Namespace) -> None:
+    from cancer_mutation_atlas.opencravat import build_database
+
+    n_rows = build_database(args.output, args.parquet_oncotree, args.coverage_database)
+    logger.info("Wrote %d direct variant-count rows to %s", n_rows, args.output)
+
 
 def _cmd_compute_atlas_stats(args: argparse.Namespace) -> None:
     from collections import Counter
@@ -331,7 +348,35 @@ def main(argv: list[str] | None = None) -> None:
         dest="parquet_per_patient",
         help="Optional path for a parquet file with one row per variant+patient unit (includes VAF).",
     )
+    p_collate.add_argument(
+        "--opencravat-coverage",
+        type=Path,
+        default=None,
+        dest="opencravat_coverage",
+        help="Optional aggregate coverage SQLite output for the OpenCRAVAT database builder.",
+    )
     p_collate.set_defaults(func=_cmd_collate)
+
+    p_ocdb = subparsers.add_parser(
+        "build-opencravat-db",
+        help="Combine filtered OncoTree variant counts and aggregate coverage into SQLite.",
+    )
+    p_ocdb.add_argument(
+        "--parquet-oncotree",
+        type=Path,
+        required=True,
+        dest="parquet_oncotree",
+        help="Filtered aggregate OncoTree parquet containing direct variant counts.",
+    )
+    p_ocdb.add_argument(
+        "--coverage-database",
+        type=Path,
+        required=True,
+        dest="coverage_database",
+        help="Coverage-only SQLite produced by cma collate --opencravat-coverage.",
+    )
+    p_ocdb.add_argument("--output", type=Path, required=True, help="Final SQLite output path.")
+    p_ocdb.set_defaults(func=_cmd_build_opencravat_db)
 
     # compute-atlas-stats subcommand
     p_cas = subparsers.add_parser(
