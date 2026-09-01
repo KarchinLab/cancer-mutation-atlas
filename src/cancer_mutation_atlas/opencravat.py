@@ -17,7 +17,7 @@ from cancer_mutation_atlas.model import CoverageIndex
 from cancer_mutation_atlas.oncotree import OncoTree
 
 _NORMALIZED_SCHEMA_VERSION = 3
-_PARTITIONED_SCHEMA_VERSION = 4
+_PARTITIONED_SCHEMA_VERSION = 5
 _COVERAGE_LAYOUTS = {"normalized", "partitioned"}
 
 
@@ -105,11 +105,15 @@ def _create_schema(conn: sqlite3.Connection, coverage_layout: str = "normalized"
     """
         if coverage_layout == "normalized"
         else """
+        CREATE TABLE coverage_counts (
+            counts_id INTEGER NOT NULL PRIMARY KEY,
+            direct_counts TEXT NOT NULL
+        ) WITHOUT ROWID;
         CREATE TABLE coverage (
             chromosome TEXT NOT NULL,
             start INTEGER NOT NULL,
             end INTEGER NOT NULL,
-            direct_counts TEXT NOT NULL,
+            counts_id INTEGER NOT NULL,
             PRIMARY KEY (chromosome, start),
             CHECK (start >= 0 AND end > start)
         ) WITHOUT ROWID;
@@ -157,13 +161,27 @@ def write_coverage_database(
                 ),
             )
         else:
+            counts_ids: dict[str, int] = {}
+            counts_cursor = conn.cursor()
+
+            def partitioned_rows() -> Iterator[tuple[str, int, int, int]]:
+                for chrom, start, end, counts in segments:
+                    if not counts:
+                        continue
+                    direct_counts = json.dumps(counts, separators=(",", ":"), sort_keys=True)
+                    counts_id = counts_ids.get(direct_counts)
+                    if counts_id is None:
+                        counts_id = len(counts_ids) + 1
+                        counts_ids[direct_counts] = counts_id
+                        counts_cursor.execute(
+                            "INSERT INTO coverage_counts VALUES (?, ?)",
+                            (counts_id, direct_counts),
+                        )
+                    yield chrom, start, end, counts_id
+
             cursor = conn.executemany(
                 "INSERT INTO coverage VALUES (?, ?, ?, ?)",
-                (
-                    (chrom, start, end, json.dumps(counts, separators=(",", ":"), sort_keys=True))
-                    for chrom, start, end, counts in segments
-                    if counts
-                ),
+                partitioned_rows(),
             )
         coverage_rows = cursor.rowcount
         conn.commit()
@@ -200,8 +218,11 @@ def build_database(path: Path, parquet_oncotree: Path, coverage_database: Path) 
             )
         else:
             conn.execute(
-                "INSERT INTO coverage SELECT chromosome, start, end, direct_counts "
-                "FROM source.coverage"
+                "INSERT INTO coverage_counts SELECT counts_id, direct_counts "
+                "FROM source.coverage_counts"
+            )
+            conn.execute(
+                "INSERT INTO coverage SELECT chromosome, start, end, counts_id FROM source.coverage"
             )
         conn.commit()
         conn.execute("DETACH DATABASE source")
@@ -256,8 +277,7 @@ class AtlasDatabase:
         self._oncotree = oncotree
         self._coverage_layout = (
             "partitioned"
-            if "direct_counts"
-            in {row[1] for row in self._conn.execute("PRAGMA table_info(coverage)")}
+            if "counts_id" in {row[1] for row in self._conn.execute("PRAGMA table_info(coverage)")}
             else "normalized"
         )
 
@@ -286,8 +306,10 @@ class AtlasDatabase:
         bed_position = position - 1
         if self._coverage_layout == "partitioned":
             row = self._conn.execute(
-                "SELECT end, direct_counts FROM coverage "
-                "WHERE chromosome = ? AND start <= ? ORDER BY start DESC LIMIT 1",
+                "SELECT c.end, d.direct_counts FROM coverage AS c "
+                "JOIN coverage_counts AS d USING (counts_id) "
+                "WHERE c.chromosome = ? AND c.start <= ? "
+                "ORDER BY c.start DESC LIMIT 1",
                 (chromosome, bed_position),
             ).fetchone()
             if row is None or row[0] <= bed_position:

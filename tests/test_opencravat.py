@@ -95,17 +95,25 @@ def test_coverage_export_merges_each_direct_code_independently(tmp_path: Path) -
     assert all(bin_number == 4681 for _chrom, bin_number, *_rest in rows)
 
 
-def test_partitioned_coverage_stores_one_sparse_mapping_per_segment(tmp_path: Path) -> None:
+def test_partitioned_coverage_dictionary_encodes_sparse_mappings(tmp_path: Path) -> None:
     path = tmp_path / "coverage.partitioned.sqlite"
     assert write_coverage_database(path, _coverage_index(), "partitioned") == 3
     with closing(sqlite3.connect(path)) as conn:
         rows = conn.execute(
-            "SELECT chromosome, start, end, direct_counts FROM coverage ORDER BY start"
+            "SELECT chromosome, start, end, direct_counts FROM coverage "
+            "JOIN coverage_counts USING (counts_id) ORDER BY start"
+        ).fetchall()
+        dictionary = conn.execute(
+            "SELECT counts_id, direct_counts FROM coverage_counts ORDER BY counts_id"
         ).fetchall()
     assert rows == [
         ("chr1", 0, 5, '{"BRCANOS":1,"IDC":1}'),
         ("chr1", 5, 10, '{"BRCANOS":1,"IDC":1,"LUAD":1}'),
         ("chr1", 10, 15, '{"BRCANOS":1,"IDC":1}'),
+    ]
+    assert dictionary == [
+        (1, '{"BRCANOS":1,"IDC":1}'),
+        (2, '{"BRCANOS":1,"IDC":1,"LUAD":1}'),
     ]
 
 

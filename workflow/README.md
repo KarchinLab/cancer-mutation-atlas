@@ -243,16 +243,17 @@ All outputs are written to `prepared/` (configurable via `config.yaml`).
 
 ### OpenCRAVAT database
 
-Both comparison databases contain no patient identifiers and exactly two tables.
-`variant` is identical in both and stores direct numerator rows keyed by hg38
+Both comparison databases contain no patient identifiers. `variant` is
+identical in both and stores direct numerator rows keyed by hg38
 chromosome, 1-based position, ref, alt, and OncoTree code. The normalized
 database stores one direct denominator row per OncoTree code and merges its
 constant-count regions independently; a UCSC-style bin accelerates containment
-lookups. The partitioned database instead stores one compact JSON mapping of
-nonzero direct counts in each globally non-overlapping interval. It finds the
-only possible containing interval from `(chromosome, start)`, so it needs no
-genomic bin. Raw BED overlaps and multi-panel unions have already been counted
-before either representation is written.
+lookups. The partitioned database stores a small integer reference in each
+globally non-overlapping interval and keeps each unique compact direct-count JSON
+mapping once in `coverage_counts`. It finds the only possible containing interval
+from `(chromosome, start)`, so it needs no genomic bin. Raw BED overlaps and
+multi-panel unions have already been counted before either representation is
+written.
 
 OncoTree roll-up happens when a variant is annotated, rather than being
 materialized in the database. Root depth is 0 (`TISSUE`), tissue depth is 1,

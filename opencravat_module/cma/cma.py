@@ -45,7 +45,7 @@ class CravatAnnotator(BaseAnnotator):
             raise ValueError("cma.depth must be -1, non-negative, or none")
         self.requested_nodes = _codes(self.conf.get("nodes"))
         self.direct_nodes = _codes(self.conf.get("direct"))
-        self.partitioned_coverage = "direct_counts" in {
+        self.partitioned_coverage = "counts_id" in {
             row[1] for row in self.cursor.execute("PRAGMA table_info(coverage)")
         }
 
@@ -74,8 +74,10 @@ class CravatAnnotator(BaseAnnotator):
         bed_pos = data["pos"] - 1
         if self.partitioned_coverage:
             row = self.cursor.execute(
-                "SELECT end, direct_counts FROM coverage "
-                "WHERE chromosome=? AND start<=? ORDER BY start DESC LIMIT 1",
+                "SELECT c.end, d.direct_counts FROM coverage AS c "
+                "JOIN coverage_counts AS d USING (counts_id) "
+                "WHERE c.chromosome=? AND c.start<=? "
+                "ORDER BY c.start DESC LIMIT 1",
                 (data["chrom"], bed_pos),
             ).fetchone()
             if row is None or row[0] <= bed_pos:

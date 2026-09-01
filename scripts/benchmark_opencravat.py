@@ -31,20 +31,38 @@ def _variant_sample(path: Path, limit: int, seed: int) -> list[tuple[str, int, s
     return variants
 
 
-def _database_stats(path: Path) -> tuple[int, int, int | None, int | None]:
+def _database_stats(
+    path: Path,
+) -> tuple[int, int, int, int | None, int | None, int | None]:
     with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn:
         variant_rows = int(conn.execute("SELECT count(*) FROM variant").fetchone()[0])
         coverage_rows = int(conn.execute("SELECT count(*) FROM coverage").fetchone()[0])
+        has_dictionary = conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='coverage_counts'"
+        ).fetchone()
+        dictionary_rows = (
+            int(conn.execute("SELECT count(*) FROM coverage_counts").fetchone()[0])
+            if has_dictionary
+            else 0
+        )
         try:
             sizes = dict(
                 conn.execute(
-                    "SELECT name, sum(pgsize) FROM dbstat WHERE name IN ('variant', 'coverage') "
+                    "SELECT name, sum(pgsize) FROM dbstat "
+                    "WHERE name IN ('variant', 'coverage', 'coverage_counts') "
                     "GROUP BY name"
                 )
             )
         except sqlite3.OperationalError:
             sizes = {}
-    return variant_rows, coverage_rows, sizes.get("variant"), sizes.get("coverage")
+    return (
+        variant_rows,
+        coverage_rows,
+        dictionary_rows,
+        sizes.get("variant"),
+        sizes.get("coverage"),
+        sizes.get("coverage_counts"),
+    )
 
 
 def _run(
@@ -82,14 +100,25 @@ def main() -> None:
     }
     variants = _variant_sample(args.database[0], args.sample_size, args.seed)
     for path in args.database:
-        variant_rows, coverage_rows, variant_bytes, coverage_bytes = _database_stats(path)
+        (
+            variant_rows,
+            coverage_rows,
+            dictionary_rows,
+            variant_bytes,
+            coverage_bytes,
+            dictionary_bytes,
+        ) = _database_stats(path)
         print(f"database\t{path}")
         print(f"database_bytes\t{path.stat().st_size}")
         print(f"variant_rows\t{variant_rows}")
         print(f"coverage_rows\t{coverage_rows}")
+        if dictionary_rows:
+            print(f"coverage_counts_rows\t{dictionary_rows}")
         if variant_bytes is not None and coverage_bytes is not None:
             print(f"variant_bytes\t{variant_bytes}")
             print(f"coverage_bytes\t{coverage_bytes}")
+            if dictionary_bytes is not None:
+                print(f"coverage_counts_bytes\t{dictionary_bytes}")
         print("query\tannotations_per_second\tmedian_us\tp95_us")
         with AtlasDatabase(path, tree) as database:
             # Warm SQLite's page cache before recording any mode.
