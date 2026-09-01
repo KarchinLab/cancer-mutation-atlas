@@ -69,11 +69,6 @@ class CravatAnnotator(BaseAnnotator):
             return {}
         return {str(code): int(count) for code, count in json.loads(row[1]).items()}
 
-    @staticmethod
-    def _row(code, aggregation, numerator, denominator):
-        frequency = numerator / denominator if denominator else None
-        return [code, aggregation, numerator, denominator, frequency]
-
     def annotate(self, input_data, secondary_data=None):
         variants = self._variant_counts(input_data)
         coverage = self._coverage_counts(input_data)
@@ -83,8 +78,7 @@ class CravatAnnotator(BaseAnnotator):
         if self.depth is not None:
             if self.depth == -1:
                 rows.extend(
-                    self._row(code, "direct", variants.get(code, 0), coverage.get(code, 0))
-                    for code in sorted(codes)
+                    (code, variants.get(code, 0), coverage.get(code, 0)) for code in sorted(codes)
                 )
             else:
                 rv = defaultdict(int)
@@ -98,7 +92,7 @@ class CravatAnnotator(BaseAnnotator):
                     | set(rv)
                     | set(rc)
                 )
-                rows.extend(self._row(code, "rolled", rv[code], rc[code]) for code in targets)
+                rows.extend((code, rv[code], rc[code]) for code in targets)
 
         for node in sorted(self.requested_nodes):
             numerator = sum(
@@ -107,14 +101,19 @@ class CravatAnnotator(BaseAnnotator):
             denominator = sum(
                 count for code, count in coverage.items() if self._is_descendant(code, node)
             )
-            rows.append(self._row(node, "rolled", numerator, denominator))
+            rows.append((node, numerator, denominator))
 
-        existing_direct = {row[0] for row in rows if row[1] == "direct"}
+        existing_codes = {row[0] for row in rows}
         rows.extend(
-            self._row(code, "direct", variants.get(code, 0), coverage.get(code, 0))
-            for code in sorted(self.direct_nodes - existing_direct)
+            (code, variants.get(code, 0), coverage.get(code, 0))
+            for code in sorted(self.direct_nodes - existing_codes)
         )
-        return {"counts": rows}
+        rows = [row for row in rows if row[1] > 0]
+        return {
+            "oncotree_codes": ",".join(row[0] for row in rows),
+            "variant_counts": ",".join(str(row[1]) for row in rows),
+            "covered_patient_counts": ",".join(str(row[2]) for row in rows),
+        }
 
 
 if __name__ == "__main__":

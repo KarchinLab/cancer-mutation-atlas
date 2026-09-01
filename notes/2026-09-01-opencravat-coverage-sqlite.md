@@ -1,5 +1,9 @@
 # OpenCRAVAT coverage SQLite representation (CMA-74)
 
+How should the variant and coverage data structure be stored for an OpenCravat 
+annotator? The variant counts are compact and concise in SQLite, ~200MB, but
+the coverage representation was multiple GB.
+
 **Decision: partition chromosomes into non-overlapping intervals and dictionary-encode
 the direct OncoTree count maps.** Keep readable JSON in the dictionary; do not keep
 the normalized or numeric-sparse experiments.

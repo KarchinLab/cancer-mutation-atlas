@@ -8,25 +8,17 @@ depth: 1
 nodes: []
 direct: []
 output_columns:
-  - name: counts
-    title: Cancer Mutation Atlas counts
+  - name: oncotree_codes
+    title: OncoTree codes
     type: string
-    table: true
-    table_headers:
-      - name: oncotree_code
-        title: OncoTree code
-        type: string
-      - name: aggregation
-        title: Aggregation
-        type: string
-      - name: numerator
-        title: Variant count
-        type: int
-      - name: denominator
-        title: Covered patients
-        type: int
-      - name: frequency
-        title: Frequency
-        type: float
+    desc: Comma-separated OncoTree codes with a nonzero variant count.
+  - name: variant_counts
+    title: Variant counts
+    type: string
+    desc: Comma-separated variant counts aligned with oncotree_codes.
+  - name: covered_patient_counts
+    title: Covered patient counts
+    type: string
+    desc: Comma-separated coverage denominators aligned with oncotree_codes.
 developer:
   name: Vaske Genomics
