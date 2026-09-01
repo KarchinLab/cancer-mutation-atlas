@@ -244,10 +244,11 @@ All outputs are written to `prepared/` (configurable via `config.yaml`).
 
 `cma.sqlite` contains no patient identifiers and exactly two tables. `variant`
 stores direct numerator rows keyed by hg38 chromosome, 1-based position, ref,
-alt, and OncoTree code. `coverage` stores disjoint BED-style regions with a JSON
-map of direct OncoTree denominators; regions are the breakpoint-compressed
-output of collation's coverage sweep, so raw overlaps and multi-panel unions
-have already been counted correctly.
+alt, and OncoTree code. `coverage` stores one direct denominator row per
+OncoTree code and breakpoint-compressed BED-style region, keyed by chromosome,
+0-based start, and code. Rows sharing a start/end are one coverage bin. Raw BED
+overlaps and multi-panel unions have already been counted correctly before
+these normalized rows are written.
 
 OncoTree roll-up happens when a variant is annotated, rather than being
 materialized in the database. Root depth is 0 (`TISSUE`), tissue depth is 1,

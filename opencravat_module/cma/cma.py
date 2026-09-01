@@ -55,14 +55,17 @@ class CravatAnnotator(BaseAnnotator):
 
     def _coverage_counts(self, data):
         bed_pos = data["pos"] - 1
-        row = self.cursor.execute(
-            "SELECT start, end, counts FROM coverage "
+        segment = self.cursor.execute(
+            "SELECT start, end FROM coverage "
             "WHERE chromosome=? AND start<=? ORDER BY start DESC LIMIT 1",
             (data["chrom"], bed_pos),
         ).fetchone()
-        if row is None or bed_pos >= row[1]:
+        if segment is None or bed_pos >= segment[1]:
             return {}
-        return json.loads(row[2])
+        return dict(self.cursor.execute(
+            "SELECT oncotree_code, count FROM coverage WHERE chromosome=? AND start=?",
+            (data["chrom"], segment[0]),
+        ))
 
     @staticmethod
     def _row(code, aggregation, numerator, denominator):

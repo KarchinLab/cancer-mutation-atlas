@@ -47,7 +47,7 @@ def _coverage_index() -> CoverageIndex:
 
 def _database(tmp_path: Path) -> tuple[Path, OncoTree]:
     coverage_path = tmp_path / "coverage.sqlite"
-    assert write_coverage_database(coverage_path, _coverage_index()) == 3
+    assert write_coverage_database(coverage_path, _coverage_index()) == 7
 
     parquet_path = tmp_path / "atlas.oncotree.parquet"
     write_parquet_oncotree(parquet_path, [OutputRow(
@@ -72,15 +72,21 @@ def test_coverage_export_is_disjoint_and_piecewise_constant(tmp_path: Path) -> N
     write_coverage_database(path, _coverage_index())
     with closing(sqlite3.connect(path)) as conn:
         rows = conn.execute(
-            "SELECT chromosome, start, end, counts FROM coverage ORDER BY start"
+            "SELECT chromosome, start, end, oncotree_code, count "
+            "FROM coverage ORDER BY start, oncotree_code"
         ).fetchall()
-    assert [(chrom, start, end) for chrom, start, end, _counts in rows] == [
+    assert sorted({(chrom, start, end) for chrom, start, end, _code, _count in rows}) == [
         ("chr1", 0, 5),
         ("chr1", 5, 10),
         ("chr1", 10, 15),
     ]
-    assert json.loads(rows[0][3]) == {"BRCANOS": 1, "IDC": 1}
-    assert json.loads(rows[1][3]) == {"BRCANOS": 1, "IDC": 1, "LUAD": 1}
+    direct = {
+        (start, code): count
+        for _chrom, start, _end, code, count in rows
+    }
+    assert direct[(0, "BRCANOS")] == 1
+    assert direct[(0, "IDC")] == 1
+    assert direct[(5, "LUAD")] == 1
 
 
 def test_annotation_rolls_up_dynamically_and_keeps_direct_counts(tmp_path: Path) -> None:

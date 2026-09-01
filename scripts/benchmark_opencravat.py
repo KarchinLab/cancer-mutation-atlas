@@ -30,6 +30,20 @@ def _variant_sample(path: Path, limit: int, seed: int) -> list[tuple[str, int, s
     return variants
 
 
+def _database_stats(path: Path) -> tuple[int, int, int | None, int | None]:
+    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn:
+        variant_rows = int(conn.execute("SELECT count(*) FROM variant").fetchone()[0])
+        coverage_rows = int(conn.execute("SELECT count(*) FROM coverage").fetchone()[0])
+        try:
+            sizes = dict(conn.execute(
+                "SELECT name, sum(pgsize) FROM dbstat WHERE name IN ('variant', 'coverage') "
+                "GROUP BY name"
+            ))
+        except sqlite3.OperationalError:
+            sizes = {}
+    return variant_rows, coverage_rows, sizes.get("variant"), sizes.get("coverage")
+
+
 def _run(
     database: AtlasDatabase,
     variants: list[tuple[str, int, str, str]],
@@ -68,7 +82,13 @@ def main() -> None:
             depth=None, nodes=frozenset({"BREAST", "BOWEL", "BONE"})
         ),
     }
+    variant_rows, coverage_rows, variant_bytes, coverage_bytes = _database_stats(args.database)
     print(f"database_bytes\t{args.database.stat().st_size}")
+    print(f"variant_rows\t{variant_rows}")
+    print(f"coverage_rows\t{coverage_rows}")
+    if variant_bytes is not None and coverage_bytes is not None:
+        print(f"variant_bytes\t{variant_bytes}")
+        print(f"coverage_bytes\t{coverage_bytes}")
     print("query\tannotations_per_second\tmedian_us\tp95_us")
     with AtlasDatabase(args.database, tree) as database:
         # Warm SQLite's page cache before recording any mode.

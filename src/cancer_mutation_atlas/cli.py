@@ -96,10 +96,10 @@ def _cmd_collate(args: argparse.Namespace) -> None:
     if args.opencravat_coverage:
         from cancer_mutation_atlas.opencravat import write_coverage_database
 
-        n_segments = write_coverage_database(args.opencravat_coverage, itc)
+        n_rows = write_coverage_database(args.opencravat_coverage, itc)
         logger.info(
-            "Wrote %d aggregate coverage segments to %s",
-            n_segments,
+            "Wrote %d direct aggregate coverage rows to %s",
+            n_rows,
             args.opencravat_coverage,
         )
 

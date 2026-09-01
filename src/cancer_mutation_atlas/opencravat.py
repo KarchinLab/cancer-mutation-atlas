@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import sqlite3
 import tempfile
@@ -15,7 +14,7 @@ import pyarrow.parquet as pq
 from cancer_mutation_atlas.model import CoverageIndex
 from cancer_mutation_atlas.oncotree import OncoTree
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 
 
 def _create_schema(conn: sqlite3.Connection) -> None:
@@ -34,8 +33,9 @@ def _create_schema(conn: sqlite3.Connection) -> None:
             chromosome TEXT NOT NULL,
             start INTEGER NOT NULL,
             end INTEGER NOT NULL,
-            counts TEXT NOT NULL,
-            PRIMARY KEY (chromosome, start),
+            oncotree_code TEXT NOT NULL,
+            count INTEGER NOT NULL CHECK (count > 0),
+            PRIMARY KEY (chromosome, start, oncotree_code),
             CHECK (start >= 0 AND end > start)
         ) WITHOUT ROWID;
     """)
@@ -51,22 +51,25 @@ def _atomic_database(path: Path) -> tuple[sqlite3.Connection, Path]:
 
 
 def write_coverage_database(path: Path, coverage: CoverageIndex) -> int:
-    """Write aggregate direct OncoTree coverage without patient identifiers."""
+    """Write normalized direct OncoTree coverage without patient identifiers."""
     conn, temp = _atomic_database(path)
     try:
         _create_schema(conn)
         segments = coverage.coverage_segments()
-        conn.executemany(
-            "INSERT INTO coverage (chromosome, start, end, counts) VALUES (?, ?, ?, ?)",
+        cursor = conn.executemany(
+            "INSERT INTO coverage "
+            "(chromosome, start, end, oncotree_code, count) VALUES (?, ?, ?, ?, ?)",
             (
-                (chrom, start, end, json.dumps(counts, sort_keys=True, separators=(",", ":")))
+                (chrom, start, end, code, count)
                 for chrom, start, end, counts in segments
+                for code, count in sorted(counts.items())
             ),
         )
+        coverage_rows = cursor.rowcount
         conn.commit()
         conn.close()
         os.replace(temp, path)
-        return len(segments)
+        return coverage_rows
     except BaseException:
         conn.close()
         temp.unlink(missing_ok=True)
@@ -85,7 +88,8 @@ def build_database(path: Path, parquet_oncotree: Path, coverage_database: Path) 
                 f"Unsupported coverage database schema {source_version}; expected {_SCHEMA_VERSION}"
             )
         conn.execute(
-            "INSERT INTO coverage SELECT chromosome, start, end, counts FROM source.coverage"
+            "INSERT INTO coverage "
+            "SELECT chromosome, start, end, oncotree_code, count FROM source.coverage"
         )
         conn.commit()
         conn.execute("DETACH DATABASE source")
@@ -160,14 +164,18 @@ class AtlasDatabase:
     def _direct_coverage_counts(self, chromosome: str, position: int) -> dict[str, int]:
         # Coverage is 0-based half-open while variant positions are 1-based.
         bed_position = position - 1
-        row = self._conn.execute(
-            "SELECT start, end, counts FROM coverage "
+        segment = self._conn.execute(
+            "SELECT start, end FROM coverage "
             "WHERE chromosome = ? AND start <= ? ORDER BY start DESC LIMIT 1",
             (chromosome, bed_position),
         ).fetchone()
-        if row is None or bed_position >= row[1]:
+        if segment is None or bed_position >= segment[1]:
             return {}
-        return {str(code): int(count) for code, count in json.loads(row[2]).items()}
+        return dict(self._conn.execute(
+            "SELECT oncotree_code, count FROM coverage "
+            "WHERE chromosome = ? AND start = ?",
+            (chromosome, segment[0]),
+        ))
 
     def annotate(
         self,
