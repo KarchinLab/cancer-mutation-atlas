@@ -223,11 +223,11 @@ def test_load_oc_gene_annotations_prefers_protein_hgvs(tmp_path: Path) -> None:
         conn.execute(
             'CREATE TABLE variant ("original_input__chrom", "original_input__pos", '
             '"original_input__ref_base", "original_input__alt_base", "base__hugo", '
-            '"base__hgvsp", "base__hgvsc")'
+            '"base__achange", "base__cchange")'
         )
         conn.execute(
             "INSERT INTO variant VALUES (?, ?, ?, ?, ?, ?, ?)",
-            ("7", 140453136, "A", "T", "BRAF", "p.V600E", "c.1799T>A"),
+            ("7", 140453136, "A", "T", "BRAF", "V600E", "c.1799T>A"),
         )
 
     annotations = load_oc_gene_annotations(database)

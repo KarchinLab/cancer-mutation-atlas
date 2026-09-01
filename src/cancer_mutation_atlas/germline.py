@@ -55,8 +55,11 @@ def load_oc_gene_annotations(oc_sqlite_path: Path) -> dict[VariantKey, tuple[str
     )
     candidates = {
         "gene": ("base__hugo", "base__gene"),
-        "hgvsp": ("base__hgvsp",),
-        "hgvsc": ("base__hgvsc",),
+        # OpenCRAVAT's base mapper calls these amino-acid/coding changes.
+        # Keep the hgvsp/hgvsc aliases for compatibility with databases that
+        # expose explicitly named HGVS columns.
+        "hgvsp": ("base__achange", "base__hgvsp"),
+        "hgvsc": ("base__cchange", "base__hgvsc"),
     }
 
     with contextlib.closing(sqlite3.connect(oc_sqlite_path)) as conn:
@@ -95,6 +98,10 @@ def load_oc_gene_annotations(oc_sqlite_path: Path) -> dict[VariantKey, tuple[str
             gene = str(row["gene"]).strip() if row["gene"] else None
             hgvsp = str(row["hgvsp"]).strip() if row["hgvsp"] else None
             hgvsc = str(row["hgvsc"]).strip() if row["hgvsc"] else None
+            if hgvsp and not hgvsp.startswith("p."):
+                hgvsp = f"p.{hgvsp}"
+            if hgvsc and not hgvsc.startswith("c."):
+                hgvsc = f"c.{hgvsc}"
             annotations[(chrom, pos, ref, alt)] = (gene, hgvsp or hgvsc)
     return annotations
 
