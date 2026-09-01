@@ -173,8 +173,7 @@ def _all_targets():
     targets = [
         f"{OUT}/qc_report.html",       # report_main
         f"{OUT}/exploration.html",     # exploration notebook
-        f"{OUT}/cma.normalized.sqlite", # cma_opencravat_database
-        f"{OUT}/cma.partitioned.sqlite",# cma_opencravat_database
+        f"{OUT}/cma.sqlite",            # cma_opencravat_database
     ]
     if "AACR_genie" in STUDIES:
         targets.append(f"{OUT}/AACR_genie/panel_blacklist_analysis.html")
@@ -292,8 +291,7 @@ rule cma_collate:
         parquet_oncotree=f"{OUT}/atlas.germline_unfiltered.oncotree.parquet",
         parquet_study=f"{OUT}/atlas.germline_unfiltered.study.parquet",
         parquet_per_patient=f"{OUT}/atlas.germline_unfiltered.per_patient.parquet",
-        opencravat_coverage_normalized=temp(f"{OUT}/opencravat_coverage.normalized.sqlite"),
-        opencravat_coverage_partitioned=temp(f"{OUT}/opencravat_coverage.partitioned.sqlite"),
+        opencravat_coverage=temp(f"{OUT}/opencravat_coverage.sqlite"),
     shell:
         "cma collate --manifest {input.manifest} --output {output.atlas} --uncovered {output.uncovered}"
         " --oncotree-codes {input.oncotree}"
@@ -302,9 +300,7 @@ rule cma_collate:
         " --parquet-oncotree {output.parquet_oncotree}"
         " --parquet-study {output.parquet_study}"
         " --parquet-per-patient {output.parquet_per_patient}"
-        " --opencravat-coverage {output.opencravat_coverage_normalized}"
-        " --opencravat-coverage-layout normalized"
-        " --opencravat-coverage-partitioned {output.opencravat_coverage_partitioned}"
+        " --opencravat-coverage {output.opencravat_coverage}"
 
 
 rule report_exploration_notebook:
@@ -512,17 +508,11 @@ rule cma_opencravat_database:
     """Package filtered direct variant counts and aggregate coverage for the CMA annotator."""
     input:
         parquet_oncotree=f"{OUT}/atlas.oncotree.parquet",
-        normalized=f"{OUT}/opencravat_coverage.normalized.sqlite",
-        partitioned=f"{OUT}/opencravat_coverage.partitioned.sqlite",
+        coverage=f"{OUT}/opencravat_coverage.sqlite",
     output:
-        normalized=f"{OUT}/cma.normalized.sqlite",
-        partitioned=f"{OUT}/cma.partitioned.sqlite",
+        f"{OUT}/cma.sqlite",
     shell:
         "cma build-opencravat-db"
         " --parquet-oncotree {input.parquet_oncotree}"
-        " --coverage-database {input.normalized}"
-        " --output {output.normalized}"
-        " && cma build-opencravat-db"
-        " --parquet-oncotree {input.parquet_oncotree}"
-        " --coverage-database {input.partitioned}"
-        " --output {output.partitioned}"
+        " --coverage-database {input.coverage}"
+        " --output {output}"

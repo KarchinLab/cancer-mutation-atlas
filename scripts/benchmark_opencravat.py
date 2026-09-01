@@ -1,8 +1,7 @@
 """Benchmark CMA SQLite lookup and annotation-time OncoTree roll-up.
 
 Usage:
-    uv run scripts/benchmark_opencravat.py \
-        prepared/cma.normalized.sqlite prepared/cma.partitioned.sqlite \
+    uv run scripts/benchmark_opencravat.py prepared/cma.sqlite \
         prepared/oncotree.json --iterations 100000
 """
 

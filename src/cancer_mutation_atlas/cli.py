@@ -97,22 +97,11 @@ def _cmd_collate(args: argparse.Namespace) -> None:
     if args.opencravat_coverage:
         from cancer_mutation_atlas.opencravat import write_coverage_database
 
-        n_rows = write_coverage_database(
-            args.opencravat_coverage, itc, args.opencravat_coverage_layout
-        )
+        n_rows = write_coverage_database(args.opencravat_coverage, itc)
         logger.info(
             "Wrote %d direct aggregate coverage rows to %s",
             n_rows,
             args.opencravat_coverage,
-        )
-    if args.opencravat_coverage_partitioned:
-        from cancer_mutation_atlas.opencravat import write_coverage_database
-
-        n_rows = write_coverage_database(args.opencravat_coverage_partitioned, itc, "partitioned")
-        logger.info(
-            "Wrote %d partitioned aggregate coverage rows to %s",
-            n_rows,
-            args.opencravat_coverage_partitioned,
         )
 
 
@@ -383,19 +372,6 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         dest="opencravat_coverage",
         help="Optional aggregate coverage SQLite output for the OpenCRAVAT database builder.",
-    )
-    p_collate.add_argument(
-        "--opencravat-coverage-layout",
-        choices=("normalized", "partitioned"),
-        default="normalized",
-        help="Temporary coverage layout to build for comparison (default: normalized).",
-    )
-    p_collate.add_argument(
-        "--opencravat-coverage-partitioned",
-        type=Path,
-        default=None,
-        dest="opencravat_coverage_partitioned",
-        help="Optional second coverage SQLite using sparse JSON partition intervals.",
     )
     p_collate.set_defaults(func=_cmd_collate)
 

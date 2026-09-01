@@ -7,7 +7,7 @@ import os
 import sqlite3
 import tempfile
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -16,95 +16,21 @@ import pyarrow.parquet as pq
 from cancer_mutation_atlas.model import CoverageIndex
 from cancer_mutation_atlas.oncotree import OncoTree
 
-_NORMALIZED_SCHEMA_VERSION = 3
-_PARTITIONED_SCHEMA_VERSION = 5
-_COVERAGE_LAYOUTS = {"normalized", "partitioned"}
+_SCHEMA_VERSION = 5
 
 
-def _interval_bin(start: int, end: int) -> int:
-    """Return the smallest UCSC-style bin containing a half-open interval."""
-    last = end - 1
-    if start >> 14 == last >> 14:
-        return 4681 + (start >> 14)
-    if start >> 17 == last >> 17:
-        return 585 + (start >> 17)
-    if start >> 20 == last >> 20:
-        return 73 + (start >> 20)
-    if start >> 23 == last >> 23:
-        return 9 + (start >> 23)
-    if start >> 26 == last >> 26:
-        return 1 + (start >> 26)
-    return 0
-
-
-def _point_bins(position: int) -> tuple[int, int, int, int, int, int]:
-    """Return all UCSC-style bins that can contain a genomic point."""
-    return (
-        0,
-        1 + (position >> 26),
-        9 + (position >> 23),
-        73 + (position >> 20),
-        585 + (position >> 17),
-        4681 + (position >> 14),
-    )
-
-
-def _direct_coverage_intervals(
-    segments: Iterable[tuple[str, int, int, dict[str, int]]],
-) -> Iterator[tuple[str, int, int, str, int]]:
-    """Merge global sweep segments independently by direct OncoTree code."""
-    current_contig: str | None = None
-    active: dict[str, tuple[int, int, int]] = {}
-
-    for contig, start, end, counts in segments:
-        if current_contig != contig:
-            if current_contig is not None:
-                for code, (old_start, old_end, old_count) in sorted(active.items()):
-                    yield current_contig, old_start, old_end, code, old_count
-            current_contig = contig
-            active = {}
-
-        previous_codes = set(active)
-        for code in previous_codes | set(counts):
-            previous = active.get(code)
-            count = counts.get(code)
-            if previous is not None and count == previous[2] and previous[1] == start:
-                active[code] = (previous[0], end, previous[2])
-                continue
-            if previous is not None:
-                yield contig, previous[0], previous[1], code, previous[2]
-                del active[code]
-            if count is not None:
-                active[code] = (start, end, count)
-
-    if current_contig is not None:
-        for code, (start, end, count) in sorted(active.items()):
-            yield current_contig, start, end, code, count
-
-
-def _create_schema(conn: sqlite3.Connection, coverage_layout: str = "normalized") -> None:
-    if coverage_layout not in _COVERAGE_LAYOUTS:
-        raise ValueError(f"Unsupported coverage layout: {coverage_layout}")
-    version = (
-        _NORMALIZED_SCHEMA_VERSION
-        if coverage_layout == "normalized"
-        else _PARTITIONED_SCHEMA_VERSION
-    )
-    coverage_sql = (
-        """
-        CREATE TABLE coverage (
+def _create_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(f"""
+        PRAGMA user_version = {_SCHEMA_VERSION};
+        CREATE TABLE variant (
             chromosome TEXT NOT NULL,
-            bin INTEGER NOT NULL,
-            start INTEGER NOT NULL,
-            end INTEGER NOT NULL,
+            position INTEGER NOT NULL,
+            ref TEXT NOT NULL,
+            alt TEXT NOT NULL,
             oncotree_code TEXT NOT NULL,
             count INTEGER NOT NULL CHECK (count > 0),
-            PRIMARY KEY (chromosome, bin, start, oncotree_code),
-            CHECK (start >= 0 AND end > start)
+            PRIMARY KEY (chromosome, position, ref, alt, oncotree_code)
         ) WITHOUT ROWID;
-    """
-        if coverage_layout == "normalized"
-        else """
         CREATE TABLE coverage_counts (
             counts_id INTEGER NOT NULL PRIMARY KEY,
             direct_counts TEXT NOT NULL
@@ -117,20 +43,6 @@ def _create_schema(conn: sqlite3.Connection, coverage_layout: str = "normalized"
             PRIMARY KEY (chromosome, start),
             CHECK (start >= 0 AND end > start)
         ) WITHOUT ROWID;
-    """
-    )
-    conn.executescript(f"""
-        PRAGMA user_version = {version};
-        CREATE TABLE variant (
-            chromosome TEXT NOT NULL,
-            position INTEGER NOT NULL,
-            ref TEXT NOT NULL,
-            alt TEXT NOT NULL,
-            oncotree_code TEXT NOT NULL,
-            count INTEGER NOT NULL CHECK (count > 0),
-            PRIMARY KEY (chromosome, position, ref, alt, oncotree_code)
-        ) WITHOUT ROWID;
-        {coverage_sql}
     """)
 
 
@@ -143,48 +55,37 @@ def _atomic_database(path: Path) -> tuple[sqlite3.Connection, Path]:
     return conn, temp
 
 
-def write_coverage_database(
-    path: Path, coverage: CoverageIndex, coverage_layout: str = "normalized"
-) -> int:
-    """Write direct OncoTree coverage in one of the benchmark layouts."""
+def write_coverage_database(path: Path, coverage: CoverageIndex) -> int:
+    """Write partitioned direct coverage with dictionary-encoded count maps."""
     conn, temp = _atomic_database(path)
     try:
-        _create_schema(conn, coverage_layout)
+        _create_schema(conn)
         segments = coverage.coverage_segments()
-        if coverage_layout == "normalized":
-            intervals = _direct_coverage_intervals(segments)
-            cursor = conn.executemany(
-                "INSERT INTO coverage VALUES (?, ?, ?, ?, ?, ?)",
-                (
-                    (chrom, _interval_bin(start, end), start, end, code, count)
-                    for chrom, start, end, code, count in intervals
-                ),
-            )
-        else:
-            counts_ids: dict[str, int] = {}
-            counts_cursor = conn.cursor()
+        counts_ids: dict[str, int] = {}
+        counts_cursor = conn.cursor()
 
-            def partitioned_rows() -> Iterator[tuple[str, int, int, int]]:
-                for chrom, start, end, counts in segments:
-                    if not counts:
-                        continue
-                    direct_counts = json.dumps(counts, separators=(",", ":"), sort_keys=True)
-                    counts_id = counts_ids.get(direct_counts)
-                    if counts_id is None:
-                        counts_id = len(counts_ids) + 1
-                        counts_ids[direct_counts] = counts_id
-                        counts_cursor.execute(
-                            "INSERT INTO coverage_counts VALUES (?, ?)",
-                            (counts_id, direct_counts),
-                        )
-                    yield chrom, start, end, counts_id
+        def partitioned_rows() -> Iterator[tuple[str, int, int, int]]:
+            for chrom, start, end, counts in segments:
+                if not counts:
+                    continue
+                direct_counts = json.dumps(counts, separators=(",", ":"), sort_keys=True)
+                counts_id = counts_ids.get(direct_counts)
+                if counts_id is None:
+                    counts_id = len(counts_ids) + 1
+                    counts_ids[direct_counts] = counts_id
+                    counts_cursor.execute(
+                        "INSERT INTO coverage_counts VALUES (?, ?)",
+                        (counts_id, direct_counts),
+                    )
+                yield chrom, start, end, counts_id
 
-            cursor = conn.executemany(
-                "INSERT INTO coverage VALUES (?, ?, ?, ?)",
-                partitioned_rows(),
-            )
+        cursor = conn.executemany(
+            "INSERT INTO coverage VALUES (?, ?, ?, ?)",
+            partitioned_rows(),
+        )
         coverage_rows = cursor.rowcount
         conn.commit()
+        conn.execute("VACUUM")
         conn.close()
         os.replace(temp, path)
         return coverage_rows
@@ -200,30 +101,18 @@ def build_database(path: Path, parquet_oncotree: Path, coverage_database: Path) 
     try:
         conn.execute("ATTACH DATABASE ? AS source", (str(coverage_database),))
         source_version = conn.execute("PRAGMA source.user_version").fetchone()[0]
-        layouts = {
-            _NORMALIZED_SCHEMA_VERSION: "normalized",
-            _PARTITIONED_SCHEMA_VERSION: "partitioned",
-        }
-        if source_version not in layouts:
+        if source_version != _SCHEMA_VERSION:
             raise ValueError(
-                f"Unsupported coverage database schema {source_version}; "
-                f"expected one of {sorted(layouts)}"
+                f"Unsupported coverage database schema {source_version}; expected {_SCHEMA_VERSION}"
             )
-        coverage_layout = layouts[source_version]
-        _create_schema(conn, coverage_layout)
-        if coverage_layout == "normalized":
-            conn.execute(
-                "INSERT INTO coverage SELECT chromosome, bin, start, end, "
-                "oncotree_code, count FROM source.coverage"
-            )
-        else:
-            conn.execute(
-                "INSERT INTO coverage_counts SELECT counts_id, direct_counts "
-                "FROM source.coverage_counts"
-            )
-            conn.execute(
-                "INSERT INTO coverage SELECT chromosome, start, end, counts_id FROM source.coverage"
-            )
+        _create_schema(conn)
+        conn.execute(
+            "INSERT INTO coverage_counts SELECT counts_id, direct_counts "
+            "FROM source.coverage_counts"
+        )
+        conn.execute(
+            "INSERT INTO coverage SELECT chromosome, start, end, counts_id FROM source.coverage"
+        )
         conn.commit()
         conn.execute("DETACH DATABASE source")
 
@@ -239,6 +128,7 @@ def build_database(path: Path, parquet_oncotree: Path, coverage_database: Path) 
         variant_rows = conn.execute("SELECT count(*) FROM variant").fetchone()[0]
         conn.execute("ANALYZE")
         conn.commit()
+        conn.execute("VACUUM")
         conn.close()
         os.replace(temp, path)
         return int(variant_rows)
@@ -275,11 +165,6 @@ class AtlasDatabase:
     def __init__(self, path: Path, oncotree: OncoTree) -> None:
         self._conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         self._oncotree = oncotree
-        self._coverage_layout = (
-            "partitioned"
-            if "counts_id" in {row[1] for row in self._conn.execute("PRAGMA table_info(coverage)")}
-            else "normalized"
-        )
 
     def close(self) -> None:
         self._conn.close()
@@ -304,25 +189,16 @@ class AtlasDatabase:
     def _direct_coverage_counts(self, chromosome: str, position: int) -> dict[str, int]:
         # Coverage is 0-based half-open while variant positions are 1-based.
         bed_position = position - 1
-        if self._coverage_layout == "partitioned":
-            row = self._conn.execute(
-                "SELECT c.end, d.direct_counts FROM coverage AS c "
-                "JOIN coverage_counts AS d USING (counts_id) "
-                "WHERE c.chromosome = ? AND c.start <= ? "
-                "ORDER BY c.start DESC LIMIT 1",
-                (chromosome, bed_position),
-            ).fetchone()
-            if row is None or row[0] <= bed_position:
-                return {}
-            return {str(code): int(count) for code, count in json.loads(row[1]).items()}
-        return dict(
-            self._conn.execute(
-                "SELECT oncotree_code, count FROM coverage "
-                "WHERE chromosome = ? AND bin IN (?, ?, ?, ?, ?, ?) "
-                "AND start <= ? AND end > ?",
-                (chromosome, *_point_bins(bed_position), bed_position, bed_position),
-            )
-        )
+        row = self._conn.execute(
+            "SELECT c.end, d.direct_counts FROM coverage AS c "
+            "JOIN coverage_counts AS d USING (counts_id) "
+            "WHERE c.chromosome = ? AND c.start <= ? "
+            "ORDER BY c.start DESC LIMIT 1",
+            (chromosome, bed_position),
+        ).fetchone()
+        if row is None or row[0] <= bed_position:
+            return {}
+        return {str(code): int(count) for code, count in json.loads(row[1]).items()}
 
     def annotate(
         self,

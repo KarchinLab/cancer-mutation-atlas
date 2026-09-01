@@ -18,17 +18,6 @@ def _codes(value):
     return set(value)
 
 
-def _point_bins(position):
-    return (
-        0,
-        1 + (position >> 26),
-        9 + (position >> 23),
-        73 + (position >> 20),
-        585 + (position >> 17),
-        4681 + (position >> 14),
-    )
-
-
 class CravatAnnotator(BaseAnnotator):
     def setup(self):
         with open(os.path.join(self.data_dir, "oncotree.json")) as handle:
@@ -45,9 +34,6 @@ class CravatAnnotator(BaseAnnotator):
             raise ValueError("cma.depth must be -1, non-negative, or none")
         self.requested_nodes = _codes(self.conf.get("nodes"))
         self.direct_nodes = _codes(self.conf.get("direct"))
-        self.partitioned_coverage = "counts_id" in {
-            row[1] for row in self.cursor.execute("PRAGMA table_info(coverage)")
-        }
 
     def _ancestor(self, code, depth):
         while self.nodes[code][1] > depth:
@@ -72,24 +58,16 @@ class CravatAnnotator(BaseAnnotator):
 
     def _coverage_counts(self, data):
         bed_pos = data["pos"] - 1
-        if self.partitioned_coverage:
-            row = self.cursor.execute(
-                "SELECT c.end, d.direct_counts FROM coverage AS c "
-                "JOIN coverage_counts AS d USING (counts_id) "
-                "WHERE c.chromosome=? AND c.start<=? "
-                "ORDER BY c.start DESC LIMIT 1",
-                (data["chrom"], bed_pos),
-            ).fetchone()
-            if row is None or row[0] <= bed_pos:
-                return {}
-            return {str(code): int(count) for code, count in json.loads(row[1]).items()}
-        return dict(
-            self.cursor.execute(
-                "SELECT oncotree_code, count FROM coverage "
-                "WHERE chromosome=? AND bin IN (?, ?, ?, ?, ?, ?) AND start<=? AND end>?",
-                (data["chrom"], *_point_bins(bed_pos), bed_pos, bed_pos),
-            )
-        )
+        row = self.cursor.execute(
+            "SELECT c.end, d.direct_counts FROM coverage AS c "
+            "JOIN coverage_counts AS d USING (counts_id) "
+            "WHERE c.chromosome=? AND c.start<=? "
+            "ORDER BY c.start DESC LIMIT 1",
+            (data["chrom"], bed_pos),
+        ).fetchone()
+        if row is None or row[0] <= bed_pos:
+            return {}
+        return {str(code): int(count) for code, count in json.loads(row[1]).items()}
 
     @staticmethod
     def _row(code, aggregation, numerator, denominator):

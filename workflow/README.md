@@ -233,8 +233,7 @@ All outputs are written to `prepared/` (configurable via `config.yaml`).
 | `atlas.tsv` | Germline-filtered atlas: one row per variant with per-oncotree and per-study counts |
 | `atlas.oncotree.parquet` / `atlas.study.parquet` | Germline-filtered: one row per variant × OncoTree type (or study) with frequency |
 | `atlas.per_patient.parquet` | Germline-filtered: one row per variant x patient unit with depth and VAF (nullable) |
-| `cma.normalized.sqlite` | Temporary comparison database with one coverage interval per direct OncoTree code |
-| `cma.partitioned.sqlite` | Temporary comparison database with sparse direct-count JSON per non-overlapping coverage interval |
+| `cma.sqlite` | OpenCRAVAT reference database with direct numerators and position-specific aggregate coverage |
 | `atlas.germline_unfiltered.tsv` + matching `.{oncotree,study,per_patient}.parquet` | Pre-germline-filter equivalents (all somatic calls before germline removal) |
 | `patient_coverage.json` | Per-patient-unit coverage metadata (panel, assayed bp) used for post-filter TMB |
 | `stats.json` | Collation statistics (source for QC report) |
@@ -243,29 +242,24 @@ All outputs are written to `prepared/` (configurable via `config.yaml`).
 
 ### OpenCRAVAT database
 
-Both comparison databases contain no patient identifiers. `variant` is
-identical in both and stores direct numerator rows keyed by hg38
-chromosome, 1-based position, ref, alt, and OncoTree code. The normalized
-database stores one direct denominator row per OncoTree code and merges its
-constant-count regions independently; a UCSC-style bin accelerates containment
-lookups. The partitioned database stores a small integer reference in each
-globally non-overlapping interval and keeps each unique compact direct-count JSON
-mapping once in `coverage_counts`. It finds the only possible containing interval
-from `(chromosome, start)`, so it needs no genomic bin. Raw BED overlaps and
-multi-panel unions have already been counted before either representation is
-written.
+`cma.sqlite` contains no patient identifiers. `variant` stores direct numerator
+rows keyed by hg38 chromosome, 1-based position, ref, alt, and OncoTree code.
+`coverage` partitions each chromosome into non-overlapping intervals and stores
+an integer reference to `coverage_counts`, which holds each unique compact JSON
+mapping of direct OncoTree denominators once. A lookup finds the only possible
+containing interval from `(chromosome, start)`; no genomic bin is needed. Raw BED
+overlaps and multi-panel unions have already been counted before serialization.
 
 OncoTree roll-up happens when a variant is annotated, rather than being
 materialized in the database. Root depth is 0 (`TISSUE`), tissue depth is 1,
 and depth -1 preserves direct codes. The portable module skeleton is under
-`opencravat_module/cma/`; after benchmarking, copy the selected SQLite database and the matching `oncotree.json`
+`opencravat_module/cma/`; copy `cma.sqlite` and the matching `oncotree.json`
 snapshot into its `data/` directory in the OpenCRAVAT modules repository.
 Dynamic-query throughput can be measured reproducibly with:
 
 ```bash
-uv run scripts/benchmark_opencravat.py \
-    prepared/cma.normalized.sqlite prepared/cma.partitioned.sqlite \
-  prepared/oncotree.json --iterations 100000
+uv run scripts/benchmark_opencravat.py prepared/cma.sqlite \
+    prepared/oncotree.json --iterations 100000
 ```
 
 **Per-study (under `prepared/<STUDY>/`):**
