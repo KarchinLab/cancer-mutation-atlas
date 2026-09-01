@@ -1,7 +1,8 @@
 """Benchmark CMA SQLite lookup and annotation-time OncoTree roll-up.
 
 Usage:
-    uv run scripts/benchmark_opencravat.py prepared/cma.sqlite \
+    uv run scripts/benchmark_opencravat.py \
+        prepared/cma.normalized.sqlite prepared/cma.partitioned.sqlite \
         prepared/oncotree.json --iterations 100000
 """
 
@@ -35,10 +36,12 @@ def _database_stats(path: Path) -> tuple[int, int, int | None, int | None]:
         variant_rows = int(conn.execute("SELECT count(*) FROM variant").fetchone()[0])
         coverage_rows = int(conn.execute("SELECT count(*) FROM coverage").fetchone()[0])
         try:
-            sizes = dict(conn.execute(
-                "SELECT name, sum(pgsize) FROM dbstat WHERE name IN ('variant', 'coverage') "
-                "GROUP BY name"
-            ))
+            sizes = dict(
+                conn.execute(
+                    "SELECT name, sum(pgsize) FROM dbstat WHERE name IN ('variant', 'coverage') "
+                    "GROUP BY name"
+                )
+            )
         except sqlite3.OperationalError:
             sizes = {}
     return variant_rows, coverage_rows, sizes.get("variant"), sizes.get("coverage")
@@ -63,42 +66,38 @@ def _run(
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("database", type=Path)
+    parser.add_argument("database", type=Path, nargs="+")
     parser.add_argument("oncotree", type=Path)
     parser.add_argument("--iterations", type=int, default=100_000)
     parser.add_argument("--sample-size", type=int, default=10_000)
     parser.add_argument("--seed", type=int, default=74)
     args = parser.parse_args()
 
-    variants = _variant_sample(args.database, args.sample_size, args.seed)
     tree = OncoTree.from_path(args.oncotree)
     queries = {
         "depth=-1": OncoTreeQuery(depth=-1),
         "depth=1": OncoTreeQuery(depth=1),
-        "depth=1 + direct": OncoTreeQuery(
-            depth=1, direct=frozenset({"BRCANOS", "IDC"})
-        ),
-        "named nodes": OncoTreeQuery(
-            depth=None, nodes=frozenset({"BREAST", "BOWEL", "BONE"})
-        ),
+        "depth=1 + direct": OncoTreeQuery(depth=1, direct=frozenset({"BRCANOS", "IDC"})),
+        "named nodes": OncoTreeQuery(depth=None, nodes=frozenset({"BREAST", "BOWEL", "BONE"})),
     }
-    variant_rows, coverage_rows, variant_bytes, coverage_bytes = _database_stats(args.database)
-    print(f"database_bytes\t{args.database.stat().st_size}")
-    print(f"variant_rows\t{variant_rows}")
-    print(f"coverage_rows\t{coverage_rows}")
-    if variant_bytes is not None and coverage_bytes is not None:
-        print(f"variant_bytes\t{variant_bytes}")
-        print(f"coverage_bytes\t{coverage_bytes}")
-    print("query\tannotations_per_second\tmedian_us\tp95_us")
-    with AtlasDatabase(args.database, tree) as database:
-        # Warm SQLite's page cache before recording any mode.
-        for variant in variants[: min(1_000, len(variants))]:
-            database.annotate(*variant)
-        for name, query in queries.items():
-            throughput, median_us, p95_us = _run(
-                database, variants, query, args.iterations
-            )
-            print(f"{name}\t{throughput:.1f}\t{median_us:.1f}\t{p95_us:.1f}")
+    variants = _variant_sample(args.database[0], args.sample_size, args.seed)
+    for path in args.database:
+        variant_rows, coverage_rows, variant_bytes, coverage_bytes = _database_stats(path)
+        print(f"database\t{path}")
+        print(f"database_bytes\t{path.stat().st_size}")
+        print(f"variant_rows\t{variant_rows}")
+        print(f"coverage_rows\t{coverage_rows}")
+        if variant_bytes is not None and coverage_bytes is not None:
+            print(f"variant_bytes\t{variant_bytes}")
+            print(f"coverage_bytes\t{coverage_bytes}")
+        print("query\tannotations_per_second\tmedian_us\tp95_us")
+        with AtlasDatabase(path, tree) as database:
+            # Warm SQLite's page cache before recording any mode.
+            for variant in variants[: min(1_000, len(variants))]:
+                database.annotate(*variant)
+            for name, query in queries.items():
+                throughput, median_us, p95_us = _run(database, variants, query, args.iterations)
+                print(f"{name}\t{throughput:.1f}\t{median_us:.1f}\t{p95_us:.1f}")
 
 
 if __name__ == "__main__":

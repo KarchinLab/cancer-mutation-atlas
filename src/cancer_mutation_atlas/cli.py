@@ -76,7 +76,8 @@ def _cmd_collate(args: argparse.Namespace) -> None:
         write_patient_coverage(args.patient_coverage, patient_coverage)
         logger.info(
             "Wrote patient coverage records (%d patient units) to %s",
-            len(patient_coverage), args.patient_coverage,
+            len(patient_coverage),
+            args.patient_coverage,
         )
 
     if args.parquet_oncotree:
@@ -96,11 +97,22 @@ def _cmd_collate(args: argparse.Namespace) -> None:
     if args.opencravat_coverage:
         from cancer_mutation_atlas.opencravat import write_coverage_database
 
-        n_rows = write_coverage_database(args.opencravat_coverage, itc)
+        n_rows = write_coverage_database(
+            args.opencravat_coverage, itc, args.opencravat_coverage_layout
+        )
         logger.info(
             "Wrote %d direct aggregate coverage rows to %s",
             n_rows,
             args.opencravat_coverage,
+        )
+    if args.opencravat_coverage_partitioned:
+        from cancer_mutation_atlas.opencravat import write_coverage_database
+
+        n_rows = write_coverage_database(args.opencravat_coverage_partitioned, itc, "partitioned")
+        logger.info(
+            "Wrote %d partitioned aggregate coverage rows to %s",
+            n_rows,
+            args.opencravat_coverage_partitioned,
         )
 
 
@@ -124,7 +136,8 @@ def _cmd_compute_atlas_stats(args: argparse.Namespace) -> None:
     patient_coverage = read_patient_coverage(args.patient_coverage)
     logger.info(
         "Loaded coverage for %d patient units from %s",
-        len(patient_coverage), args.patient_coverage,
+        len(patient_coverage),
+        args.patient_coverage,
     )
 
     dropout_stats = read_dropout_stats(args.dropout_stats)
@@ -136,7 +149,8 @@ def _cmd_compute_atlas_stats(args: argparse.Namespace) -> None:
         variant_annotations = load_oc_gene_annotations(args.oc_annotations)
         logger.info(
             "Loaded gene/HGVS annotations for %d variants from %s",
-            len(variant_annotations), args.oc_annotations,
+            len(variant_annotations),
+            args.oc_annotations,
         )
 
     # Build per-patient variant counts from the filtered per-patient parquet.
@@ -148,7 +162,8 @@ def _cmd_compute_atlas_stats(args: argparse.Namespace) -> None:
     )
     logger.info(
         "Counted variants for %d patient units from %s",
-        len(patient_variant_counts), args.parquet_per_patient,
+        len(patient_variant_counts),
+        args.parquet_per_patient,
     )
 
     atlas_stats = compute_atlas_stats(
@@ -166,14 +181,21 @@ def _cmd_compute_atlas_stats(args: argparse.Namespace) -> None:
 
 def _cmd_report(args: argparse.Namespace) -> None:
     from cancer_mutation_atlas.report import generate_report
+
     dropout_stats = read_dropout_stats(args.dropout_stats)
     atlas_stats = read_atlas_stats(args.atlas_stats)
     liftover = [read_liftover_stats(p) for p in (args.liftover_stats or [])]
     ref_val = [read_ref_validation_stats(p) for p in (args.ref_validation_stats or [])]
-    gf_stats = read_germline_filter_stats(args.germline_filter_stats) if args.germline_filter_stats else None
+    gf_stats = (
+        read_germline_filter_stats(args.germline_filter_stats)
+        if args.germline_filter_stats
+        else None
+    )
     prep_stats = [read_prep_stats(p) for p in (args.prep_stats or [])]
     generate_report(
-        dropout_stats, atlas_stats, args.output,
+        dropout_stats,
+        atlas_stats,
+        args.output,
         liftover_stats=liftover,
         ref_validation_stats=ref_val,
         germline_filter_stats=gf_stats,
@@ -184,10 +206,14 @@ def _cmd_report(args: argparse.Namespace) -> None:
 
 def _cmd_validate_refs(args: argparse.Namespace) -> None:
     from cancer_mutation_atlas.ref_validation import validate_refs
+
     stats = validate_refs(args.input, args.fasta, args.output, args.stats, args.study)
     logger.info(
         "validate-refs %s: kept=%d rc_fixed=%d dropped=%d",
-        args.study, stats.kept, stats.rc_fixed, stats.dropped,
+        args.study,
+        stats.kept,
+        stats.rc_fixed,
+        stats.dropped,
     )
 
 
@@ -233,6 +259,7 @@ def _cmd_germline_filter(args: argparse.Namespace) -> None:
         write_parquet_study(args.parquet_study, retained)
     if args.parquet_per_patient and args.parquet_per_patient_in:
         from cancer_mutation_atlas.io import filter_parquet_per_patient
+
         retained_keys = {(r.contig, r.start, r.ref, r.alt) for r in retained}
         n = filter_parquet_per_patient(
             args.parquet_per_patient_in, args.parquet_per_patient, retained_keys
@@ -253,7 +280,9 @@ def _cmd_compute_liftover_stats(args: argparse.Namespace) -> None:
     write_liftover_stats(args.output, stats)
     logger.info(
         "Wrote liftover stats for %s to %s (%.2f%% bp lost)",
-        args.study, args.output, stats.total_pct_lost,
+        args.study,
+        args.output,
+        stats.total_pct_lost,
     )
 
 
@@ -355,6 +384,19 @@ def main(argv: list[str] | None = None) -> None:
         dest="opencravat_coverage",
         help="Optional aggregate coverage SQLite output for the OpenCRAVAT database builder.",
     )
+    p_collate.add_argument(
+        "--opencravat-coverage-layout",
+        choices=("normalized", "partitioned"),
+        default="normalized",
+        help="Temporary coverage layout to build for comparison (default: normalized).",
+    )
+    p_collate.add_argument(
+        "--opencravat-coverage-partitioned",
+        type=Path,
+        default=None,
+        dest="opencravat_coverage_partitioned",
+        help="Optional second coverage SQLite using sparse JSON partition intervals.",
+    )
     p_collate.set_defaults(func=_cmd_collate)
 
     p_ocdb = subparsers.add_parser(
@@ -383,18 +425,39 @@ def main(argv: list[str] | None = None) -> None:
         "compute-atlas-stats",
         help="Compute post-filter atlas statistics (TMB, top variants, variant types).",
     )
-    p_cas.add_argument("--atlas", type=Path, required=True,
-                       help="Germline-filtered atlas.tsv produced by cma germline-filter.")
-    p_cas.add_argument("--parquet-per-patient", type=Path, required=True, dest="parquet_per_patient",
-                       help="Filtered per-patient parquet produced by cma germline-filter.")
-    p_cas.add_argument("--patient-coverage", type=Path, required=True, dest="patient_coverage",
-                       help="patient_coverage.json produced by cma collate.")
-    p_cas.add_argument("--dropout-stats", type=Path, required=True, dest="dropout_stats",
-                       help="collate_dropout.json produced by cma collate.")
-    p_cas.add_argument("--output", type=Path, required=True,
-                       help="Output path for atlas_stats.json.")
     p_cas.add_argument(
-        "--oc-annotations", type=Path,
+        "--atlas",
+        type=Path,
+        required=True,
+        help="Germline-filtered atlas.tsv produced by cma germline-filter.",
+    )
+    p_cas.add_argument(
+        "--parquet-per-patient",
+        type=Path,
+        required=True,
+        dest="parquet_per_patient",
+        help="Filtered per-patient parquet produced by cma germline-filter.",
+    )
+    p_cas.add_argument(
+        "--patient-coverage",
+        type=Path,
+        required=True,
+        dest="patient_coverage",
+        help="patient_coverage.json produced by cma collate.",
+    )
+    p_cas.add_argument(
+        "--dropout-stats",
+        type=Path,
+        required=True,
+        dest="dropout_stats",
+        help="collate_dropout.json produced by cma collate.",
+    )
+    p_cas.add_argument(
+        "--output", type=Path, required=True, help="Output path for atlas_stats.json."
+    )
+    p_cas.add_argument(
+        "--oc-annotations",
+        type=Path,
         help="Optional OpenCRAVAT SQLite output supplying gene and HGVS chart labels.",
     )
     p_cas.set_defaults(func=_cmd_compute_atlas_stats)
@@ -471,7 +534,9 @@ def main(argv: list[str] | None = None) -> None:
     p_val.add_argument("--input", type=Path, required=True, help="Input mutations TSV.")
     p_val.add_argument("--fasta", type=Path, required=True, help="Indexed hg38 FASTA.")
     p_val.add_argument("--output", type=Path, required=True, help="Output validated mutations TSV.")
-    p_val.add_argument("--stats", type=Path, required=True, help="Output ref_validation_stats.json.")
+    p_val.add_argument(
+        "--stats", type=Path, required=True, help="Output ref_validation_stats.json."
+    )
     p_val.add_argument("--study", required=True, help="Study name (written into stats JSON).")
     p_val.set_defaults(func=_cmd_validate_refs)
 
@@ -480,30 +545,69 @@ def main(argv: list[str] | None = None) -> None:
         "germline-filter",
         help="Filter germline variants from a collated atlas using OpenCravat annotations.",
     )
-    p_gf.add_argument("--atlas", type=Path, required=True,
-                      help="atlas.tsv produced by cma collate.")
-    p_gf.add_argument("--oc-output", type=Path, required=True, dest="oc_output",
-                      help="OpenCravat variant TSV output file.")
-    p_gf.add_argument("--hotspots", type=Path, default=None,
-                      help="Cancer Hotspots TSV for allele-level rescue.")
-    p_gf.add_argument("--pon", type=Path, action="append", default=None,
-                      metavar="PATH",
-                      help="Panel of Normals VCF (may be repeated; files with 'gdc' in "
-                           "the name are counted as GDC PoN, others as GATK PoN).")
-    p_gf.add_argument("--af-threshold", type=float, default=0.0004, dest="af_threshold",
-                      help="Population AF above which a variant is germline (default: 0.0004).")
-    p_gf.add_argument("--output", type=Path, required=True,
-                      help="Output TSV for germline-filtered variants.")
-    p_gf.add_argument("--parquet-oncotree", type=Path, default=None, dest="parquet_oncotree",
-                      help="Optional parquet output (one row per variant+oncotree_type).")
-    p_gf.add_argument("--parquet-study", type=Path, default=None, dest="parquet_study",
-                      help="Optional parquet output (one row per variant+study).")
-    p_gf.add_argument("--parquet-per-patient-in", type=Path, default=None, dest="parquet_per_patient_in",
-                      help="Unfiltered per-patient parquet (produced by cma collate).")
-    p_gf.add_argument("--parquet-per-patient", type=Path, default=None, dest="parquet_per_patient",
-                      help="Output path for germline-filtered per-patient parquet.")
-    p_gf.add_argument("--stats", type=Path, default=None,
-                      help="Optional JSON file of germline filter statistics.")
+    p_gf.add_argument(
+        "--atlas", type=Path, required=True, help="atlas.tsv produced by cma collate."
+    )
+    p_gf.add_argument(
+        "--oc-output",
+        type=Path,
+        required=True,
+        dest="oc_output",
+        help="OpenCravat variant TSV output file.",
+    )
+    p_gf.add_argument(
+        "--hotspots", type=Path, default=None, help="Cancer Hotspots TSV for allele-level rescue."
+    )
+    p_gf.add_argument(
+        "--pon",
+        type=Path,
+        action="append",
+        default=None,
+        metavar="PATH",
+        help="Panel of Normals VCF (may be repeated; files with 'gdc' in "
+        "the name are counted as GDC PoN, others as GATK PoN).",
+    )
+    p_gf.add_argument(
+        "--af-threshold",
+        type=float,
+        default=0.0004,
+        dest="af_threshold",
+        help="Population AF above which a variant is germline (default: 0.0004).",
+    )
+    p_gf.add_argument(
+        "--output", type=Path, required=True, help="Output TSV for germline-filtered variants."
+    )
+    p_gf.add_argument(
+        "--parquet-oncotree",
+        type=Path,
+        default=None,
+        dest="parquet_oncotree",
+        help="Optional parquet output (one row per variant+oncotree_type).",
+    )
+    p_gf.add_argument(
+        "--parquet-study",
+        type=Path,
+        default=None,
+        dest="parquet_study",
+        help="Optional parquet output (one row per variant+study).",
+    )
+    p_gf.add_argument(
+        "--parquet-per-patient-in",
+        type=Path,
+        default=None,
+        dest="parquet_per_patient_in",
+        help="Unfiltered per-patient parquet (produced by cma collate).",
+    )
+    p_gf.add_argument(
+        "--parquet-per-patient",
+        type=Path,
+        default=None,
+        dest="parquet_per_patient",
+        help="Output path for germline-filtered per-patient parquet.",
+    )
+    p_gf.add_argument(
+        "--stats", type=Path, default=None, help="Optional JSON file of germline filter statistics."
+    )
     p_gf.set_defaults(func=_cmd_germline_filter)
 
     # atlas-to-oc-input subcommand
@@ -511,10 +615,12 @@ def main(argv: list[str] | None = None) -> None:
         "atlas-to-oc-input",
         help="Convert an atlas TSV to deduplicated OpenCravat input format.",
     )
-    p_aoi.add_argument("--atlas", type=Path, required=True,
-                       help="atlas.tsv produced by cma collate.")
-    p_aoi.add_argument("--output", type=Path, required=True,
-                       help="Output path for the OpenCravat input TSV.")
+    p_aoi.add_argument(
+        "--atlas", type=Path, required=True, help="atlas.tsv produced by cma collate."
+    )
+    p_aoi.add_argument(
+        "--output", type=Path, required=True, help="Output path for the OpenCravat input TSV."
+    )
     p_aoi.set_defaults(func=_cmd_atlas_to_oc_input)
 
     # compute-liftover-stats subcommand
@@ -522,14 +628,22 @@ def main(argv: list[str] | None = None) -> None:
         "compute-liftover-stats",
         help="Compute per-panel and total liftover statistics from before/unmapped BED files.",
     )
-    p_cls.add_argument("--study", required=True,
-                       help="Study identifier stored in the output JSON.")
-    p_cls.add_argument("--before", type=Path, required=True,
-                       help="BED4 of intervals before liftover (e.g. coverage_hg19.bed).")
-    p_cls.add_argument("--unmapped", type=Path, required=True,
-                       help="BED4 of unmapped intervals produced by liftOver.")
-    p_cls.add_argument("--output", type=Path, required=True,
-                       help="Output path for liftover_stats.json.")
+    p_cls.add_argument("--study", required=True, help="Study identifier stored in the output JSON.")
+    p_cls.add_argument(
+        "--before",
+        type=Path,
+        required=True,
+        help="BED4 of intervals before liftover (e.g. coverage_hg19.bed).",
+    )
+    p_cls.add_argument(
+        "--unmapped",
+        type=Path,
+        required=True,
+        help="BED4 of unmapped intervals produced by liftOver.",
+    )
+    p_cls.add_argument(
+        "--output", type=Path, required=True, help="Output path for liftover_stats.json."
+    )
     p_cls.set_defaults(func=_cmd_compute_liftover_stats)
 
     # vcf2mutations subcommand

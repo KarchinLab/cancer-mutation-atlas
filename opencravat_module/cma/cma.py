@@ -18,21 +18,36 @@ def _codes(value):
     return set(value)
 
 
+def _point_bins(position):
+    return (
+        0,
+        1 + (position >> 26),
+        9 + (position >> 23),
+        73 + (position >> 20),
+        585 + (position >> 17),
+        4681 + (position >> 14),
+    )
+
+
 class CravatAnnotator(BaseAnnotator):
     def setup(self):
         with open(os.path.join(self.data_dir, "oncotree.json")) as handle:
             records = json.load(handle)
         self.nodes = {
-            record["code"]: (record.get("parent"), int(record["level"]))
-            for record in records
+            record["code"]: (record.get("parent"), int(record["level"])) for record in records
         }
         self.nodes.setdefault("TISSUE", (None, 0))
         raw_depth = self.conf.get("depth", 1)
-        self.depth = None if raw_depth is None or str(raw_depth).lower() == "none" else int(raw_depth)
+        self.depth = (
+            None if raw_depth is None or str(raw_depth).lower() == "none" else int(raw_depth)
+        )
         if self.depth is not None and self.depth < -1:
             raise ValueError("cma.depth must be -1, non-negative, or none")
         self.requested_nodes = _codes(self.conf.get("nodes"))
         self.direct_nodes = _codes(self.conf.get("direct"))
+        self.partitioned_coverage = "direct_counts" in {
+            row[1] for row in self.cursor.execute("PRAGMA table_info(coverage)")
+        }
 
     def _ancestor(self, code, depth):
         while self.nodes[code][1] > depth:
@@ -47,25 +62,32 @@ class CravatAnnotator(BaseAnnotator):
         return False
 
     def _variant_counts(self, data):
-        return dict(self.cursor.execute(
-            "SELECT oncotree_code, count FROM variant "
-            "WHERE chromosome=? AND position=? AND ref=? AND alt=?",
-            (data["chrom"], data["pos"], data["ref_base"], data["alt_base"]),
-        ))
+        return dict(
+            self.cursor.execute(
+                "SELECT oncotree_code, count FROM variant "
+                "WHERE chromosome=? AND position=? AND ref=? AND alt=?",
+                (data["chrom"], data["pos"], data["ref_base"], data["alt_base"]),
+            )
+        )
 
     def _coverage_counts(self, data):
         bed_pos = data["pos"] - 1
-        segment = self.cursor.execute(
-            "SELECT start, end FROM coverage "
-            "WHERE chromosome=? AND start<=? ORDER BY start DESC LIMIT 1",
-            (data["chrom"], bed_pos),
-        ).fetchone()
-        if segment is None or bed_pos >= segment[1]:
-            return {}
-        return dict(self.cursor.execute(
-            "SELECT oncotree_code, count FROM coverage WHERE chromosome=? AND start=?",
-            (data["chrom"], segment[0]),
-        ))
+        if self.partitioned_coverage:
+            row = self.cursor.execute(
+                "SELECT end, direct_counts FROM coverage "
+                "WHERE chromosome=? AND start<=? ORDER BY start DESC LIMIT 1",
+                (data["chrom"], bed_pos),
+            ).fetchone()
+            if row is None or row[0] <= bed_pos:
+                return {}
+            return {str(code): int(count) for code, count in json.loads(row[1]).items()}
+        return dict(
+            self.cursor.execute(
+                "SELECT oncotree_code, count FROM coverage "
+                "WHERE chromosome=? AND bin IN (?, ?, ?, ?, ?, ?) AND start<=? AND end>?",
+                (data["chrom"], *_point_bins(bed_pos), bed_pos, bed_pos),
+            )
+        )
 
     @staticmethod
     def _row(code, aggregation, numerator, denominator):
