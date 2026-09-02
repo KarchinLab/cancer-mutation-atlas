@@ -236,7 +236,9 @@ def _shorten_seq(seq: str, max_bases: int = 8) -> str:
 
 
 def _variant_label(e: TopVariantEntry) -> str:
-    return f"{e.contig}:{e.start} {_shorten_seq(e.ref)}>{_shorten_seq(e.alt)}"
+    coordinate = f"{e.contig}:{e.start} {_shorten_seq(e.ref)}>{_shorten_seq(e.alt)}"
+    annotation = " ".join(part for part in (e.gene, e.hgvs) if part)
+    return f"{annotation} · {coordinate}" if annotation else coordinate
 
 
 def _div(fig: go.Figure) -> str:

@@ -36,6 +36,76 @@ logger = logging.getLogger(__name__)
 VariantKey = tuple[str, int, str, str]
 
 
+def load_oc_gene_annotations(oc_sqlite_path: Path) -> dict[VariantKey, tuple[str | None, str | None]]:
+    """Load gene and preferred HGVS labels from an OpenCRAVAT result database.
+
+    Coordinates come from ``original_input__*`` because OpenCRAVAT normalises
+    indels in its ``base__*`` fields.  Protein HGVS is preferred for the compact
+    QC chart label, with coding HGVS as a fallback.  Missing base-mapper columns
+    simply produce no annotation, which keeps reports usable after a partial OC
+    run and preserves compatibility with older databases.
+    """
+    import sqlite3
+
+    coordinate_columns = (
+        "original_input__chrom",
+        "original_input__pos",
+        "original_input__ref_base",
+        "original_input__alt_base",
+    )
+    candidates = {
+        "gene": ("base__hugo", "base__gene"),
+        # OpenCRAVAT's base mapper calls these amino-acid/coding changes.
+        # Keep the hgvsp/hgvsc aliases for compatibility with databases that
+        # expose explicitly named HGVS columns.
+        "hgvsp": ("base__achange", "base__hgvsp"),
+        "hgvsc": ("base__cchange", "base__hgvsc"),
+    }
+
+    with contextlib.closing(sqlite3.connect(oc_sqlite_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(variant)")}
+        if not set(coordinate_columns).issubset(existing):
+            logger.warning("OpenCRAVAT variant table lacks original input coordinates")
+            return {}
+
+        selected = {
+            name: next((column for column in columns if column in existing), None)
+            for name, columns in candidates.items()
+        }
+        if not any(selected.values()):
+            logger.warning("OpenCRAVAT variant table has no gene or HGVS columns")
+            return {}
+
+        select_parts = [f'"{column}"' for column in coordinate_columns]
+        select_parts.extend(
+            f'"{column}" AS {name}' if column else f"NULL AS {name}"
+            for name, column in selected.items()
+        )
+        annotations: dict[VariantKey, tuple[str | None, str | None]] = {}
+        for row in conn.execute(f"SELECT {', '.join(select_parts)} FROM variant"):
+            chrom = str(row[coordinate_columns[0]] or "")
+            if chrom and not chrom.startswith("chr"):
+                chrom = f"chr{chrom}"
+            try:
+                pos = int(row[coordinate_columns[1]])
+            except (TypeError, ValueError):
+                continue
+            ref = str(row[coordinate_columns[2]] or "")
+            alt = str(row[coordinate_columns[3]] or "")
+            if not (chrom and ref and alt):
+                continue
+            gene = str(row["gene"]).strip() if row["gene"] else None
+            hgvsp = str(row["hgvsp"]).strip() if row["hgvsp"] else None
+            hgvsc = str(row["hgvsc"]).strip() if row["hgvsc"] else None
+            if hgvsp and not hgvsp.startswith("p."):
+                hgvsp = f"p.{hgvsp}"
+            if hgvsc and not hgvsc.startswith("c."):
+                hgvsc = f"c.{hgvsc}"
+            annotations[(chrom, pos, ref, alt)] = (gene, hgvsp or hgvsc)
+    return annotations
+
+
 # ---------------------------------------------------------------------------
 # Resource loaders
 # ---------------------------------------------------------------------------
