@@ -3,13 +3,13 @@ version: 0.1.0
 type: annotator
 level: gene
 input_format: crg
-description: Patient-level somatic mutation occurrences by gene and OncoTree cancer type.
+description: Mutation-positive and tested cancer cases by gene and OncoTree cancer type.
 output_columns:
-  - name: occurrences
-    title: Occurrences
+  - name: positive_cases
+    title: Positive cases
     type: int
     width: 95
-    desc: Sum of patient-level variant occurrences in the gene.
+    desc: Sum of mutation-positive case counts across variants in the gene.
   - name: gene_count
     title: Cancer type count
     type: string
@@ -21,9 +21,17 @@ output_columns:
       - name: oncotree_code
         title: OncoTree code
         type: string
-      - name: occurrences
-        title: Occurrences
+      - name: positive_cases
+        title: Positive cases
         type: int
+      - name: cases_tested
+        title: Cases tested
+        type: int
+  - name: cases_tested
+    title: Cases tested
+    type: int
+    width: 120
+    desc: Total tested-cases across all OncoTree codes.
 developer:
   name: Vaske Genomics
 tags:

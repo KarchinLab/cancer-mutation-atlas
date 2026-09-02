@@ -19,7 +19,7 @@ import pyarrow.parquet as pq
 from cancer_mutation_atlas.model import CoverageIndex
 from cancer_mutation_atlas.oncotree import OncoTree
 
-_SCHEMA_VERSION = 6
+_SCHEMA_VERSION = 7
 
 
 def _opencravat_variant_key(position: int, ref: str, alt: str) -> tuple[int, str, str]:
@@ -78,7 +78,7 @@ CREATE INDEX allele_protein ON allele(hugo,protein_change);
 CREATE TABLE exact_alias(chromosome TEXT NOT NULL,position INTEGER NOT NULL,ref TEXT NOT NULL,alt TEXT NOT NULL,allele_id INTEGER NOT NULL,PRIMARY KEY(chromosome,position,ref,alt,allele_id)) WITHOUT ROWID;
 CREATE INDEX exact_alias_lookup ON exact_alias(chromosome,position,ref,alt);
 CREATE TABLE variant_count(allele_id INTEGER NOT NULL,oncotree_code TEXT NOT NULL,count INTEGER NOT NULL CHECK(count>0),PRIMARY KEY(allele_id,oncotree_code)) WITHOUT ROWID;
-CREATE TABLE gene(gene TEXT NOT NULL,oncotree_code TEXT NOT NULL,count INTEGER NOT NULL CHECK(count>0),PRIMARY KEY(gene,oncotree_code)) WITHOUT ROWID;
+CREATE TABLE gene(gene TEXT NOT NULL,oncotree_code TEXT NOT NULL,positive_cases INTEGER NOT NULL CHECK(positive_cases>=0),cases_tested INTEGER NOT NULL CHECK(cases_tested>=0),PRIMARY KEY(gene,oncotree_code)) WITHOUT ROWID;
 CREATE TABLE coverage_counts(counts_id INTEGER NOT NULL PRIMARY KEY,direct_counts TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE coverage(chromosome TEXT NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,counts_id INTEGER NOT NULL,PRIMARY KEY(chromosome,start),CHECK(start>=0 AND end>start)) WITHOUT ROWID;""")
 
@@ -172,6 +172,20 @@ def _aliases(
     return out
 
 
+def _coverage_at(c: sqlite3.Connection, chrom: str, position: int) -> dict[str, int]:
+    bed_position = position - 1
+    row = c.execute(
+        "SELECT coverage.end,coverage_counts.direct_counts FROM coverage "
+        "JOIN coverage_counts USING(counts_id) "
+        "WHERE coverage.chromosome=? AND coverage.start<=? "
+        "ORDER BY coverage.start DESC LIMIT 1",
+        (chrom, bed_position),
+    ).fetchone()
+    if row is None or row[0] <= bed_position:
+        return {}
+    return {str(code): int(count) for code, count in json.loads(row[1]).items()}
+
+
 def build_database(
     path: Path,
     parquet_oncotree: Path,
@@ -183,7 +197,7 @@ def build_database(
     try:
         c.execute("ATTACH DATABASE ? AS source", (str(coverage_database),))
         version = c.execute("PRAGMA source.user_version").fetchone()[0]
-        if version not in {_SCHEMA_VERSION, 5}:
+        if version not in {_SCHEMA_VERSION, 6, 5}:
             raise ValueError(f"Unsupported coverage database schema {version}; rebuild it")
         _create_schema(c)
         c.execute(
@@ -213,6 +227,7 @@ def build_database(
             grouped[key][code] += count
             originals.setdefault(key, (chrom, pos, ref, alt))
         gene_counts: dict[tuple[str, str], int] = defaultdict(int)
+        gene_coverage: dict[tuple[str, str], int] = defaultdict(int)
         for aid, ((chrom, pos, ref, alt), counts) in enumerate(grouped.items(), 1):
             gene, protein = annotations.get(originals[(chrom, pos, ref, alt)], (None, None))
             start, end = (pos - 1, pos) if ref == "-" else (pos, pos + len(ref) - 1)
@@ -230,9 +245,14 @@ def build_database(
             if gene:
                 for code, count in counts.items():
                     gene_counts[(gene, code)] += count
+                for code, count in _coverage_at(c, chrom, pos).items():
+                    gene_coverage[(gene, code)] = max(gene_coverage[(gene, code)], count)
         c.executemany(
-            "INSERT INTO gene VALUES (?,?,?)",
-            ((gene, code, count) for (gene, code), count in gene_counts.items()),
+            "INSERT INTO gene VALUES (?,?,?,?)",
+            (
+                (gene, code, gene_counts.get((gene, code), 0), gene_coverage.get((gene, code), 0))
+                for gene, code in gene_counts.keys() | gene_coverage.keys()
+            ),
         )
         if fasta is not None:
             fasta.close()

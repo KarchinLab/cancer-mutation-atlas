@@ -176,7 +176,12 @@ def test_coverage_dictionary_encodes_partitioned_count_mappings(tmp_path: Path) 
 
 def test_build_database_aggregates_gene_counts_by_oncotree_code(tmp_path: Path) -> None:
     coverage_path = tmp_path / "coverage.sqlite"
-    write_coverage_database(coverage_path, _coverage_index())
+    coverage = _coverage_index()
+    coverage.add_coverage("study", [Interval("chr1", 6, 7)], panel="hotspot")
+    coverage.add_patients(
+        [PatientUnit("patient-3", "IDC", "study", frozenset({"hotspot"}), ("s4",))]
+    )
+    write_coverage_database(coverage_path, coverage)
     parquet_path = tmp_path / "atlas.oncotree.parquet"
     write_parquet_oncotree(
         parquet_path,
@@ -215,8 +220,13 @@ def test_build_database_aggregates_gene_counts_by_oncotree_code(tmp_path: Path) 
 
     with closing(sqlite3.connect(output_path)) as conn:
         assert conn.execute(
-            "SELECT gene, oncotree_code, count FROM gene ORDER BY oncotree_code"
-        ).fetchall() == [("GENE1", "IDC", 6), ("GENE1", "LUAD", 1)]
+            "SELECT gene, oncotree_code, positive_cases, cases_tested "
+            "FROM gene ORDER BY oncotree_code"
+        ).fetchall() == [
+            ("GENE1", "BRCANOS", 0, 1),
+            ("GENE1", "IDC", 6, 2),
+            ("GENE1", "LUAD", 1, 1),
+        ]
 
 
 def test_opencravat_variant_key_matches_indel_canonicalization() -> None:

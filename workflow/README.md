@@ -258,7 +258,9 @@ and depth -1 preserves direct codes. The portable module skeleton is under
 `opencravat_module/cma/`; copy `cma.sqlite` and the matching `oncotree.json`
 snapshot into its `data/` directory in the OpenCRAVAT modules repository.
 The companion module skeleton under `opencravat_module/cma_gene/` uses the same
-database and reports gene-level mutation occurrences by direct OncoTree code.
+database and reports positive cases and integer counts of cases tested by direct
+OncoTree code. Cases tested is the maximum case count at any mapped atlas locus
+in the gene, so hotspot-only panels count as tested.
 Dynamic-query throughput can be measured reproducibly with:
 
 ```bash
