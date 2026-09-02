@@ -1,23 +1,5 @@
 # cll_broad_2022: cBioPortal, matched tumour-normal WES/WGS, Broad ICE coverage
 
-rule cll_broad_2022_download:
-    """Fetch only the 1,075 samples in cBioPortal's mutation-data cohort.
-
-    The study's all-cases list has 1,154 clinical samples, including cases that
-    are not in the WES/WGS cohort.  Selecting the mutation-data list keeps those
-    extra clinical registrations out of the prevalence denominator.
-    """
-    group: "cll_broad_2022"
-    output:
-        mutations=f"{CLL_BROAD_2022_DATA_DIR}/data_mutations.txt",
-        clinical=f"{CLL_BROAD_2022_DATA_DIR}/data_clinical_sample.txt",
-        manifest=f"{CLL_BROAD_2022_DATA_DIR}/download_manifest.json",
-    shell:
-        "uv run {SCRIPTS}/cbioportal_download.py cll_broad_2022 {CLL_BROAD_2022_DATA_DIR}"
-        " --sample-list-category all_cases_with_mutation_data"
-        " --manifest {output.manifest}"
-
-
 rule cll_broad_2022_samples:
     """Pass through sample-level OncoTree and source patient identifiers."""
     group: "cll_broad_2022"
@@ -125,26 +107,16 @@ rule cll_broad_2022_validate_refs:
         " --output {output.tsv} --stats {output.stats} --study cll_broad_2022"
 
 
-rule cll_broad_2022_coverage_panel:
-    """Fetch native-hg38 Broad ICE and apply the shared target padding."""
-    group: "cll_broad_2022"
-    output:
-        bed_gz=f"{OUT}/resources/panels/broad_ice_exome.hg38.bed.gz",
-        manifest=f"{OUT}/cll_broad_2022/coverage_panel_manifest.json",
-    params:
-        pad=COVERAGE_PAD_BP,
-    shell:
-        "uv run {SCRIPTS}/fetch_cbioportal_panel_beds.py {OUT}/resources/panels"
-        " --only broad_ice_exome --pad {params.pad} --manifest {output.manifest}"
-
-
 rule cll_broad_2022_coverage:
     input:
-        f"{OUT}/resources/panels/broad_ice_exome.hg38.bed.gz",
+        bed=f"{CLL_BROAD_2022_DATA_DIR}/broad_ice_exome.hg38.bed.gz",
+        manifest=f"{CLL_BROAD_2022_DATA_DIR}/coverage_panel_manifest.json",
     output:
         f"{OUT}/cll_broad_2022/coverage.bed",
-    shell:
-        "gunzip -c {input} > {output}"
+    params:
+        pad=COVERAGE_PAD_BP,
+    run:
+        materialize_staged_coverage(input.bed, input.manifest, output[0], params.pad)
 
 
 rule cll_broad_2022_prep_stats:

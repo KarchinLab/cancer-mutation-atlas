@@ -1,12 +1,4 @@
-"""Shared plumbing for building banked coverage-design BEDs from public sources.
-
-Extracted from ``scripts/fetch_cbioportal_panel_beds.py`` (CMA-76) when CMA-78
-added a second builder, ``scripts/panel_to_hg38_bed.py``, that needs the same
-URL cache, the same cBioPortal gene-panel client, the same contig whitelist and
-— above all — the same byte-reproducible gzip writer.  Two copies of
-:func:`write_bed_gz` would be two chances to lose the ``mtime=0`` / empty-FNAME
-detail that makes a regenerated BED compare equal to the banked one, which is
-the whole basis of the manifest drift check.
+"""Shared plumbing for building coverage-design BEDs from public sources.
 """
 
 from __future__ import annotations
@@ -14,10 +6,10 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
-import shutil
 import sys
-import urllib.request
 from pathlib import Path
+
+import requests
 
 from cancer_mutation_atlas.intervals import Interval
 
@@ -38,8 +30,9 @@ def fetch(url: str, cache_dir: Path) -> tuple[Path, str]:
     dest = cache_dir / f"{key}-{url.rsplit('/', 1)[-1][:60]}"
     if not dest.exists():
         print(f"  downloading {url}", file=sys.stderr)
-        with urllib.request.urlopen(url) as r, open(dest, "wb") as f:
-            shutil.copyfileobj(r, f)
+        response = requests.get(url, timeout=300)
+        response.raise_for_status()
+        dest.write_bytes(response.content)
     else:
         print(f"  cached      {url}", file=sys.stderr)
     return dest, hashlib.sha256(dest.read_bytes()).hexdigest()

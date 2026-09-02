@@ -14,19 +14,19 @@ Studies:
                     WXS; merges all of a case's aliquot MAFs rather than
                     picking one; Nextera Rapid Capture Exome v1.2 coverage,
                     hg19 → hg38 liftover)
-  7. prad_p1000   (cBioPortal REST API — the first cBioPortal-sourced study;
+  7. prad_p1000   (staged cBioPortal data — the first cBioPortal-sourced study;
                     WES matched tumor-normal; mutations are hg19/hg38 MIXED
                     per row, split before liftover; coverage is the authors'
                     own intersected WES BED, banked by CMA-76)
-  8. mds_iwg_2022 (cBioPortal REST API; tumour-only IWG-PM targeted panel;
+  8. mds_iwg_2022 (staged cBioPortal data; tumour-only IWG-PM targeted panel;
                     reviewed WHO 2016/MDS type OncoTree mapping; GRCh37)
-  9. cll_broad_2022 (cBioPortal REST API; matched tumour-normal WES/WGS;
+  9. cll_broad_2022 (staged cBioPortal data; matched tumour-normal WES/WGS;
                       GRCh37 mutations; Broad ICE exome denominator)
- 10. pan_origimed_2020 (cBioPortal REST API; tumour-only Chinese pan-cancer;
+ 10. pan_origimed_2020 (staged cBioPortal data; tumour-only Chinese pan-cancer;
                         mixed per-row builds; reconstructed CSYS 450-gene panel)
- 11. brca_metabric    (cBioPortal REST API; 2,433 METABRIC_173-panel breast cancer
+ 11. brca_metabric    (staged cBioPortal data; 2,433 METABRIC_173-panel breast cancer
                         cases; mixed per-row builds; reconstructed 173-gene panel)
- 12. dlbcl_duke_2017  (cBioPortal REST API; 1,001 DLBCL WES cases, single design;
+ 12. dlbcl_duke_2017  (staged cBioPortal data; 1,001 DLBCL WES cases, single design;
                         no depth columns in the source MAF; mutations mixed
                         per-row (6,935 GRCh37 + 1 native GRCh38); Agilent
                         SureSelect V5 coverage, native hg38, CMA-79)
@@ -64,6 +64,23 @@ METADATA_DIR   = f"{OUT}/metadata"
 # genie_coverage_hg19, tcga_coverage, fm_coverage_hg19.  Not applied to REBC
 # (whole-genome coverage has no target-boundary concept).
 COVERAGE_PAD_BP = int(config.get("coverage_pad_bp", 15))
+
+
+def materialize_staged_coverage(bed_gz, manifest_path, output_path, expected_pad):
+    """Validate and decompress an off-server staged cBioPortal coverage BED."""
+    import gzip
+    import json
+    import shutil
+
+    manifest = json.loads(Path(manifest_path).read_text())
+    actual_pad = manifest.get("pad_bp")
+    if actual_pad != expected_pad:
+        raise ValueError(
+            f"staged coverage {bed_gz} uses pad_bp={actual_pad!r}; "
+            f"coverage_pad_bp is {expected_pad}. Re-stage the BED with --pad {expected_pad}."
+        )
+    with gzip.open(bed_gz, "rb") as source, open(output_path, "wb") as destination:
+        shutil.copyfileobj(source, destination)
 
 
 # GDC WGS artifact filter (REBC today; reusable by other GDC studies).

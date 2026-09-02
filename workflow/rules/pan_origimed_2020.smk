@@ -1,19 +1,5 @@
 # pan_origimed_2020: tumour-only OrigiMed CSYS 450-gene pan-cancer panel
 
-rule pan_origimed_2020_download:
-    """Fetch all profiled cases and the two reviewed OncoTree input fields."""
-    group: "pan_origimed_2020"
-    output:
-        mutations=f"{PAN_ORIGIMED_2020_DATA_DIR}/data_mutations.txt",
-        clinical=f"{PAN_ORIGIMED_2020_DATA_DIR}/data_clinical_sample.txt",
-        manifest=f"{PAN_ORIGIMED_2020_DATA_DIR}/download_manifest.json",
-    shell:
-        "uv run {SCRIPTS}/cbioportal_download.py pan_origimed_2020 {PAN_ORIGIMED_2020_DATA_DIR}"
-        " --clinical-attribute CANCER_TYPE"
-        " --clinical-attribute CANCER_TYPE_DETAILED"
-        " --manifest {output.manifest}"
-
-
 rule pan_origimed_2020_samples:
     """Apply the human-approved pan-cancer OncoTree crosswalk to every case."""
     group: "pan_origimed_2020"
@@ -123,32 +109,16 @@ rule pan_origimed_2020_validate_refs:
         " --output {output.tsv} --stats {output.stats} --study pan_origimed_2020"
 
 
-rule pan_origimed_2020_coverage_panel:
-    """Reconstruct the padded native-hg38 coding-exon denominator.
-
-    This is not the assay design: it cannot represent selected rearrangement
-    introns or promoter targets, and RefSeq Select loses some multi-isoform CDS.
-    See notes/2026-08-25-cbioportal-panel-coverage.md, Calibration.
-    """
-    group: "pan_origimed_2020"
-    output:
-        bed_gz=f"{OUT}/resources/panels/pan_origimed_2020_panel.hg38.bed.gz",
-        manifest=f"{OUT}/pan_origimed_2020/coverage_panel_manifest.json",
-    params:
-        pad=COVERAGE_PAD_BP,
-    shell:
-        "uv run {SCRIPTS}/panel_to_hg38_bed.py {OUT}/resources/panels"
-        " --only pan_origimed_2020_panel --pad {params.pad}"
-        " --manifest {output.manifest}"
-
-
 rule pan_origimed_2020_coverage:
     input:
-        f"{OUT}/resources/panels/pan_origimed_2020_panel.hg38.bed.gz",
+        bed=f"{PAN_ORIGIMED_2020_DATA_DIR}/pan_origimed_2020_panel.hg38.bed.gz",
+        manifest=f"{PAN_ORIGIMED_2020_DATA_DIR}/coverage_panel_manifest.json",
     output:
         f"{OUT}/pan_origimed_2020/coverage.bed",
-    shell:
-        "gunzip -c {input} > {output}"
+    params:
+        pad=COVERAGE_PAD_BP,
+    run:
+        materialize_staged_coverage(input.bed, input.manifest, output[0], params.pad)
 
 
 rule pan_origimed_2020_prep_stats:

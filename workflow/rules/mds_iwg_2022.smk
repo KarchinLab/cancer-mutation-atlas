@@ -1,18 +1,5 @@
 # Study 8: mds_iwg_2022 (cBioPortal, tumour-only IWG-PM targeted panel)
 
-rule mds_iwg_2022_download:
-    """Fetch mutation data plus the two reviewed OncoTree input attributes."""
-    group: "mds_iwg_2022"
-    output:
-        mutations=f"{MDS_IWG_2022_DATA_DIR}/data_mutations.txt",
-        clinical=f"{MDS_IWG_2022_DATA_DIR}/data_clinical_sample.txt",
-        manifest=f"{MDS_IWG_2022_DATA_DIR}/download_manifest.json",
-    shell:
-        "uv run {SCRIPTS}/cbioportal_download.py mds_iwg_2022 {MDS_IWG_2022_DATA_DIR}"
-        " --clinical-attribute WHO_2016 --clinical-attribute MDS_TYPE"
-        " --manifest {output.manifest}"
-
-
 rule mds_iwg_2022_samples:
     """Map reviewed WHO 2016/MDS type pairs onto OncoTree codes.
 
@@ -132,31 +119,16 @@ rule mds_iwg_2022_validate_refs:
         " --output {output.tsv} --stats {output.stats} --study mds_iwg_2022"
 
 
-rule mds_iwg_2022_coverage_panel:
-    """Build padded genes-only coverage; no MAF call uses non-gene assay tiles."""
-    group: "mds_iwg_2022"
-    input:
-        liftover=ancient(LIFTOVER_BIN),
-        chain=ancient(LIFTOVER_CHAIN),
-    output:
-        bed_gz=f"{OUT}/resources/panels/mds_iwg_pm.genes_only.hg38.bed.gz",
-        manifest=f"{OUT}/mds_iwg_2022/coverage_panel_manifest.json",
-    params:
-        pad=COVERAGE_PAD_BP,
-    shell:
-        "uv run {SCRIPTS}/fetch_cbioportal_panel_beds.py {OUT}/resources/panels"
-        " --only mds_iwg_pm.genes_only --pad {params.pad}"
-        " --liftover {input.liftover} --chain {input.chain}"
-        " --manifest {output.manifest}"
-
-
 rule mds_iwg_2022_coverage:
     input:
-        f"{OUT}/resources/panels/mds_iwg_pm.genes_only.hg38.bed.gz",
+        bed=f"{MDS_IWG_2022_DATA_DIR}/mds_iwg_pm.genes_only.hg38.bed.gz",
+        manifest=f"{MDS_IWG_2022_DATA_DIR}/coverage_panel_manifest.json",
     output:
         f"{OUT}/mds_iwg_2022/coverage.bed",
-    shell:
-        "gunzip -c {input} > {output}"
+    params:
+        pad=COVERAGE_PAD_BP,
+    run:
+        materialize_staged_coverage(input.bed, input.manifest, output[0], params.pad)
 
 
 rule mds_iwg_2022_prep_stats:

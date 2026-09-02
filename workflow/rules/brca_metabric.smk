@@ -1,24 +1,5 @@
 # brca_metabric: cBioPortal METABRIC 173-gene targeted breast cohort
 
-rule brca_metabric_download:
-    """Download the 2,433 mutation-profiled cases and verify METABRIC_173.
-
-    cBioPortal registers 2,509 cases, but 76 have no gene-panel assignment.
-    Requiring the authoritative assignment explicitly excludes those cases from
-    both mutations and clinical samples rather than silently giving them the
-    reconstructed panel denominator.
-    """
-    group: "brca_metabric"
-    output:
-        mutations=f"{BRCA_METABRIC_DATA_DIR}/data_mutations.txt",
-        clinical=f"{BRCA_METABRIC_DATA_DIR}/data_clinical_sample.txt",
-        manifest=f"{BRCA_METABRIC_DATA_DIR}/download_manifest.json",
-    shell:
-        "uv run {SCRIPTS}/cbioportal_download.py brca_metabric {BRCA_METABRIC_DATA_DIR}"
-        " --sample-list-category all_cases_with_mutation_data"
-        " --require-gene-panel METABRIC_173 --manifest {output.manifest}"
-
-
 rule brca_metabric_samples:
     """Pass through sample-level OncoTree and source patient identifiers."""
     group: "brca_metabric"
@@ -126,26 +107,16 @@ rule brca_metabric_validate_refs:
         " --output {output.tsv} --stats {output.stats} --study brca_metabric"
 
 
-rule brca_metabric_coverage_panel:
-    """Rebuild METABRIC_173 CDS coverage natively in hg38 at shared padding."""
-    group: "brca_metabric"
-    output:
-        bed_gz=f"{OUT}/resources/panels/METABRIC_173.hg38.bed.gz",
-        manifest=f"{OUT}/brca_metabric/coverage_panel_manifest.json",
-    params:
-        pad=COVERAGE_PAD_BP,
-    shell:
-        "uv run {SCRIPTS}/panel_to_hg38_bed.py {OUT}/resources/panels"
-        " --only METABRIC_173 --pad {params.pad} --manifest {output.manifest}"
-
-
 rule brca_metabric_coverage:
     input:
-        f"{OUT}/resources/panels/METABRIC_173.hg38.bed.gz",
+        bed=f"{BRCA_METABRIC_DATA_DIR}/METABRIC_173.hg38.bed.gz",
+        manifest=f"{BRCA_METABRIC_DATA_DIR}/coverage_panel_manifest.json",
     output:
         f"{OUT}/brca_metabric/coverage.bed",
-    shell:
-        "gunzip -c {input} > {output}"
+    params:
+        pad=COVERAGE_PAD_BP,
+    run:
+        materialize_staged_coverage(input.bed, input.manifest, output[0], params.pad)
 
 
 rule brca_metabric_prep_stats:
