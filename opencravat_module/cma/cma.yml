@@ -1,0 +1,24 @@
+title: Cancer Mutation Atlas
+version: 0.1.0
+type: annotator
+level: variant
+input_format: crv
+description: Patient-level somatic mutation prevalence by OncoTree cancer type.
+depth: 1
+nodes: []
+direct: []
+output_columns:
+  - name: oncotree_codes
+    title: OncoTree codes
+    type: string
+    desc: Comma-separated OncoTree codes with a nonzero variant count.
+  - name: variant_counts
+    title: Variant counts
+    type: string
+    desc: Comma-separated variant counts aligned with oncotree_codes.
+  - name: covered_patient_counts
+    title: Covered patient counts
+    type: string
+    desc: Comma-separated coverage denominators aligned with oncotree_codes.
+developer:
+  name: Vaske Genomics
