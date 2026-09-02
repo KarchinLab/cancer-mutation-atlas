@@ -3,11 +3,12 @@
 Reports direct or dynamically rolled-up patient-level somatic mutation counts
 and position-specific coverage denominators by OncoTree code.
 
-Output uses three aligned comma-separated columns: `oncotree_codes`,
-`variant_counts`, and `covered_patient_counts`. Only nodes with a nonzero variant
-count are emitted, avoiding hundreds of zero-numerator tissue entries. For
-example, codes `SKIN,UTERUS` with counts `1,1` and covered counts `260,241`
-represent frequencies of 1/260 and 1/241.
+Output follows the COSMIC-style fields `variant_count`, `variant_count_tissue`,
+and `match`. The tissue field is a JSON table of OncoTree code, carrier occurrence
+count, and tested-patient denominator; zero-numerator nodes are omitted.
+
+Matching prefers the same biological allele (including repeat-shifted indels),
+then the primary mapper's gene/protein change, then overlapping genomic location.
 
 The default query is `depth=1`: all tissue nodes (`BREAST`, `BOWEL`, `BONE`,
 and so on) are returned separately. The root depth of `TISSUE` is `0`.

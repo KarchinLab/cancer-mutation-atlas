@@ -8,17 +8,27 @@ depth: 1
 nodes: []
 direct: []
 output_columns:
-  - name: oncotree_codes
-    title: OncoTree codes
+  - name: variant_count
+    title: Variant count
+    type: int
+    hidden: false
+    desc: Total carrier occurrences across all matched atlas alleles.
+  - name: variant_count_tissue
+    title: Variant count by tissue
     type: string
-    desc: Comma-separated OncoTree codes with a nonzero variant count.
-  - name: variant_counts
-    title: Variant counts
+    hidden: false
+    filterable: false
+    table: true
+    desc: OncoTree code, variant count, and tested-patient denominator.
+    table_headers:
+      - {name: oncotree_code, title: OncoTree code, type: string}
+      - {name: variant_count, title: Variant count, type: int}
+      - {name: tested_patients, title: Tested patients, type: int}
+  - name: match
+    title: Match
     type: string
-    desc: Comma-separated variant counts aligned with oncotree_codes.
-  - name: covered_patient_counts
-    title: Covered patient counts
-    type: string
-    desc: Comma-separated coverage denominators aligned with oncotree_codes.
+    hidden: false
+    category: single
+    categories: [Exact Match, Protein Change, Genomic Location]
 developer:
   name: Vaske Genomics

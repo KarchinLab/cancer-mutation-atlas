@@ -108,7 +108,13 @@ def _cmd_collate(args: argparse.Namespace) -> None:
 def _cmd_build_opencravat_db(args: argparse.Namespace) -> None:
     from cancer_mutation_atlas.opencravat import build_database
 
-    n_rows = build_database(args.output, args.parquet_oncotree, args.coverage_database)
+    n_rows = build_database(
+        args.output,
+        args.parquet_oncotree,
+        args.coverage_database,
+        args.oc_annotations,
+        args.reference_fasta,
+    )
     logger.info("Wrote %d direct variant-count rows to %s", n_rows, args.output)
 
 
@@ -385,6 +391,20 @@ def main(argv: list[str] | None = None) -> None:
         required=True,
         dest="parquet_oncotree",
         help="Filtered aggregate OncoTree parquet containing direct variant counts.",
+    )
+    p_ocdb.add_argument(
+        "--oc-annotations",
+        type=Path,
+        required=True,
+        dest="oc_annotations",
+        help="OpenCRAVAT result SQLite containing primary mapper gene/protein annotations.",
+    )
+    p_ocdb.add_argument(
+        "--reference-fasta",
+        type=Path,
+        required=True,
+        dest="reference_fasta",
+        help="Indexed hg38 FASTA used to enumerate repeat-shift-equivalent indels.",
     )
     p_ocdb.add_argument(
         "--coverage-database",
