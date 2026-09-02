@@ -78,6 +78,7 @@ CREATE INDEX allele_protein ON allele(hugo,protein_change);
 CREATE TABLE exact_alias(chromosome TEXT NOT NULL,position INTEGER NOT NULL,ref TEXT NOT NULL,alt TEXT NOT NULL,allele_id INTEGER NOT NULL,PRIMARY KEY(chromosome,position,ref,alt,allele_id)) WITHOUT ROWID;
 CREATE INDEX exact_alias_lookup ON exact_alias(chromosome,position,ref,alt);
 CREATE TABLE variant_count(allele_id INTEGER NOT NULL,oncotree_code TEXT NOT NULL,count INTEGER NOT NULL CHECK(count>0),PRIMARY KEY(allele_id,oncotree_code)) WITHOUT ROWID;
+CREATE TABLE gene(gene TEXT NOT NULL,oncotree_code TEXT NOT NULL,count INTEGER NOT NULL CHECK(count>0),PRIMARY KEY(gene,oncotree_code)) WITHOUT ROWID;
 CREATE TABLE coverage_counts(counts_id INTEGER NOT NULL PRIMARY KEY,direct_counts TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE coverage(chromosome TEXT NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,counts_id INTEGER NOT NULL,PRIMARY KEY(chromosome,start),CHECK(start>=0 AND end>start)) WITHOUT ROWID;""")
 
@@ -211,6 +212,7 @@ def build_database(
             key = (chrom, *_opencravat_variant_key(pos, ref, alt))
             grouped[key][code] += count
             originals.setdefault(key, (chrom, pos, ref, alt))
+        gene_counts: dict[tuple[str, str], int] = defaultdict(int)
         for aid, ((chrom, pos, ref, alt), counts) in enumerate(grouped.items(), 1):
             gene, protein = annotations.get(originals[(chrom, pos, ref, alt)], (None, None))
             start, end = (pos - 1, pos) if ref == "-" else (pos, pos + len(ref) - 1)
@@ -225,6 +227,13 @@ def build_database(
             c.executemany(
                 "INSERT INTO variant_count VALUES (?,?,?)", ((aid, k, v) for k, v in counts.items())
             )
+            if gene:
+                for code, count in counts.items():
+                    gene_counts[(gene, code)] += count
+        c.executemany(
+            "INSERT INTO gene VALUES (?,?,?)",
+            ((gene, code, count) for (gene, code), count in gene_counts.items()),
+        )
         if fasta is not None:
             fasta.close()
         out = c.execute("SELECT count(*) FROM variant_count").fetchone()[0]

@@ -233,7 +233,7 @@ All outputs are written to `prepared/` (configurable via `config.yaml`).
 | `atlas.tsv` | Germline-filtered atlas: one row per variant with per-oncotree and per-study counts |
 | `atlas.oncotree.parquet` / `atlas.study.parquet` | Germline-filtered: one row per variant × OncoTree type (or study) with frequency |
 | `atlas.per_patient.parquet` | Germline-filtered: one row per variant x patient unit with depth and VAF (nullable) |
-| `cma.sqlite` | OpenCRAVAT reference database with direct numerators and position-specific aggregate coverage |
+| `cma.sqlite` | OpenCRAVAT reference database with direct variant/gene numerators and position-specific aggregate coverage |
 | `atlas.germline_unfiltered.tsv` + matching `.{oncotree,study,per_patient}.parquet` | Pre-germline-filter equivalents (all somatic calls before germline removal) |
 | `patient_coverage.json` | Per-patient-unit coverage metadata (panel, assayed bp) used for post-filter TMB |
 | `stats.json` | Collation statistics (source for QC report) |
@@ -257,6 +257,8 @@ materialized in the database. Root depth is 0 (`TISSUE`), tissue depth is 1,
 and depth -1 preserves direct codes. The portable module skeleton is under
 `opencravat_module/cma/`; copy `cma.sqlite` and the matching `oncotree.json`
 snapshot into its `data/` directory in the OpenCRAVAT modules repository.
+The companion module skeleton under `opencravat_module/cma_gene/` uses the same
+database and reports gene-level mutation occurrences by direct OncoTree code.
 Dynamic-query throughput can be measured reproducibly with:
 
 ```bash

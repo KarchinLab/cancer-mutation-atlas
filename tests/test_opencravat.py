@@ -136,6 +136,22 @@ def _database_with_competing_match_strategies(tmp_path: Path) -> tuple[Path, Onc
     return path, tree
 
 
+def _write_oc_database(path: Path) -> None:
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute(
+            'CREATE TABLE variant ("original_input__chrom", "original_input__pos", '
+            '"original_input__ref_base", "original_input__alt_base", "base__hugo")'
+        )
+        conn.executemany(
+            "INSERT INTO variant VALUES (?, ?, ?, ?, ?)",
+            [
+                ("chr1", 6, "A", "G", "GENE1"),
+                ("chr1", 7, "C", "T", "GENE1"),
+            ],
+        )
+        conn.commit()
+
+
 def test_coverage_dictionary_encodes_partitioned_count_mappings(tmp_path: Path) -> None:
     path = tmp_path / "coverage.sqlite"
     assert write_coverage_database(path, _coverage_index()) == 3
@@ -156,6 +172,51 @@ def test_coverage_dictionary_encodes_partitioned_count_mappings(tmp_path: Path) 
         (1, '{"BRCANOS":1,"IDC":1}'),
         (2, '{"BRCANOS":1,"IDC":1,"LUAD":1}'),
     ]
+
+
+def test_build_database_aggregates_gene_counts_by_oncotree_code(tmp_path: Path) -> None:
+    coverage_path = tmp_path / "coverage.sqlite"
+    write_coverage_database(coverage_path, _coverage_index())
+    parquet_path = tmp_path / "atlas.oncotree.parquet"
+    write_parquet_oncotree(
+        parquet_path,
+        [
+            OutputRow(
+                contig="chr1",
+                start=6,
+                ref="A",
+                alt="G",
+                oncotree_types=["IDC", "LUAD"],
+                oncotree_variant_counts=[2, 1],
+                oncotree_patient_counts=[2, 1],
+                studies=["study"],
+                study_variant_counts=[3],
+                study_patient_counts=[3],
+            ),
+            OutputRow(
+                contig="chr1",
+                start=7,
+                ref="C",
+                alt="T",
+                oncotree_types=["IDC"],
+                oncotree_variant_counts=[4],
+                oncotree_patient_counts=[4],
+                studies=["study"],
+                study_variant_counts=[4],
+                study_patient_counts=[4],
+            ),
+        ],
+    )
+    oc_path = tmp_path / "oc.sqlite"
+    _write_oc_database(oc_path)
+    output_path = tmp_path / "cma.sqlite"
+
+    build_database(output_path, parquet_path, coverage_path, oc_path)
+
+    with closing(sqlite3.connect(output_path)) as conn:
+        assert conn.execute(
+            "SELECT gene, oncotree_code, count FROM gene ORDER BY oncotree_code"
+        ).fetchall() == [("GENE1", "IDC", 6), ("GENE1", "LUAD", 1)]
 
 
 def test_opencravat_variant_key_matches_indel_canonicalization() -> None:

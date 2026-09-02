@@ -1,0 +1,30 @@
+title: Cancer Mutation Atlas Gene
+version: 0.1.0
+type: annotator
+level: gene
+input_format: crg
+description: Patient-level somatic mutation occurrences by gene and OncoTree cancer type.
+output_columns:
+  - name: occurrences
+    title: Occurrences
+    type: int
+    width: 95
+    desc: Sum of patient-level variant occurrences in the gene.
+  - name: gene_count
+    title: Cancer type count
+    type: string
+    width: 120
+    filterable: false
+    hidden: true
+    table: true
+    table_headers:
+      - name: oncotree_code
+        title: OncoTree code
+        type: string
+      - name: occurrences
+        title: Occurrences
+        type: int
+developer:
+  name: Vaske Genomics
+tags:
+  - cancer
