@@ -244,6 +244,8 @@ All outputs are written to `prepared/` (configurable via `config.yaml`).
 
 `cma.sqlite` contains no patient identifiers. `variant` stores direct numerator
 rows keyed by hg38 chromosome, 1-based position, ref, alt, and OncoTree code.
+Indels use OpenCRAVAT's canonical form (common suffix then prefix trimmed, empty
+alleles written as `-`) so converter-normalized input matches the database key.
 `coverage` partitions each chromosome into non-overlapping intervals and stores
 an integer reference to `coverage_counts`, which holds each unique compact JSON
 mapping of direct OncoTree denominators once. A lookup finds the only possible

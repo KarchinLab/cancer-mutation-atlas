@@ -11,6 +11,7 @@ from cancer_mutation_atlas.oncotree import OncoTree
 from cancer_mutation_atlas.opencravat import (
     AtlasDatabase,
     OncoTreeQuery,
+    _opencravat_variant_key,
     build_database,
     write_coverage_database,
 )
@@ -98,6 +99,12 @@ def test_coverage_dictionary_encodes_partitioned_count_mappings(tmp_path: Path) 
         (1, '{"BRCANOS":1,"IDC":1}'),
         (2, '{"BRCANOS":1,"IDC":1,"LUAD":1}'),
     ]
+
+
+def test_opencravat_variant_key_matches_indel_canonicalization() -> None:
+    assert _opencravat_variant_key(69_407, "TGATC", "T") == (69_408, "GATC", "-")
+    assert _opencravat_variant_key(100, "A", "ATG") == (101, "-", "TG")
+    assert _opencravat_variant_key(100, "GAT", "GCT") == (101, "A", "C")
 
 
 def test_annotation_rolls_up_dynamically_and_keeps_direct_counts(tmp_path: Path) -> None:

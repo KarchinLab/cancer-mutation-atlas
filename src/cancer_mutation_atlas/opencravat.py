@@ -19,6 +19,22 @@ from cancer_mutation_atlas.oncotree import OncoTree
 _SCHEMA_VERSION = 5
 
 
+def _opencravat_variant_key(position: int, ref: str, alt: str) -> tuple[int, str, str]:
+    """Match OpenCRAVAT's suffix-then-prefix allele canonicalization."""
+    ref = ref.upper()
+    alt = alt.upper()
+
+    while ref and alt and ref[-1] == alt[-1]:
+        ref = ref[:-1]
+        alt = alt[:-1]
+    while ref and alt and ref[0] == alt[0]:
+        ref = ref[1:]
+        alt = alt[1:]
+        position += 1
+
+    return position, ref or "-", alt or "-"
+
+
 def _create_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(f"""
         PRAGMA user_version = {_SCHEMA_VERSION};
@@ -121,9 +137,17 @@ def build_database(path: Path, parquet_oncotree: Path, coverage_database: Path) 
             columns=["contig", "start", "ref", "alt", "oncotree_type", "variant_count"],
         )
         rows = zip(*(table.column(name).to_pylist() for name in table.column_names))
+
+        def opencravat_rows() -> Iterator[tuple[str, int, str, str, str, int]]:
+            for chromosome, position, ref, alt, oncotree_code, count in rows:
+                if count <= 0:
+                    continue
+                position, ref, alt = _opencravat_variant_key(position, ref, alt)
+                yield chromosome, position, ref, alt, oncotree_code, count
+
         conn.executemany(
             "INSERT INTO variant VALUES (?, ?, ?, ?, ?, ?)",
-            (row for row in rows if row[-1] > 0),
+            opencravat_rows(),
         )
         variant_rows = conn.execute("SELECT count(*) FROM variant").fetchone()[0]
         conn.execute("ANALYZE")
