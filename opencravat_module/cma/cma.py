@@ -192,13 +192,19 @@ class CravatAnnotator(BaseAnnotator):
             (c, variants.get(c, 0), coverage.get(c, 0))
             for c in sorted(self.direct_nodes - existing)
         )
+        direct_map = {
+            code: [variants.get(code, 0), coverage.get(code, 0)]
+            for code in sorted(set(variants) | set(coverage))
+        }
         rows = [r for r in rows if r[1] > 0]
         rows.sort(key=lambda r: (-r[1], r[0]))
         return {
             "variant_count": sum(variants.values()),
             "variant_count_tissue": [list(r) for r in rows],
             "match": match,
+            "direct_counts": json.dumps(direct_map, separators=(",", ":")) if direct_map else None,
         }
+
 
 
 if __name__ == "__main__":

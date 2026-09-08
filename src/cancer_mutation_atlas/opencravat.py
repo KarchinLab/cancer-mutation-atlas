@@ -323,7 +323,7 @@ class AnnotationResult:
 
 
 class AtlasDatabase:
-    def __init__(self, path: Path, oncotree: OncoTree) -> None:
+    def __init__(self, path: Path, oncotree: OncoTree | None = None) -> None:
         self._conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         version = self._conn.execute("PRAGMA user_version").fetchone()[0]
         if version != _SCHEMA_VERSION:
@@ -394,6 +394,26 @@ class AtlasDatabase:
             else {str(k): int(v) for k, v in json.loads(row[1]).items()}
         )
 
+    def direct_counts(
+        self, chromosome: str, position: int, ref: str, alt: str
+    ) -> dict[str, tuple[int, int]]:
+        """Return direct (variant_count, coverage_count) per OncoTree code."""
+        matched = self._match(chromosome, position, ref, alt, None, None)
+        variants: dict[str, int] = {}
+        if matched is not None:
+            _match_type, ids = matched
+            marks = ",".join("?" for _ in ids)
+            variants = dict(
+                self._conn.execute(
+                    f"SELECT oncotree_code,sum(count) FROM variant_count "
+                    f"WHERE allele_id IN ({marks}) GROUP BY oncotree_code",
+                    ids,
+                )
+            )
+        coverage = self._coverage(chromosome, position)
+        codes = sorted(set(variants) | set(coverage))
+        return {code: (variants.get(code, 0), coverage.get(code, 0)) for code in codes}
+
     def annotate(
         self,
         chromosome: str,
@@ -427,28 +447,44 @@ class AtlasDatabase:
                     "direct",
                 )
             else:
+                if self._oncotree is None:
+                    raise ValueError("An OncoTree is required for roll-up queries")
+                oncotree = self._oncotree
                 rv, rc = defaultdict(int), defaultdict(int)
                 for code, n in variants.items():
-                    rv[self._oncotree.ancestor_at_depth(code, query.depth)] += n
+                    rv[oncotree.ancestor_at_depth(code, query.depth)] += n
                 for code, n in coverage.items():
-                    rc[self._oncotree.ancestor_at_depth(code, query.depth)] += n
+                    rc[oncotree.ancestor_at_depth(code, query.depth)] += n
                 targets = sorted(
-                    set(self._oncotree.codes_at_depth(query.depth)) | set(rv) | set(rc)
+                    set(oncotree.codes_at_depth(query.depth)) | set(rv) | set(rc)
                 )
                 aggregation = "rolled"
             output.extend(
                 AnnotationCount(x, aggregation, rv.get(x, 0), rc.get(x, 0)) for x in targets
             )
-        for node in sorted(query.nodes):
-            output.append(
-                AnnotationCount(
-                    node,
-                    "rolled",
-                    sum(n for c, n in variants.items() if self._oncotree.is_descendant(c, node)),
-                    sum(n for c, n in coverage.items() if self._oncotree.is_descendant(c, node)),
+        if query.nodes:
+            if self._oncotree is None:
+                raise ValueError("An OncoTree is required for roll-up queries")
+            oncotree = self._oncotree
+            for node in sorted(query.nodes):
+                output.append(
+                    AnnotationCount(
+                        node,
+                        "rolled",
+                        sum(
+                            count
+                            for code, count in variants.items()
+                            if oncotree.is_descendant(code, node)
+                        ),
+                        sum(
+                            count
+                            for code, count in coverage.items()
+                            if oncotree.is_descendant(code, node)
+                        ),
+                    )
                 )
-            )
-        existing = {x.oncotree_code for x in output}
+
+        existing = {result.oncotree_code for result in output}
         output.extend(
             AnnotationCount(x, "direct", variants.get(x, 0), coverage.get(x, 0))
             for x in sorted(query.direct - existing)

@@ -402,3 +402,14 @@ def test_maximum_depth_preserves_shallower_direct_diagnosis(tmp_path: Path) -> N
     assert results is not None
     indexed = {result.oncotree_code: result for result in results}
     assert indexed["BREAST"].variant_count == 4
+
+
+def test_direct_counts_returns_variant_and_coverage(tmp_path: Path) -> None:
+    path, _tree = _database(tmp_path)
+    with AtlasDatabase(path) as database:
+        counts = database.direct_counts("chr1", 6, "A", "G")
+    assert counts == {
+        "BRCANOS": (1, 1),
+        "IDC": (2, 1),
+        "LUAD": (1, 1),
+    }

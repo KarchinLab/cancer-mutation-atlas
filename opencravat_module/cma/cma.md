@@ -6,6 +6,8 @@ and position-specific coverage denominators by OncoTree code.
 Output follows the COSMIC-style fields `variant_count`, `variant_count_tissue`,
 and `match`. The tissue field is a JSON table of OncoTree code, carrier occurrence
 count, and tested-patient denominator; zero-numerator nodes are omitted.
+The hidden `direct_counts` field supplies the CMA WebViewer widget with every
+direct OncoTree count, including covered nodes with no carriers.
 
 Matching prefers the same biological allele (including repeat-shifted indels),
 then the primary mapper's gene/protein change among nearby alleles, then overlapping
