@@ -86,23 +86,16 @@ def _database_with_interval_variants(tmp_path: Path) -> tuple[Path, OncoTree]:
     path, tree = _database(tmp_path)
     alleles = [
         # Deletion occupies all three reference bases, 100 through 102.
-        (2, "chr2", 100, "ACG", "-", 100, 102, None, None, 5),
+        (2, "chr2", 100, "ACG", "-", 0, None, None, 5),
         # Insertion at OC position 200 sits between bases 199 and 200.
-        (3, "chr2", 200, "-", "TT", 199, 200, None, None, 7),
+        (3, "chr2", 200, "-", "TT", 0, None, None, 7),
         # Replacement occupies its two-base reference span, 300 through 301.
-        (4, "chr2", 300, "GT", "AC", 300, 301, None, None, 11),
+        (4, "chr2", 300, "GT", "AC", 0, None, None, 11),
     ]
     with closing(sqlite3.connect(path)) as conn:
         conn.executemany(
-            "INSERT INTO allele VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO allele VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (allele[:-1] for allele in alleles),
-        )
-        conn.executemany(
-            "INSERT INTO exact_alias VALUES (?, ?, ?, ?, ?)",
-            (
-                (chrom, position, ref, alt, allele_id)
-                for allele_id, chrom, position, ref, alt, *_ in alleles
-            ),
         )
         conn.executemany(
             "INSERT INTO variant_count VALUES (?, ?, ?)",
@@ -115,22 +108,19 @@ def _database_with_interval_variants(tmp_path: Path) -> tuple[Path, OncoTree]:
 def _database_with_competing_match_strategies(tmp_path: Path) -> tuple[Path, OncoTree]:
     path, tree = _database(tmp_path)
     with closing(sqlite3.connect(path)) as conn:
-        # These two distinct genomic alleles share the mapper identity and must
-        # both contribute when protein matching wins.
+        # Nearby alleles sharing the primary-transcript protein identity both
+        # contribute when protein matching wins; distant alleles do not.
         conn.executemany(
-            "INSERT INTO allele VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO allele VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [
-                (2, "chr2", 100, "C", "T", 100, 100, "BRAF", "V600E"),
-                (3, "chr3", 300, "G", "A", 300, 300, "BRAF", "V600E"),
+                (2, "chr1", 7, "C", "T", 0, "BRAF", "V600E"),
+                (3, "chr1", 8, "G", "A", 0, "BRAF", "V600E"),
+                (4, "chr1", 100, "T", "C", 0, "BRAF", "V600E"),
             ],
         )
         conn.executemany(
-            "INSERT INTO exact_alias VALUES (?, ?, ?, ?, ?)",
-            [("chr2", 100, "C", "T", 2), ("chr3", 300, "G", "A", 3)],
-        )
-        conn.executemany(
             "INSERT INTO variant_count VALUES (?, ?, ?)",
-            [(2, "IDC", 7), (3, "IDC", 11)],
+            [(2, "IDC", 7), (3, "IDC", 11), (4, "IDC", 100)],
         )
         conn.commit()
     return path, tree
@@ -271,11 +261,28 @@ def test_protein_match_label_sums_alleles_and_precedes_genomic_location(tmp_path
     path, tree = _database_with_competing_match_strategies(tmp_path)
     with AtlasDatabase(path, tree) as database:
         # chr1:6 overlaps the four-count atlas SNV, but the mapper identity
-        # selects the two BRAF alleles on other chromosomes first.
+        # selects the two nearby BRAF alleles first, excluding the distant one.
         result = database.annotate("chr1", 6, "C", "T", gene="BRAF", protein_change="V600E")
     assert result is not None
     assert result.match == "Protein Change"
     assert result.variant_count == 18
+
+
+def test_repeat_shifted_indel_is_an_exact_match(tmp_path: Path) -> None:
+    path, tree = _database(tmp_path)
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute(
+            "INSERT INTO allele VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (2, "chr1", 5, "-", "AT", 4, None, None),
+        )
+        conn.execute("INSERT INTO variant_count VALUES (?, ?, ?)", (2, "IDC", 9))
+        conn.execute("UPDATE metadata SET value=4 WHERE key='max_search_distance'")
+        conn.commit()
+    with AtlasDatabase(path, tree) as database:
+        result = database.annotate("chr1", 6, "-", "TA", OncoTreeQuery(depth=-1))
+    assert result is not None
+    assert result.match == "Exact Match"
+    assert result.variant_count == 9
 
 
 def test_genomic_location_match_label_when_stronger_matches_are_absent(tmp_path: Path) -> None:

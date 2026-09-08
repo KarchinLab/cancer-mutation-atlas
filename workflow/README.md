@@ -242,10 +242,11 @@ All outputs are written to `prepared/` (configurable via `config.yaml`).
 
 ### OpenCRAVAT database
 
-`cma.sqlite` contains no patient identifiers. `variant` stores direct numerator
-rows keyed by hg38 chromosome, 1-based position, ref, alt, and OncoTree code.
-Indels use OpenCRAVAT's canonical form (common suffix then prefix trimmed, empty
-alleles written as `-`) so converter-normalized input matches the database key.
+`cma.sqlite` contains no patient identifiers. `allele` stores each hg38 allele
+once with its maximum right shift and primary-transcript protein consequence;
+`variant_count` stores direct numerator rows by allele and OncoTree code. Indels
+use OpenCRAVAT's canonical form (common suffix then prefix trimmed, empty alleles
+written as `-`) so converter-normalized input matches the database key.
 `coverage` partitions each chromosome into non-overlapping intervals and stores
 an integer reference to `coverage_counts`, which holds each unique compact JSON
 mapping of direct OncoTree denominators once. A lookup finds the only possible
@@ -261,6 +262,10 @@ The companion module skeleton under `opencravat_module/cma_gene/` uses the same
 database and reports positive cases and integer counts of cases tested by direct
 OncoTree code. Cases tested is the maximum case count at any mapped atlas locus
 in the gene, so hotspot-only panels count as tested.
+The variant annotator consumes OpenCRAVAT's mapped `crx` records. Protein matching
+uses the mapper's selected primary-transcript gene and protein change and is limited
+to the local allele-search window; alternate transcripts and whole-gene searches
+are intentionally excluded.
 Dynamic-query throughput can be measured reproducibly with:
 
 ```bash

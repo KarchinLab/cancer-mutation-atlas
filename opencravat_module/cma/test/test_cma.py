@@ -34,11 +34,8 @@ def _annotator(tmp_path: Path) -> Iterator[Any]:
         conn.executescript("""
             CREATE TABLE allele (
                 allele_id INTEGER PRIMARY KEY, chromosome TEXT, position INTEGER,
-                ref TEXT, alt TEXT, interval_start INTEGER, interval_end INTEGER,
+                ref TEXT, alt TEXT, max_right_shift INTEGER,
                 hugo TEXT, protein_change TEXT
-            );
-            CREATE TABLE exact_alias (
-                chromosome TEXT, position INTEGER, ref TEXT, alt TEXT, allele_id INTEGER
             );
             CREATE TABLE variant_count (
                 allele_id INTEGER, oncotree_code TEXT, count INTEGER
@@ -49,23 +46,16 @@ def _annotator(tmp_path: Path) -> Iterator[Any]:
             );
         """)
         alleles = [
-            (1, "chr1", 10, "A", "G", 10, 10, None, None, 3),
-            (2, "chr2", 20, "C", "T", 20, 20, "BRAF", "V600E", 5),
-            (3, "chr3", 30, "G", "A", 30, 30, "BRAF", "V600E", 7),
-            (4, "chr4", 100, "ACG", "-", 100, 102, None, None, 11),
-            (5, "chr4", 200, "-", "TT", 199, 200, None, None, 13),
-            (6, "chr4", 300, "GT", "AC", 300, 301, None, None, 17),
+            (1, "chr1", 10, "A", "G", 0, None, None, 3),
+            (2, "chr1", 11, "C", "T", 0, "BRAF", "V600E", 5),
+            (3, "chr1", 12, "G", "A", 0, "BRAF", "V600E", 7),
+            (4, "chr4", 100, "ACG", "-", 0, None, None, 11),
+            (5, "chr4", 200, "-", "TT", 0, None, None, 13),
+            (6, "chr4", 300, "GT", "AC", 0, None, None, 17),
         ]
         conn.executemany(
-            "INSERT INTO allele VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO allele VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (allele[:-1] for allele in alleles),
-        )
-        conn.executemany(
-            "INSERT INTO exact_alias VALUES (?, ?, ?, ?, ?)",
-            (
-                (chrom, position, ref, alt, allele_id)
-                for allele_id, chrom, position, ref, alt, *_ in alleles
-            ),
         )
         conn.executemany(
             "INSERT INTO variant_count VALUES (?, ?, ?)",
@@ -84,6 +74,7 @@ def _annotator(tmp_path: Path) -> Iterator[Any]:
         "IDC": ("BREAST", 2),
     }
     annotator.depth = -1
+    annotator.max_search_distance = 3
     annotator.requested_nodes = set()
     annotator.direct_nodes = set()
     try:

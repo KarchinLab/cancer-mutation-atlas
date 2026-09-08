@@ -19,9 +19,7 @@ class CravatAnnotator(BaseAnnotator):
         return {
             "positive_cases": sum(int(count) for _code, count, _tested in rows),
             "cases_tested": sum(int(tested) for _code, _count, tested in rows),
-            "gene_count": [
-                [code, int(count), int(tested)] for code, count, tested in rows
-            ],
+            "gene_count": [[code, int(count), int(tested)] for code, count, tested in rows],
         }
 
 
