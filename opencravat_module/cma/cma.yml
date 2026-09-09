@@ -2,7 +2,7 @@ title: Cancer Mutation Atlas
 version: 0.1.0
 type: annotator
 level: variant
-input_format: crv
+input_format: crx
 description: Patient-level somatic mutation prevalence by OncoTree cancer type.
 depth: 1
 nodes: []

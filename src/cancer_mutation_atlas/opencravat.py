@@ -19,7 +19,7 @@ import pyarrow.parquet as pq
 from cancer_mutation_atlas.model import CoverageIndex
 from cancer_mutation_atlas.oncotree import OncoTree
 
-_SCHEMA_VERSION = 6
+_SCHEMA_VERSION = 8
 
 
 def _opencravat_variant_key(position: int, ref: str, alt: str) -> tuple[int, str, str]:
@@ -72,12 +72,11 @@ def normalize_protein_change(value: str | None) -> str | None:
 
 def _create_schema(c: sqlite3.Connection) -> None:
     c.executescript(f"""PRAGMA user_version={_SCHEMA_VERSION};
-CREATE TABLE allele(allele_id INTEGER PRIMARY KEY,chromosome TEXT NOT NULL,position INTEGER NOT NULL,ref TEXT NOT NULL,alt TEXT NOT NULL,interval_start INTEGER NOT NULL,interval_end INTEGER NOT NULL,hugo TEXT,protein_change TEXT);
-CREATE INDEX allele_interval ON allele(chromosome,interval_start,interval_end);
-CREATE INDEX allele_protein ON allele(hugo,protein_change);
-CREATE TABLE exact_alias(chromosome TEXT NOT NULL,position INTEGER NOT NULL,ref TEXT NOT NULL,alt TEXT NOT NULL,allele_id INTEGER NOT NULL,PRIMARY KEY(chromosome,position,ref,alt,allele_id)) WITHOUT ROWID;
-CREATE INDEX exact_alias_lookup ON exact_alias(chromosome,position,ref,alt);
+CREATE TABLE allele(allele_id INTEGER PRIMARY KEY,chromosome TEXT NOT NULL,position INTEGER NOT NULL,ref TEXT NOT NULL,alt TEXT NOT NULL,max_right_shift INTEGER NOT NULL CHECK(max_right_shift>=0),hugo TEXT,protein_change TEXT);
+CREATE INDEX allele_position ON allele(chromosome,position);
 CREATE TABLE variant_count(allele_id INTEGER NOT NULL,oncotree_code TEXT NOT NULL,count INTEGER NOT NULL CHECK(count>0),PRIMARY KEY(allele_id,oncotree_code)) WITHOUT ROWID;
+CREATE TABLE gene(gene TEXT NOT NULL,oncotree_code TEXT NOT NULL,positive_cases INTEGER NOT NULL CHECK(positive_cases>=0),cases_tested INTEGER NOT NULL CHECK(cases_tested>=0),PRIMARY KEY(gene,oncotree_code)) WITHOUT ROWID;
+CREATE TABLE metadata(key TEXT NOT NULL PRIMARY KEY,value INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE coverage_counts(counts_id INTEGER NOT NULL PRIMARY KEY,direct_counts TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE coverage(chromosome TEXT NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,counts_id INTEGER NOT NULL,PRIMARY KEY(chromosome,start),CHECK(start>=0 AND end>start)) WITHOUT ROWID;""")
 
@@ -149,26 +148,57 @@ def _load_annotations(path: Path) -> dict[tuple[str, int, str, str], tuple[str |
         return out
 
 
-def _aliases(
-    chrom: str, pos: int, ref: str, alt: str, fasta: Any | None
-) -> set[tuple[str, int, str, str]]:
-    out = {(chrom, pos, ref, alt)}
+def _max_right_shift(chrom: str, pos: int, ref: str, alt: str, fasta: Any | None) -> int:
     if fasta is None or (ref != "-" and alt != "-"):
-        return out
+        return 0
     seq = fasta[chrom]
     original = alt if ref == "-" else ref
-    p, a = pos, original
-    while p > 1 and str(seq[p - 2 : p - 1]).upper() == a[-1]:
-        p -= 1
-        a = a[-1] + a[:-1]
-        out.add((chrom, p, "-" if ref == "-" else a, a if ref == "-" else "-"))
     p, a = pos, original
     offset = -1 if ref == "-" else len(a) - 1
     while str(seq[p + offset : p + offset + 1]).upper() == a[0]:
         p += 1
         a = a[1:] + a[0]
-        out.add((chrom, p, "-" if ref == "-" else a, a if ref == "-" else "-"))
-    return out
+    return p - pos
+
+
+def _span(position: int, ref: str) -> tuple[int, int]:
+    return (position - 1, position) if ref == "-" else (position, position + len(ref) - 1)
+
+
+def _repeat_shift_match(
+    db_pos: int,
+    db_ref: str,
+    db_alt: str,
+    max_right_shift: int,
+    query_pos: int,
+    query_ref: str,
+    query_alt: str,
+) -> bool:
+    shift = query_pos - db_pos
+    if shift < 0 or shift > max_right_shift:
+        return False
+    if db_ref == query_ref == "-":
+        allele, query = db_alt, query_alt
+    elif db_alt == query_alt == "-":
+        allele, query = db_ref, query_ref
+    else:
+        return shift == 0 and db_ref == query_ref and db_alt == query_alt
+    offset = shift % len(allele)
+    return query == allele[offset:] + allele[:offset]
+
+
+def _coverage_at(c: sqlite3.Connection, chrom: str, position: int) -> dict[str, int]:
+    bed_position = position - 1
+    row = c.execute(
+        "SELECT coverage.end,coverage_counts.direct_counts FROM coverage "
+        "JOIN coverage_counts USING(counts_id) "
+        "WHERE coverage.chromosome=? AND coverage.start<=? "
+        "ORDER BY coverage.start DESC LIMIT 1",
+        (chrom, bed_position),
+    ).fetchone()
+    if row is None or row[0] <= bed_position:
+        return {}
+    return {str(code): int(count) for code, count in json.loads(row[1]).items()}
 
 
 def build_database(
@@ -182,7 +212,7 @@ def build_database(
     try:
         c.execute("ATTACH DATABASE ? AS source", (str(coverage_database),))
         version = c.execute("PRAGMA source.user_version").fetchone()[0]
-        if version not in {_SCHEMA_VERSION, 5}:
+        if version not in {_SCHEMA_VERSION, 6, 5}:
             raise ValueError(f"Unsupported coverage database schema {version}; rebuild it")
         _create_schema(c)
         c.execute(
@@ -211,20 +241,37 @@ def build_database(
             key = (chrom, *_opencravat_variant_key(pos, ref, alt))
             grouped[key][code] += count
             originals.setdefault(key, (chrom, pos, ref, alt))
+        gene_counts: dict[tuple[str, str], int] = defaultdict(int)
+        gene_coverage: dict[tuple[str, str], int] = defaultdict(int)
+        max_search_distance = 3
         for aid, ((chrom, pos, ref, alt), counts) in enumerate(grouped.items(), 1):
             gene, protein = annotations.get(originals[(chrom, pos, ref, alt)], (None, None))
-            start, end = (pos - 1, pos) if ref == "-" else (pos, pos + len(ref) - 1)
-            c.execute(
-                "INSERT INTO allele VALUES (?,?,?,?,?,?,?,?,?)",
-                (aid, chrom, pos, ref, alt, start, end, gene, protein),
+            max_right_shift = _max_right_shift(chrom, pos, ref, alt, fasta)
+            max_search_distance = max(
+                max_search_distance,
+                1 if ref == "-" else len(ref),
+                max_right_shift,
             )
-            c.executemany(
-                "INSERT INTO exact_alias VALUES (?,?,?,?,?)",
-                ((*a, aid) for a in _aliases(chrom, pos, ref, alt, fasta)),
+            c.execute(
+                "INSERT INTO allele VALUES (?,?,?,?,?,?,?,?)",
+                (aid, chrom, pos, ref, alt, max_right_shift, gene, protein),
             )
             c.executemany(
                 "INSERT INTO variant_count VALUES (?,?,?)", ((aid, k, v) for k, v in counts.items())
             )
+            if gene:
+                for code, count in counts.items():
+                    gene_counts[(gene, code)] += count
+                for code, count in _coverage_at(c, chrom, pos).items():
+                    gene_coverage[(gene, code)] = max(gene_coverage[(gene, code)], count)
+        c.executemany(
+            "INSERT INTO gene VALUES (?,?,?,?)",
+            (
+                (gene, code, gene_counts.get((gene, code), 0), gene_coverage.get((gene, code), 0))
+                for gene, code in gene_counts.keys() | gene_coverage.keys()
+            ),
+        )
+        c.execute("INSERT INTO metadata VALUES ('max_search_distance',?)", (max_search_distance,))
         if fasta is not None:
             fasta.close()
         out = c.execute("SELECT count(*) FROM variant_count").fetchone()[0]
@@ -285,6 +332,11 @@ class AtlasDatabase:
                 f"CMA database schema {version} is unsupported; rebuild cma.sqlite (expected {_SCHEMA_VERSION})"
             )
         self._oncotree = oncotree
+        self._max_search_distance = int(
+            self._conn.execute(
+                "SELECT value FROM metadata WHERE key='max_search_distance'"
+            ).fetchone()[0]
+        )
 
     def close(self) -> None:
         self._conn.close()
@@ -298,35 +350,36 @@ class AtlasDatabase:
     def _match(
         self, chrom: str, pos: int, ref: str, alt: str, gene: str | None, protein: str | None
     ) -> tuple[str, list[int]] | None:
+        query_start, query_end = _span(pos, ref)
+        rows = list(
+            self._conn.execute(
+                "SELECT allele_id,position,ref,alt,max_right_shift,hugo,protein_change "
+                "FROM allele WHERE chromosome=? AND position BETWEEN ? AND ?",
+                (
+                    chrom,
+                    pos - self._max_search_distance,
+                    query_end + self._max_search_distance,
+                ),
+            )
+        )
         ids = [
             r[0]
-            for r in self._conn.execute(
-                "SELECT allele_id FROM exact_alias WHERE chromosome=? AND position=? AND ref=? AND alt=?",
-                (chrom, pos, ref, alt),
-            )
+            for r in rows
+            if _repeat_shift_match(r[1], r[2], r[3], r[4], pos, ref, alt)
         ]
         if ids:
             return "Exact Match", ids
         protein = normalize_protein_change(protein)
         gene = str(gene).strip().upper() if gene else None
         if gene and protein:
-            ids = [
-                r[0]
-                for r in self._conn.execute(
-                    "SELECT allele_id FROM allele WHERE hugo=? AND protein_change=?",
-                    (gene, protein),
-                )
-            ]
+            ids = [r[0] for r in rows if r[5] == gene and r[6] == protein]
             if ids:
                 return "Protein Change", ids
-        qs, qe = (pos - 1, pos) if ref == "-" else (pos, pos + len(ref) - 1)
-        ids = [
-            r[0]
-            for r in self._conn.execute(
-                "SELECT allele_id FROM allele WHERE chromosome=? AND interval_start<=? AND interval_end>=?",
-                (chrom, qe, qs),
-            )
-        ]
+        ids = []
+        for allele_id, allele_pos, allele_ref, *_rest in rows:
+            allele_start, allele_end = _span(allele_pos, allele_ref)
+            if allele_start <= query_end and allele_end >= query_start:
+                ids.append(allele_id)
         return ("Genomic Location", ids) if ids else None
 
     def _coverage(self, chrom: str, pos: int) -> dict[str, int]:

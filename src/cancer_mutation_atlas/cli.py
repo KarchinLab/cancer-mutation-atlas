@@ -404,7 +404,7 @@ def main(argv: list[str] | None = None) -> None:
         type=Path,
         required=True,
         dest="reference_fasta",
-        help="Indexed hg38 FASTA used to enumerate repeat-shift-equivalent indels.",
+        help="Indexed hg38 FASTA used to calculate each indel's maximum right shift.",
     )
     p_ocdb.add_argument(
         "--coverage-database",

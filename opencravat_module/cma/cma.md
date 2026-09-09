@@ -8,7 +8,9 @@ and `match`. The tissue field is a JSON table of OncoTree code, carrier occurren
 count, and tested-patient denominator; zero-numerator nodes are omitted.
 
 Matching prefers the same biological allele (including repeat-shifted indels),
-then the primary mapper's gene/protein change, then overlapping genomic location.
+then the primary mapper's gene/protein change among nearby alleles, then overlapping
+genomic location. Protein matching uses only OpenCRAVAT's selected primary transcript;
+it does not search the entire gene or alternate-transcript consequences.
 
 The default query is `depth=1`: all tissue nodes (`BREAST`, `BOWEL`, `BONE`,
 and so on) are returned separately. The root depth of `TISSUE` is `0`.

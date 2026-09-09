@@ -9,7 +9,7 @@ from collections import defaultdict
 
 from cravat import BaseAnnotator
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 8
 AA3 = {
     "Ala": "A",
     "Arg": "R",
@@ -54,6 +54,24 @@ def _codes(value):
     return set(value)
 
 
+def _span(position, ref):
+    return (position - 1, position) if ref == "-" else (position, position + len(ref) - 1)
+
+
+def _repeat_shift_match(db_pos, db_ref, db_alt, max_right_shift, pos, ref, alt):
+    shift = pos - db_pos
+    if shift < 0 or shift > max_right_shift:
+        return False
+    if db_ref == ref == "-":
+        allele, query = db_alt, alt
+    elif db_alt == alt == "-":
+        allele, query = db_ref, ref
+    else:
+        return shift == 0 and db_ref == ref and db_alt == alt
+    offset = shift % len(allele)
+    return query == allele[offset:] + allele[:offset]
+
+
 class CravatAnnotator(BaseAnnotator):
     def setup(self):
         version = self.cursor.execute("PRAGMA user_version").fetchone()[0]
@@ -71,6 +89,11 @@ class CravatAnnotator(BaseAnnotator):
             raise ValueError("cma.depth must be -1, non-negative, or none")
         self.requested_nodes = _codes(self.conf.get("nodes"))
         self.direct_nodes = _codes(self.conf.get("direct"))
+        self.max_search_distance = int(
+            self.cursor.execute(
+                "SELECT value FROM metadata WHERE key='max_search_distance'"
+            ).fetchone()[0]
+        )
 
     def _ancestor(self, code, depth):
         while self.nodes[code][1] > depth:
@@ -85,41 +108,36 @@ class CravatAnnotator(BaseAnnotator):
         return False
 
     def _match(self, data, secondary):
-        args = (data["chrom"], data["pos"], data["ref_base"], data["alt_base"])
-        ids = [
-            r[0]
-            for r in self.cursor.execute(
-                "SELECT allele_id FROM exact_alias WHERE chromosome=? AND position=? AND ref=? AND alt=?",
-                args,
-            )
-        ]
-        if ids:
-            return "Exact Match", ids
-        mapper = {}
-        if isinstance(secondary, dict):
-            mapper = secondary.get("base", secondary)
-        gene = mapper.get("hugo") or mapper.get("gene") or data.get("hugo")
-        gene = str(gene).strip().upper() if gene else None
-        change = _protein(mapper.get("achange") or mapper.get("hgvsp") or data.get("achange"))
-        if gene and change:
-            ids = [
-                r[0]
-                for r in self.cursor.execute(
-                    "SELECT allele_id FROM allele WHERE hugo=? AND protein_change=?", (gene, change)
-                )
-            ]
-            if ids:
-                return "Protein Change", ids
         pos = data["pos"]
         ref = data["ref_base"]
-        start, end = (pos - 1, pos) if ref == "-" else (pos, pos + len(ref) - 1)
-        ids = [
-            r[0]
-            for r in self.cursor.execute(
-                "SELECT allele_id FROM allele WHERE chromosome=? AND interval_start<=? AND interval_end>=?",
-                (data["chrom"], end, start),
+        alt = data["alt_base"]
+        query_start, query_end = _span(pos, ref)
+        rows = list(
+            self.cursor.execute(
+                "SELECT allele_id,position,ref,alt,max_right_shift,hugo,protein_change "
+                "FROM allele WHERE chromosome=? AND position BETWEEN ? AND ?",
+                (
+                    data["chrom"],
+                    pos - self.max_search_distance,
+                    query_end + self.max_search_distance,
+                ),
             )
-        ]
+        )
+        ids = [r[0] for r in rows if _repeat_shift_match(r[1], r[2], r[3], r[4], pos, ref, alt)]
+        if ids:
+            return "Exact Match", ids
+        gene = data.get("hugo") or data.get("gene")
+        gene = str(gene).strip().upper() if gene else None
+        change = _protein(data.get("achange") or data.get("hgvsp"))
+        if gene and change:
+            ids = [r[0] for r in rows if r[5] == gene and r[6] == change]
+            if ids:
+                return "Protein Change", ids
+        ids = []
+        for allele_id, allele_pos, allele_ref, *_rest in rows:
+            allele_start, allele_end = _span(allele_pos, allele_ref)
+            if allele_start <= query_end and allele_end >= query_start:
+                ids.append(allele_id)
         return ("Genomic Location", ids) if ids else None
 
     def _coverage(self, data):
