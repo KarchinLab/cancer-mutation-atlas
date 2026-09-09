@@ -4,6 +4,8 @@ type: annotator
 level: gene
 input_format: crg
 description: Mutation-positive and tested cancer cases by gene and OncoTree cancer type.
+requires:
+  - cma>=0.1.0
 output_columns:
   - name: positive_cases
     title: Positive cases

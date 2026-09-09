@@ -98,6 +98,7 @@ def test_adapter_reports_exact_match_ahead_of_competing_protein_match(annotator:
         "variant_count": 3,
         "variant_count_tissue": [["IDC", 3, 9]],
         "match": "Exact Match",
+        "direct_counts": '{"IDC":[3,9]}',
     }
 
 
@@ -107,6 +108,7 @@ def test_adapter_reports_and_sums_protein_matches_ahead_of_location(annotator: A
         "variant_count": 12,
         "variant_count_tissue": [["IDC", 12, 9]],
         "match": "Protein Change",
+        "direct_counts": '{"IDC":[12,9]}',
     }
 
 
@@ -128,6 +130,7 @@ def test_adapter_reports_genomic_location_for_variant_class_overlaps(
         "variant_count": expected_count,
         "variant_count_tissue": [["IDC", expected_count, 0]],
         "match": "Genomic Location",
+        "direct_counts": f'{{"IDC":[{expected_count},0]}}',
     }
 
 

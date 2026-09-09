@@ -30,5 +30,10 @@ output_columns:
     hidden: false
     category: single
     categories: [Exact Match, Protein Change, Genomic Location]
+  - name: direct_counts
+    title: Direct counts
+    type: string
+    hidden: true
+    desc: JSON dictionary mapping OncoTree codes to [variant_count, covered_patient_count].
 developer:
   name: Vaske Genomics
