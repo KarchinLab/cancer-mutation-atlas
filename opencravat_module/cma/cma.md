@@ -14,6 +14,13 @@ then the primary mapper's gene/protein change among nearby alleles, then overlap
 genomic location. Protein matching uses only OpenCRAVAT's selected primary transcript;
 it does not search the entire gene or alternate-transcript consequences.
 
+For a protein-change match, the numerator sums variant counts from every matched
+CMA allele that results in the same protein change (or synonymous protein sequence). 
+The sequenced-patient denominator is calculated once from assay
+coverage at the submitted genomic locus; it is not summed or maximized across
+the matched alleles' loci. Counts and coverage are first calculated separately
+by OncoTree code, then summed when reporting a total across tissues.
+
 The default query is `depth=1`: all tissue nodes (`BREAST`, `BOWEL`, `BONE`,
 and so on) are returned separately. The root depth of `TISSUE` is `0`.
 To retrieve the raw counts at each node, without adding up the sum children nodes, 

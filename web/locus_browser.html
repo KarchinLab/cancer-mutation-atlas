@@ -286,6 +286,17 @@ footer code {
   border-radius: var(--radius-md); box-shadow: var(--shadow-xs);
 }
 
+.cma-widget .match-context {
+  display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 7px 12px;
+  border: 1px solid var(--border-subtle); border-radius: var(--radius-sm);
+  background: var(--surface-card); color: var(--text-body); font-size: 12px;
+}
+.cma-widget .match-context .context-label {
+  margin-right: 6px; font-family: var(--font-ui); font-size: 10px;
+  font-weight: 700; letter-spacing: .04em; color: var(--text-muted);
+}
+.cma-widget .match-context .context-value { color: var(--text-heading); }
+
 .cma-widget .search {
   flex: 1 1 200px; display: flex; align-items: center; gap: 8px;
   background: var(--surface-card); border: 1px solid var(--border-strong);
@@ -631,6 +642,12 @@ function createCmaLocusWidget(container, options) {
   const baseNodes = options.baseNodes;
   const directCounts = options.directCounts || {};
   const variantName = options.variantName || 'Variant';
+  const matchContext = options.matchContext || null;
+  const allTissues = Object.values(directCounts).reduce((total, counts) => {
+    total[0] += Number(counts[0]) || 0;
+    total[1] += Number(counts[1]) || 0;
+    return total;
+  }, [0, 0]);
 
   const HUE = {
     Black:[250,0], White:[250,0], Gray:[250,.18], Gainsboro:[250,.3],
@@ -685,6 +702,11 @@ function createCmaLocusWidget(container, options) {
     const half = (Z95 / (1 + z2 / n)) * Math.sqrt(p * (1 - p) / n + z2 / (4 * n * n));
     return { p, lo: Math.max(0, center - half), hi: Math.min(1, center + half) };
   }
+  const allTissuesCi = wilson(allTissues[0], allTissues[1]);
+  const allTissuesPrevalence = allTissuesCi
+    ? (allTissuesCi.p * 100).toFixed(2) + '% (95% CI ' +
+      (allTissuesCi.lo * 100).toFixed(2) + '\u2013' + (allTissuesCi.hi * 100).toFixed(2) + '%)'
+    : 'Not available';
 
   for (const n of nodes) {
     n.ci = wilson(n.vr, n.cr);
@@ -824,6 +846,11 @@ function createCmaLocusWidget(container, options) {
 
   container.innerHTML = `
     <div class="cma-widget">
+      ${matchContext ? `<div class="match-context">
+        <span><span class="context-label">Submitted</span><span class="context-value">${esc(matchContext.submitted)}</span></span>
+        <span><span class="context-label">Counts shown for</span><span class="context-value">${esc(matchContext.counted)}</span></span>
+        <span><span class="context-label">Prevalence</span><span class="context-value">${allTissuesPrevalence} · ${allTissues[0].toLocaleString('en-US')} with variant / ${allTissues[1].toLocaleString('en-US')} sequenced across all tissues</span></span>
+      </div>` : ''}
       <div class="controls">
         <label class="search">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
@@ -1089,7 +1116,8 @@ function createCmaLocusWidget(container, options) {
       createCmaLocusWidget(container, {
         baseNodes: baseNodes,
         directCounts: newDirectCounts,
-        variantName: newVariantName || variantName
+        variantName: newVariantName || variantName,
+        matchContext: matchContext
       });
     }
   };
@@ -1119,7 +1147,11 @@ function loadVariant(varKey, customCounts, customName) {
   currentWidget = createCmaLocusWidget(mount, {
     baseNodes: BASE_NODES,
     directCounts: counts,
-    variantName: label
+    variantName: label,
+    matchContext: {
+      submitted: label,
+      counted: label + ' (' + (subtitle || 'demo CMA alleles') + ')'
+    }
   });
 }
 
