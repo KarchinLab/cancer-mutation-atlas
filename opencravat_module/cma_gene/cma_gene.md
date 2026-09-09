@@ -5,6 +5,7 @@ both in total and by direct OncoTree cancer type. A cancer type's tested count i
 the maximum case count at any mapped atlas locus in the gene.
 This intentionally treats hotspot-only panels as covering the gene.
 
-The module data directory must contain `cma.sqlite`, produced by
-`cma build-opencravat-db --oc-annotations ...`. This is the same database used by the
-variant-level `cma` annotator.
+This module depends on the variant-level `cma` annotator and reads its database
+from `cma/data/cma.sqlite`. The database is produced by
+`cma build-opencravat-db --oc-annotations ...` and is distributed only with the
+`cma` module; `cma_gene` does not carry a duplicate copy.

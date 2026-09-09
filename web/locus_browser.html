@@ -375,7 +375,7 @@ footer code {
   font-family: var(--font-body); font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums;
 }
 
-.cma-widget .viewport { height: 420px; overflow: auto; position: relative; }
+.cma-widget .viewport { height: auto; overflow: visible; position: relative; }
 .cma-widget .grid { min-width: var(--minw, 720px); }
 
 .cma-widget .thead {
@@ -415,6 +415,7 @@ footer code {
 }
 .cma-widget .ci-head-axis {
   position: relative; height: 14px; margin: 2px 4px 0;
+  display: flex; justify-content: space-between; align-self: stretch; width: auto;
 }
 .cma-widget .atick {
   position: absolute; top: 0; font-family: var(--font-body); font-size: 9px;
@@ -427,6 +428,11 @@ footer code {
 .cma-widget .atick:last-child i { left: 100%; }
 .cma-widget .atick i {
   position: absolute; left: 50%; top: 10px; width: 1px; height: 4px; background: var(--border-strong);
+}
+.cma-widget .ci-head-axis .atick { position: static; transform: none; }
+.cma-widget .ci-head-axis .atick i {
+  display: block; position: static; width: 1px; height: 4px;
+  margin: 1px auto 0; background: var(--border-strong);
 }
 
 .cma-widget .row {
@@ -529,7 +535,7 @@ footer code {
 }
 
 .cma-widget .legend {
-  display: flex; flex-wrap: wrap; gap: 14px; padding: 10px 14px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 14px; padding: 10px 14px;
   border: 1px solid var(--border-subtle); border-radius: var(--radius-sm);
   background: var(--surface-card); font-family: var(--font-body); font-size: 12px; color: var(--text-body);
 }
@@ -700,7 +706,8 @@ function createCmaLocusWidget(container, options) {
   const COLS = [
     { id:'name', label:'Cancer type',   w:'minmax(240px,1fr)', num:false, sort:'name', always:true },
     { id:'ci',   label:'Prevalence',    w:'minmax(220px,1fr)', num:false, sort:'est' },
-    { id:'frac', label:'Carriers / tested', w:'130px', num:true, sort:'est' }
+    { id:'est',  label:'Estimate',      w:'85px', num:true, sort:'est' },
+    { id:'frac', label:'With variant / sequenced', w:'170px', num:true, sort:'est' }
   ];
 
   const state = {
@@ -715,7 +722,7 @@ function createCmaLocusWidget(container, options) {
     open: new Set()
   };
 
-  const passes = n => !state.onlyData || n.r > 0;
+  const passes = n => !state.onlyData || n.cr > 0;
 
   function matches(n, q) {
     return n.n.toLowerCase().includes(q) || n.c.toLowerCase().includes(q) || (n.m || '').toLowerCase().includes(q);
@@ -802,6 +809,7 @@ function createCmaLocusWidget(container, options) {
           (crumb ? `<span class="crumb">${crumb}</span>` : '') + `</span></div>`;
       }
       case 'ci':  return `<div class="cell">${ciCell(n, max)}</div>`;
+      case 'est': return `<div class="cell num${n.cr ? ' val-data' : ' zero'}">${n.cr ? (n.est * 100).toFixed(2) + '%' : '·'}</div>`;
       case 'frac':return `<div class="cell num${n.cr ? ' val-data' : ' zero'}">${n.cr ? n.vr + ' / ' + fmt(n.cr) : '·'}</div>`;
     }
     return '<div class="cell"></div>';
@@ -849,15 +857,11 @@ function createCmaLocusWidget(container, options) {
           </select>
         </span>
 
-        <label class="toggle"><input type="checkbox" class="chk-data" checked> Only nodes with samples</label>
+        <label class="toggle"><input type="checkbox" class="chk-data" checked> Only cancer types sequenced at this site</label>
         <label class="toggle"><input type="checkbox" class="chk-log"> Log CI axis</label>
       </div>
 
       <div class="frame">
-        <div class="frame-head">
-          <h3 class="frame-title">OncoTree</h3>
-          <span class="meta row-meta"></span>
-        </div>
         <div class="viewport">
           <div class="grid grid-el">
             <div class="thead">
@@ -870,17 +874,11 @@ function createCmaLocusWidget(container, options) {
 
       <div class="legend">
         <span class="item"><span class="swatch"><span class="fci" style="left:4px;right:4px"></span><span class="fcap" style="left:4px"></span><span class="fcap" style="right:4px"></span><span class="fdot" style="left:16px"></span></span> Point estimate with 95% Wilson interval</span>
-        <span class="item"><span class="swatch"><span class="fzero"></span><span class="fci" style="left:0;width:12px"></span></span> Zero carriers, real denominator (whisker width reflects sample size)</span>
+        <span class="item"><span class="swatch"><span class="fzero"></span><span class="fci" style="left:0;width:12px"></span></span> No patients with variant; site was sequenced</span>
         <span class="item"><span class="swatch"><span class="funtested"></span></span> No assay coverage at locus (untested gap)</span>
         <span class="item"><span class="swatch" style="opacity:.35"><span class="fci" style="left:2px;right:2px"></span><span class="fdot" style="left:12px"></span></span> Below min-tested threshold (drawn, but unranked)</span>
       </div>
 
-      <div class="readout" aria-live="polite">
-        <div class="readout-top">
-          <div class="rpath ro-path"></div>
-          <div class="rstats ro-stats"></div>
-        </div>
-      </div>
     </div>
   `;
 
@@ -888,10 +886,6 @@ function createCmaLocusWidget(container, options) {
   const gridEl = rootEl.querySelector('.grid-el');
   const rowsEl = rootEl.querySelector('.rows-el');
   const hrowEl = rootEl.querySelector('.hrow-el');
-  const titleEl = rootEl.querySelector('.frame-title');
-  const metaEl = rootEl.querySelector('.row-meta');
-  const pathEl = rootEl.querySelector('.ro-path');
-  const statsEl = rootEl.querySelector('.ro-stats');
 
   let order = [];
 
@@ -925,12 +919,11 @@ function createCmaLocusWidget(container, options) {
     const axisCell = hrowEl.querySelector('.ci-head-axis');
     if (!axisCell) return;
     const ticks = state.log
-      ? [0.001, 0.01, 0.1, 1].filter(t => t <= Math.max(max, 0.01) * 1.4)
+      ? [LOG_MIN, Math.sqrt(LOG_MIN * max), max]
       : [0, max / 2, max];
     axisCell.innerHTML = ticks.map(t => {
-      const pos = scalePos(t, max) * 100;
       const lbl = t === 0 ? '0' : (t * 100 >= 1 ? (t * 100).toFixed(0) : (t * 100).toFixed(1)) + '%';
-      return `<span class="atick" style="left:${pos}%">${lbl}<i></i></span>`;
+      return `<span class="atick">${lbl}<i></i></span>`;
     }).join('');
   }
 
@@ -977,42 +970,11 @@ function createCmaLocusWidget(container, options) {
     }
 
     rowsEl.innerHTML = out.length ? out.join('') : '<p class="empty">No matching OncoTree cancer types found.</p>';
-    titleEl.textContent = state.mode === 'tree' ? 'OncoTree' : 'OncoTree (Flattened)';
-    const sortSel = rootEl.querySelector('.sel-sort');
-    const sortText = sortSel.options[sortSel.selectedIndex]?.text || '';
-    metaEl.textContent = `${order.length} rows · sorted by ${sortText.toLowerCase()} ${state.sortDir}` +
-      (state.mode === 'tree' ? ' within siblings' : ' globally');
-  }
-
-  function renderReadout() {
-    const n = by.get(state.selected);
-    if (!n) return;
-    const path = [...ancestors(n), n];
-    pathEl.innerHTML = path.map((p, i) =>
-      (i ? '<span class="sep">›</span>' : '') +
-      `<span class="${i === path.length - 1 ? 'last' : ''}">${esc(p.n)}</span>`).join(' ');
-
-    const stats = [
-      ['Code', n.c],
-      ['Direct samples', fmt(n.s)],
-      ['With subtypes', fmt(n.r)],
-      ['Children', fmt(childrenOf(n.c).length)]
-    ];
-    const statItems = stats.map(([k, v]) => `<span class="rstat">${k} <b>${v}</b></span>`);
-
-    if (!n.cr) {
-      statItems.push(`<span class="rstat ci">${esc(variantName)}: <b>No coverage</b></span>`);
-    } else {
-      statItems.push(`<span class="rstat ci">${esc(variantName)}: <b>${n.vr} / ${fmt(n.cr)} (${(n.est*100).toFixed(2)}%)</b></span>`);
-      statItems.push(`<span class="rstat ci">95% Wilson CI: <b>${(n.lo*100).toFixed(2)}% – ${(n.hi*100).toFixed(2)}%</b></span>`);
-    }
-    statsEl.innerHTML = statItems.join('');
   }
 
   function render() {
     renderHeader();
     renderRows();
-    renderReadout();
   }
 
   function select(code) {

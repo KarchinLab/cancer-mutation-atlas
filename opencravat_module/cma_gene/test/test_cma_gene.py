@@ -4,6 +4,7 @@ import importlib.util
 import sqlite3
 import sys
 import types
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -80,3 +81,31 @@ def test_cma_gene_annotator_parameterizes_gene_lookup(monkeypatch: Any) -> None:
         assert annotator.annotate({"hugo": 'BRAF" OR 1=1 --'}) == {}
     finally:
         conn.close()
+
+
+def test_cma_gene_annotator_opens_cma_module_database(monkeypatch: Any, tmp_path: Path) -> None:
+    annotator_class = _load_annotator(monkeypatch)
+    gene_module = tmp_path / "annotators" / "cma_gene"
+    database = tmp_path / "annotators" / "cma" / "data" / "cma.sqlite"
+    gene_module.mkdir(parents=True)
+    database.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(database)) as conn:
+        conn.execute(
+            "CREATE TABLE gene ("
+            "gene TEXT NOT NULL, oncotree_code TEXT NOT NULL, "
+            "positive_cases INTEGER NOT NULL, cases_tested INTEGER NOT NULL)"
+        )
+        conn.execute("INSERT INTO gene VALUES ('BRAF', 'SKCM', 30, 80)")
+        conn.commit()
+
+    annotator = annotator_class()
+    annotator.module_dir = str(gene_module)
+    annotator.setup()
+    try:
+        assert annotator.annotate({"hugo": "BRAF"}) == {
+            "positive_cases": 30,
+            "cases_tested": 80,
+            "gene_count": [["SKCM", 30, 80]],
+        }
+    finally:
+        annotator.dbconn.close()

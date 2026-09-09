@@ -17,6 +17,11 @@
     var style = document.createElement('style');
     style.id = 'cma-wgcma-styles';
     style.textContent = ".cma-widget {\n  --cyan-50: #e0f7fa;\n  --cyan-100: #b2ebf2;\n  --cyan-500: #00bcd4;\n  --cyan-600: #00acc1;\n  --cyan-700: #0097a7;\n  --cyan-900: #006064;\n\n  --ink-950: #121019;\n  --ink-900: #221f30;\n  --ink-850: #2e2b3e;\n  --ink-800: #3c3950;\n  --ink-700: #494560;\n  --ink-600: #5f727f;\n  --ink-500: #7b8e9b;\n  --ink-400: #99a9b5;\n  --ink-300: #bdc9d1;\n  --ink-200: #d0dade;\n  --ink-100: #dfe5e8;\n  --ink-50: #f4f6f7;\n\n  --red-50: #fef2f2;\n  --red-500: #d93a1d;\n  --red-600: #b92b11;\n  --red-700: #96220c;\n  --red-950: #450a0a;\n\n  --color-primary: var(--cyan-500);\n  --color-primary-hover: var(--cyan-600);\n  --color-primary-active: var(--cyan-700);\n  --color-primary-subtle: var(--cyan-50);\n  --color-accent: var(--red-500);\n  --color-accent-hover: var(--red-600);\n  --color-accent-subtle: var(--red-50);\n\n  --surface-bg: #f8fafb;\n  --surface-card: #ffffff;\n  --surface-subtle: #f4f6f7;\n  --surface-hover: #eef2f4;\n  --surface-active: #e3e8eb;\n  --surface-selected: #fef2f2;\n\n  --text-heading: #221f30;\n  --text-body: #3c3950;\n  --text-secondary: #5f727f;\n  --text-muted: #99a9b5;\n  --text-inverse: #ffffff;\n\n  --border-subtle: #eef2f4;\n  --border-default: #dfe5e8;\n  --border-strong: #bdc9d1;\n\n  --shadow-sm: 0 1px 2px rgba(34, 31, 48, 0.05);\n  --shadow-md: 0 4px 12px -2px rgba(34, 31, 48, 0.08);\n\n  --font-display: 'Fira Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;\n  --font-ui: 'Montserrat', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;\n  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;\n  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;\n\n  --cma-ts: 42%;\n  --cma-tl: 48%;\n\n  font-family: var(--font-body);\n  font-size: 13.5px;\n  line-height: 1.5;\n  color: var(--text-body);\n  background: var(--surface-bg);\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  gap: 12px;\n  border-radius: 8px;\n}\n\n@media (prefers-color-scheme: dark) {\n  .cma-widget:not([data-theme=\"light\"]) {\n    --surface-bg: #121019;\n    --surface-card: #1b1826;\n    --surface-subtle: #221f30;\n    --surface-hover: #2b273d;\n    --surface-active: #35304a;\n    --surface-selected: #3a1515;\n\n    --text-heading: #ffffff;\n    --text-body: #dfe5e8;\n    --text-secondary: #99a9b5;\n    --text-muted: #5f727f;\n\n    --border-subtle: #221f30;\n    --border-default: #2e2b3e;\n    --border-strong: #494560;\n\n    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);\n    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.6);\n\n    --cyan-50: #00363a;\n    --cyan-500: #26c6da;\n    --red-50: #3a1515;\n\n    --cma-ts: 46%;\n    --cma-tl: 62%;\n  }\n}\n\n.cma-widget * { box-sizing: border-box; }\n\n.cma-widget .controls {\n  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;\n  padding: 8px 12px; background: var(--surface-card); border: 1px solid var(--border-default);\n  border-radius: 8px; box-shadow: var(--shadow-sm);\n}\n\n.cma-widget .search {\n  flex: 1 1 180px; display: flex; align-items: center; gap: 6px;\n  background: var(--surface-subtle); border: 1px solid var(--border-default);\n  border-radius: 6px; padding: 0 10px; min-height: 32px;\n}\n.cma-widget .search:focus-within { border-color: var(--color-primary); box-shadow: 0 0 0 2px var(--color-primary-subtle); }\n.cma-widget .search svg { flex: none; width: 13px; height: 13px; color: var(--text-muted); }\n.cma-widget .search input {\n  flex: 1; border: 0; background: none; color: var(--text-heading); font-family: var(--font-body); font-size: 13px;\n  padding: 4px 0; outline: none; min-width: 0;\n}\n.cma-widget .search input::placeholder { color: var(--text-muted); }\n\n.cma-widget .seg { display: inline-flex; border: 1px solid var(--border-default); border-radius: 6px; overflow: hidden; background: var(--surface-subtle); }\n.cma-widget .seg button {\n  appearance: none; border: 0; background: none; font-family: var(--font-ui); font-size: 12px; font-weight: 600;\n  color: var(--text-secondary); padding: 5px 12px; cursor: pointer; white-space: nowrap; transition: background 0.15s, color 0.15s;\n}\n.cma-widget .seg button + button { border-left: 1px solid var(--border-default); }\n.cma-widget .seg button:hover { background: var(--surface-hover); color: var(--text-heading); }\n.cma-widget .seg button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }\n.cma-widget .seg button[aria-pressed=\"true\"] { background: var(--color-primary-subtle); color: var(--cyan-900); font-weight: 700; }\n@media (prefers-color-scheme: dark) {\n  .cma-widget:not([data-theme=\"light\"]) .seg button[aria-pressed=\"true\"] { color: var(--cyan-100); }\n}\n\n.cma-widget .field { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-ui); font-size: 12px; font-weight: 600; color: var(--text-secondary); }\n.cma-widget .field select {\n  font-family: var(--font-body); font-size: 12px; color: var(--text-heading); background: var(--surface-card);\n  border: 1px solid var(--border-default); border-radius: 6px; padding: 4px 8px; cursor: pointer;\n}\n.cma-widget .field select:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }\n\n.cma-widget .toggle {\n  display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-ui); font-size: 12px; font-weight: 600; color: var(--text-secondary);\n  cursor: pointer; user-select: none; padding: 5px 10px;\n  border: 1px solid var(--border-default); border-radius: 6px; background: var(--surface-card); white-space: nowrap;\n}\n.cma-widget .toggle:has(input:checked) { border-color: var(--color-primary); color: var(--text-heading); background: var(--color-primary-subtle); }\n.cma-widget .toggle input { accent-color: var(--color-primary); margin: 0; }\n\n.cma-widget .colbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-family: var(--font-ui); font-size: 11px; font-weight: 600; color: var(--text-secondary); }\n.cma-widget .colchip {\n  display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-ui); font-size: 11px; font-weight: 600;\n  padding: 3px 9px; border-radius: 12px; cursor: pointer; user-select: none;\n  border: 1px solid var(--border-default); background: var(--surface-card); color: var(--text-secondary);\n}\n.cma-widget .colchip:has(input:checked) { background: var(--surface-subtle); color: var(--text-heading); border-color: var(--border-strong); }\n.cma-widget .colchip input { display: none; }\n.cma-widget .colchip .sw { width: 6px; height: 6px; border-radius: 2px; background: var(--text-muted); }\n.cma-widget .colchip:has(input:checked) .sw[data-c=\"data\"] { background: var(--color-primary); }\n.cma-widget .colchip:has(input:checked) .sw[data-c=\"ci\"] { background: var(--red-500); }\n\n.cma-widget .frame { border: 1px solid var(--border-default); border-radius: 8px; background: var(--surface-card); overflow: hidden; box-shadow: var(--shadow-sm); }\n.cma-widget .frame-head {\n  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;\n  padding: 8px 14px; border-bottom: 1px solid var(--border-default); background: var(--surface-subtle); flex-wrap: wrap;\n}\n.cma-widget .frame-head h3 { margin: 0; font-family: var(--font-display); font-size: 15px; font-weight: 700; letter-spacing: -0.01em; color: var(--text-heading); }\n.cma-widget .frame-head .meta { font-family: var(--font-body); font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }\n\n.cma-widget .viewport { height: 400px; overflow: auto; position: relative; }\n.cma-widget .grid { min-width: var(--minw, 740px); }\n\n.cma-widget .thead {\n  position: sticky; top: 0; z-index: 10;\n  background: var(--surface-subtle); border-bottom: 1px solid var(--border-default);\n}\n\n.cma-widget .hrow {\n  display: grid; grid-template-columns: var(--cols); gap: 0;\n  min-height: 40px; align-items: stretch;\n}\n.cma-widget .hcell {\n  padding: 0 10px; font-family: var(--font-ui); font-size: 11px; font-weight: 600;\n  letter-spacing: .05em; text-transform: uppercase; color: var(--text-secondary);\n  display: flex; align-items: center; gap: 5px; line-height: 1.25;\n  cursor: pointer; border: 0; background: none; text-align: left;\n  white-space: nowrap; user-select: none; transition: color 0.12s ease, background 0.12s ease;\n}\n.cma-widget .hcell:hover { color: var(--text-heading); background: var(--surface-hover); }\n.cma-widget .hcell:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }\n.cma-widget .hcell.num { justify-content: flex-end; text-align: right; }\n.cma-widget .hcell.sorted, .cma-widget .hcell[data-sorted] { color: var(--text-heading); font-weight: 700; }\n.cma-widget .hcell .arrow { font-size: 9px; color: var(--color-primary); }\n.cma-widget .hcell .unit { text-transform: none; letter-spacing: 0; font-size: 9.5px; color: var(--text-muted); font-family: var(--font-body); font-weight: 400; }\n\n.cma-widget .hcell-ci {\n  display: flex; flex-direction: column; justify-content: center;\n  padding: 4px 10px 2px; cursor: pointer;\n}\n.cma-widget .hcell-ci:hover { background: var(--surface-hover); }\n.cma-widget .ci-head-top { display: flex; align-items: center; gap: 5px; line-height: 1.2; }\n.cma-widget .ci-head-axis { position: relative; height: 14px; margin: 2px 4px 0; }\n.cma-widget .atick {\n  position: absolute; top: 0; font-family: var(--font-body); font-size: 9px;\n  line-height: 1; font-variant-numeric: tabular-nums; color: var(--text-muted);\n  transform: translateX(-50%); white-space: nowrap; pointer-events: none;\n}\n.cma-widget .atick:first-child { transform: translateX(0); }\n.cma-widget .atick:first-child i { left: 0; }\n.cma-widget .atick:last-child { transform: translateX(-100%); }\n.cma-widget .atick:last-child i { left: 100%; }\n.cma-widget .atick i { position: absolute; left: 50%; top: 10px; width: 1px; height: 4px; background: var(--border-strong); }\n\n.cma-widget .row {\n  display: grid; grid-template-columns: var(--cols); gap: 0;\n  align-items: center; cursor: pointer; min-height: 28px;\n  border: 0; background: none; width: 100%; font: inherit; text-align: left; color: var(--text-body);\n  border-bottom: 1px solid transparent;\n}\n.cma-widget .row:hover { background: var(--surface-hover); }\n.cma-widget .row:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }\n.cma-widget .row[aria-selected=\"true\"] {\n  background: var(--surface-selected);\n  box-shadow: inset 3px 0 0 var(--red-500);\n}\n.cma-widget .row[aria-selected=\"true\"] .label { font-weight: 600; color: var(--text-heading); }\n.cma-widget .row.flat { border-bottom-color: var(--border-subtle); min-height: 32px; }\n\n.cma-widget .cell { padding: 3px 8px; min-width: 0; overflow: hidden; }\n.cma-widget .cell.num {\n  text-align: right;\n  font-family: var(--font-body);\n  font-size: 13px;\n  font-variant-numeric: tabular-nums;\n  color: var(--text-heading);\n}\n\n.cma-widget .namecell { display: flex; align-items: center; gap: 6px; padding-left: 4px; min-width: 0; }\n.cma-widget .twist { flex: none; width: 13px; height: 13px; display: grid; place-items: center; color: var(--text-muted); border-radius: 2px; }\n.cma-widget .twist svg { width: 7px; height: 7px; transition: transform .12s ease; }\n.cma-widget .row[data-open=\"1\"] .twist svg { transform: rotate(90deg); }\n.cma-widget .twist.leaf { visibility: hidden; }\n\n.cma-widget .dot { flex: none; width: 7px; height: 7px; border-radius: 2px; background: hsl(var(--h,250) calc(var(--cma-ts) * var(--sat,1)) var(--cma-tl)); }\n.cma-widget .namestack { min-width: 0; display: flex; flex-direction: column; }\n.cma-widget .label { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: baseline; }\n.cma-widget .crumb { font-size: 10.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }\n.cma-widget .code-badge {\n  font-family: var(--font-mono);\n  font-size: 11px;\n  letter-spacing: 0.02em;\n  color: var(--text-muted);\n  font-weight: 400;\n  margin-left: 6px;\n  flex: none;\n}\n.cma-widget .row.dim .label, .cma-widget .row.dim .code-badge { opacity: .45; }\n\n.cma-widget .zero { color: var(--text-muted); }\n.cma-widget .val-data { color: var(--text-heading); }\n.cma-widget mark { background: var(--color-primary-subtle); color: inherit; border-radius: 2px; padding: 0 1px; }\n\n.cma-widget .forest { position: relative; height: 18px; margin: 0 6px; }\n.cma-widget .ftrack { position: absolute; inset: 8px 0 auto; height: 1px; background: var(--border-default); }\n.cma-widget .fci { position: absolute; top: 7px; height: 3px; background: var(--cyan-500); border-radius: 2px; opacity: 0.85; }\n.cma-widget .fdot { position: absolute; top: 4px; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%; background: var(--red-500); }\n.cma-widget .fcap { position: absolute; top: 4px; width: 1.5px; height: 8px; background: var(--cyan-600); }\n.cma-widget .funtested {\n  position: absolute; inset: 4px 0 auto; height: 8px; border-radius: 2px;\n  background: repeating-linear-gradient(-45deg, var(--border-strong) 0 3px, transparent 3px 6px);\n  opacity: .7;\n}\n.cma-widget .fzero { position: absolute; top: 3px; left: 0; width: 2px; height: 10px; background: var(--text-muted); border-radius: 1px; }\n.cma-widget .forest.ghost { opacity: .35; }\n\n.cma-widget .empty { padding: 30px 14px; text-align: center; color: var(--text-muted); font-size: 13px; }\n\n.cma-widget .legend {\n  display: flex; flex-wrap: wrap; gap: 12px; padding: 8px 12px; border: 1px solid var(--border-default);\n  border-radius: 6px; background: var(--surface-card); font-size: 11.5px; color: var(--text-secondary);\n}\n.cma-widget .legend .item { display: flex; align-items: center; gap: 6px; }\n.cma-widget .legend .swatch { position: relative; width: 38px; height: 10px; flex: none; }\n\n.cma-widget .readout { border: 1px solid var(--border-default); border-radius: 8px; background: var(--surface-card); overflow: hidden; }\n.cma-widget .readout-top { padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; }\n.cma-widget .rpath { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); }\n.cma-widget .rpath .sep { opacity: .5; }\n.cma-widget .rpath .last { color: var(--text-heading); font-weight: 600; font-size: 13.5px; }\n.cma-widget .rstats { display: flex; flex-wrap: wrap; gap: 6px 14px; }\n.cma-widget .rstat { display: flex; align-items: baseline; gap: 5px; font-size: 12px; color: var(--text-secondary); }\n.cma-widget .rstat b { font-family: var(--font-body); font-size: 13px; color: var(--text-heading); font-variant-numeric: tabular-nums; font-weight: 600; }\n.cma-widget .rstat:first-child b { font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }\n.cma-widget .rstat.ci b { color: var(--red-500); }";
+    style.textContent += '\n.cma-widget .viewport { height: auto; overflow: visible; }' +
+      '\n.cma-widget .legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }' +
+      '\n.cma-widget .ci-head-axis { display: flex; justify-content: space-between; align-self: stretch; width: auto; }' +
+      '\n.cma-widget .ci-head-axis .atick { position: static; transform: none; }' +
+      '\n.cma-widget .ci-head-axis .atick i { display: block; position: static; width: 1px; height: 4px; margin: 1px auto 0; background: var(--border-strong); }';
     document.head.appendChild(style);
   }
 
@@ -101,7 +106,8 @@
     const COLS = [
       { id:'name', label:'Cancer type',   w:'minmax(240px,1fr)', num:false, sort:'name', always:true },
       { id:'ci',   label:'Prevalence',    w:'minmax(220px,1fr)', num:false, sort:'est' },
-      { id:'frac', label:'Carriers / tested', w:'130px', num:true, sort:'est' }
+      { id:'est',  label:'Estimate',      w:'85px', num:true, sort:'est' },
+      { id:'frac', label:'Mutants / sequenced', w:'170px', num:true, sort:'est' }
     ];
 
     const state = {
@@ -116,7 +122,7 @@
       open: new Set()
     };
 
-    const passes = n => !state.onlyData || n.r > 0;
+    const passes = n => !state.onlyData || n.cr > 0;
 
     function matches(n, q) {
       return n.n.toLowerCase().includes(q) || n.c.toLowerCase().includes(q) || (n.m || '').toLowerCase().includes(q);
@@ -203,6 +209,7 @@
             (crumb ? `<span class="crumb">${crumb}</span>` : '') + `</span></div>`;
         }
         case 'ci':  return `<div class="cell">${ciCell(n, max)}</div>`;
+        case 'est': return `<div class="cell num${n.cr ? ' val-data' : ' zero'}">${n.cr ? (n.est * 100).toFixed(2) + '%' : '·'}</div>`;
         case 'frac':return `<div class="cell num${n.cr ? ' val-data' : ' zero'}">${n.cr ? n.vr + ' / ' + fmt(n.cr) : '·'}</div>`;
       }
       return '<div class="cell"></div>';
@@ -250,15 +257,11 @@
             </select>
           </span>
 
-          <label class="toggle"><input type="checkbox" class="chk-data" checked> Only nodes with samples</label>
+          <label class="toggle"><input type="checkbox" class="chk-data" checked> Only cancer types sequenced at this site</label>
           <label class="toggle"><input type="checkbox" class="chk-log"> Log CI axis</label>
         </div>
 
         <div class="frame">
-          <div class="frame-head">
-            <h3 class="frame-title">OncoTree</h3>
-            <span class="meta row-meta"></span>
-          </div>
           <div class="viewport">
             <div class="grid grid-el">
               <div class="thead">
@@ -269,19 +272,13 @@
         </div>
       </div>
 
-      <div class="legend">
-        <span class="item"><span class="swatch"><span class="fci" style="left:4px;right:4px"></span><span class="fcap" style="left:4px"></span><span class="fcap" style="right:4px"></span><span class="fdot" style="left:16px"></span></span> Point estimate with 95% Wilson interval</span>
-        <span class="item"><span class="swatch"><span class="fzero"></span><span class="fci" style="left:0;width:12px"></span></span> Zero carriers, real denominator (whisker width reflects sample size)</span>
-        <span class="item"><span class="swatch"><span class="funtested"></span></span> No assay coverage at locus (untested gap)</span>
-        <span class="item"><span class="swatch" style="opacity:.35"><span class="fci" style="left:2px;right:2px"></span><span class="fdot" style="left:12px"></span></span> Below min-tested threshold (drawn, but unranked)</span>
-      </div>
-
-      <div class="readout" aria-live="polite">
-        <div class="readout-top">
-          <div class="rpath ro-path"></div>
-          <div class="rstats ro-stats"></div>
+        <div class="legend">
+          <span class="item"><span class="swatch"><span class="fci" style="left:4px;right:4px"></span><span class="fcap" style="left:4px"></span><span class="fcap" style="right:4px"></span><span class="fdot" style="left:16px"></span></span> Point estimate with 95% Wilson interval</span>
+          <span class="item"><span class="swatch"><span class="fzero"></span><span class="fci" style="left:0;width:12px"></span></span> No patients with variant; site was sequenced</span>
+          <span class="item"><span class="swatch"><span class="funtested"></span></span> No assay coverage at locus (untested gap)</span>
+          <span class="item"><span class="swatch" style="opacity:.35"><span class="fci" style="left:2px;right:2px"></span><span class="fdot" style="left:12px"></span></span> Below min-tested threshold (drawn, but unranked)</span>
         </div>
-      </div>
+
     </div>
   `;
 
@@ -289,10 +286,6 @@
   const gridEl = rootEl.querySelector('.grid-el');
   const rowsEl = rootEl.querySelector('.rows-el');
   const hrowEl = rootEl.querySelector('.hrow-el');
-  const titleEl = rootEl.querySelector('.frame-title');
-  const metaEl = rootEl.querySelector('.row-meta');
-  const pathEl = rootEl.querySelector('.ro-path');
-  const statsEl = rootEl.querySelector('.ro-stats');
 
   let order = [];
 
@@ -325,14 +318,13 @@
   function renderAxis(max) {
     const axisCell = hrowEl.querySelector('.ci-head-axis');
     if (!axisCell) return;
-    const ticks = state.log
-      ? [0.001, 0.01, 0.1, 1].filter(t => t <= Math.max(max, 0.01) * 1.4)
-      : [0, max / 2, max];
-    axisCell.innerHTML = ticks.map(t => {
-      const pos = scalePos(t, max) * 100;
-      const lbl = t === 0 ? '0' : (t * 100 >= 1 ? (t * 100).toFixed(0) : (t * 100).toFixed(1)) + '%';
-      return `<span class="atick" style="left:${pos}%">${lbl}<i></i></span>`;
-    }).join('');
+      const ticks = state.log
+        ? [LOG_MIN, Math.sqrt(LOG_MIN * max), max]
+        : [0, max / 2, max];
+      axisCell.innerHTML = ticks.map(t => {
+        const lbl = t === 0 ? '0' : (t * 100 >= 1 ? (t * 100).toFixed(0) : (t * 100).toFixed(1)) + '%';
+        return `<span class="atick">${lbl}<i></i></span>`;
+      }).join('');
   }
 
     function rowHTML(n, depth, hasKids, open, q, cols, max, ss) {
@@ -378,41 +370,11 @@
       }
 
       rowsEl.innerHTML = out.length ? out.join('') : '<p class="empty">No matching OncoTree cancer types found.</p>';
-      titleEl.textContent = state.mode === 'tree' ? 'OncoTree' : 'OncoTree (Flattened)';
-      const sortSel = rootEl.querySelector('.sel-sort');
-      const sortText = sortSel.options[sortSel.selectedIndex]?.text || '';
-      metaEl.textContent = `${order.length} rows · sorted by ${sortText.toLowerCase()} ${state.sortDir}`;
-    }
-
-    function renderReadout() {
-      const n = by.get(state.selected);
-      if (!n) return;
-      const path = [...ancestors(n), n];
-      pathEl.innerHTML = path.map((p, i) =>
-        (i ? '<span class="sep">›</span>' : '') +
-        `<span class="${i === path.length - 1 ? 'last' : ''}">${esc(p.n)}</span>`).join(' ');
-
-      const stats = [
-        ['Code', n.c],
-        ['Direct samples', fmt(n.s)],
-        ['With subtypes', fmt(n.r)],
-        ['Children', fmt(childrenOf(n.c).length)]
-      ];
-      const statItems = stats.map(([k, v]) => `<span class="rstat">${k} <b>${v}</b></span>`);
-
-      if (!n.cr) {
-        statItems.push(`<span class="rstat ci">${esc(variantName)}: <b>No coverage</b></span>`);
-      } else {
-        statItems.push(`<span class="rstat ci">${esc(variantName)}: <b>${n.vr} / ${fmt(n.cr)} (${(n.est*100).toFixed(2)}%)</b></span>`);
-        statItems.push(`<span class="rstat ci">95% Wilson CI: <b>${(n.lo*100).toFixed(2)}% – ${(n.hi*100).toFixed(2)}%</b></span>`);
-      }
-      statsEl.innerHTML = statItems.join('');
     }
 
     function render() {
       renderHeader();
       renderRows();
-      renderReadout();
     }
 
     function select(code) {
