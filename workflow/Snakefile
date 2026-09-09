@@ -509,10 +509,14 @@ rule cma_opencravat_database:
     input:
         parquet_oncotree=f"{OUT}/atlas.oncotree.parquet",
         coverage=f"{OUT}/opencravat_coverage.sqlite",
+        oc_annotations=f"{OUT}/oc_output/oc_input.tsv.sqlite",
+        reference_fasta=REFERENCE_FASTA,
     output:
         f"{OUT}/cma.sqlite",
     shell:
         "cma build-opencravat-db"
         " --parquet-oncotree {input.parquet_oncotree}"
         " --coverage-database {input.coverage}"
+        " --oc-annotations {input.oc_annotations}"
+        " --reference-fasta {input.reference_fasta}"
         " --output {output}"

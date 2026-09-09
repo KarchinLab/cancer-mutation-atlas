@@ -37,7 +37,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "opencravat_module/cma/test"]
 addopts = "--cov --cov-report=term-missing"
 filterwarnings = [
     # Python 3.13 re module uses an SQLite cache for compiled patterns; the

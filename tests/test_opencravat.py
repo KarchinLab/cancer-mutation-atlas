@@ -5,6 +5,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+import pytest
+
 from cancer_mutation_atlas.io import write_parquet_oncotree
 from cancer_mutation_atlas.model import CoverageIndex, Interval, OutputRow, PatientUnit
 from cancer_mutation_atlas.oncotree import OncoTree
@@ -13,6 +15,7 @@ from cancer_mutation_atlas.opencravat import (
     OncoTreeQuery,
     _opencravat_variant_key,
     build_database,
+    normalize_protein_change,
     write_coverage_database,
 )
 
@@ -79,6 +82,60 @@ def _database(tmp_path: Path) -> tuple[Path, OncoTree]:
     return database_path, _write_oncotree(tmp_path / "oncotree.json")
 
 
+def _database_with_interval_variants(tmp_path: Path) -> tuple[Path, OncoTree]:
+    path, tree = _database(tmp_path)
+    alleles = [
+        # Deletion occupies all three reference bases, 100 through 102.
+        (2, "chr2", 100, "ACG", "-", 100, 102, None, None, 5),
+        # Insertion at OC position 200 sits between bases 199 and 200.
+        (3, "chr2", 200, "-", "TT", 199, 200, None, None, 7),
+        # Replacement occupies its two-base reference span, 300 through 301.
+        (4, "chr2", 300, "GT", "AC", 300, 301, None, None, 11),
+    ]
+    with closing(sqlite3.connect(path)) as conn:
+        conn.executemany(
+            "INSERT INTO allele VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (allele[:-1] for allele in alleles),
+        )
+        conn.executemany(
+            "INSERT INTO exact_alias VALUES (?, ?, ?, ?, ?)",
+            (
+                (chrom, position, ref, alt, allele_id)
+                for allele_id, chrom, position, ref, alt, *_ in alleles
+            ),
+        )
+        conn.executemany(
+            "INSERT INTO variant_count VALUES (?, ?, ?)",
+            ((allele[0], "IDC", allele[-1]) for allele in alleles),
+        )
+        conn.commit()
+    return path, tree
+
+
+def _database_with_competing_match_strategies(tmp_path: Path) -> tuple[Path, OncoTree]:
+    path, tree = _database(tmp_path)
+    with closing(sqlite3.connect(path)) as conn:
+        # These two distinct genomic alleles share the mapper identity and must
+        # both contribute when protein matching wins.
+        conn.executemany(
+            "INSERT INTO allele VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (2, "chr2", 100, "C", "T", 100, 100, "BRAF", "V600E"),
+                (3, "chr3", 300, "G", "A", 300, 300, "BRAF", "V600E"),
+            ],
+        )
+        conn.executemany(
+            "INSERT INTO exact_alias VALUES (?, ?, ?, ?, ?)",
+            [("chr2", 100, "C", "T", 2), ("chr3", 300, "G", "A", 3)],
+        )
+        conn.executemany(
+            "INSERT INTO variant_count VALUES (?, ?, ?)",
+            [(2, "IDC", 7), (3, "IDC", 11)],
+        )
+        conn.commit()
+    return path, tree
+
+
 def test_coverage_dictionary_encodes_partitioned_count_mappings(tmp_path: Path) -> None:
     path = tmp_path / "coverage.sqlite"
     assert write_coverage_database(path, _coverage_index()) == 3
@@ -107,12 +164,19 @@ def test_opencravat_variant_key_matches_indel_canonicalization() -> None:
     assert _opencravat_variant_key(100, "GAT", "GCT") == (101, "A", "C")
 
 
+def test_protein_change_normalizes_prefix_and_amino_acid_spelling() -> None:
+    assert normalize_protein_change("p.Val600Glu") == "V600E"
+    assert normalize_protein_change("v600e") == "V600E"
+    assert normalize_protein_change("  ") is None
+
+
 def test_annotation_rolls_up_dynamically_and_keeps_direct_counts(tmp_path: Path) -> None:
     path, tree = _database(tmp_path)
     query = OncoTreeQuery(depth=1, direct=frozenset({"BRCANOS", "IDC"}))
     with AtlasDatabase(path, tree) as database:
         results = database.annotate("chr1", 6, "A", "G", query)
 
+    assert results is not None
     indexed = {(r.oncotree_code, r.aggregation): r for r in results}
     assert indexed[("BREAST", "rolled")].variant_count == 3
     assert indexed[("BREAST", "rolled")].coverage_count == 2
@@ -123,21 +187,95 @@ def test_annotation_rolls_up_dynamically_and_keeps_direct_counts(tmp_path: Path)
     assert indexed[("IDC", "direct")].variant_count == 2
 
 
+def test_exact_match_label_and_precedence_over_competing_protein_match(tmp_path: Path) -> None:
+    path, tree = _database_with_competing_match_strategies(tmp_path)
+    with AtlasDatabase(path, tree) as database:
+        result = database.annotate("chr1", 6, "A", "G", gene="BRAF", protein_change="p.Val600Glu")
+    assert result is not None
+    assert result.match == "Exact Match"
+    assert result.variant_count == 4
+
+
+def test_protein_match_label_sums_alleles_and_precedes_genomic_location(tmp_path: Path) -> None:
+    path, tree = _database_with_competing_match_strategies(tmp_path)
+    with AtlasDatabase(path, tree) as database:
+        # chr1:6 overlaps the four-count atlas SNV, but the mapper identity
+        # selects the two BRAF alleles on other chromosomes first.
+        result = database.annotate("chr1", 6, "C", "T", gene="BRAF", protein_change="V600E")
+    assert result is not None
+    assert result.match == "Protein Change"
+    assert result.variant_count == 18
+
+
+def test_genomic_location_match_label_when_stronger_matches_are_absent(tmp_path: Path) -> None:
+    path, tree = _database_with_competing_match_strategies(tmp_path)
+    with AtlasDatabase(path, tree) as database:
+        result = database.annotate("chr1", 6, "C", "T", gene=None, protein_change=None)
+    assert result is not None
+    assert result.match == "Genomic Location"
+    assert result.variant_count == 4
+
+
 def test_covered_unobserved_variant_has_zero_numerator(tmp_path: Path) -> None:
     path, tree = _database(tmp_path)
     with AtlasDatabase(path, tree) as database:
         results = database.annotate("chr1", 6, "C", "T")
+    assert results is not None
     indexed = {r.oncotree_code: r for r in results}
-    assert (indexed["BREAST"].variant_count, indexed["BREAST"].coverage_count) == (0, 2)
-    assert (indexed["LUNG"].variant_count, indexed["LUNG"].coverage_count) == (0, 1)
+    assert results.match == "Genomic Location"
+    assert (indexed["BREAST"].variant_count, indexed["BREAST"].coverage_count) == (3, 2)
+    assert (indexed["LUNG"].variant_count, indexed["LUNG"].coverage_count) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("position", "ref", "alt", "expected_count"),
+    [
+        (101, "C", "T", 5),  # point inside a deletion
+        (100, "-", "G", 5),  # insertion touching the deletion's first base
+        (199, "A", "G", 7),  # point on the insertion's left flank
+        (200, "C", "G", 7),  # point on the insertion's right flank
+        (199, "AAA", "-", 7),  # deletion spanning an insertion site
+        (299, "AAA", "-", 11),  # deletion overlapping a replacement
+        (302, "-", "G", 11),  # insertion touching a replacement's last base
+    ],
+)
+def test_genomic_location_matches_all_overlapping_variant_classes(
+    tmp_path: Path, position: int, ref: str, alt: str, expected_count: int
+) -> None:
+    path, tree = _database_with_interval_variants(tmp_path)
+    with AtlasDatabase(path, tree) as database:
+        result = database.annotate("chr2", position, ref, alt, OncoTreeQuery(depth=-1))
+    assert result is not None
+    assert result.match == "Genomic Location"
+    assert result.variant_count == expected_count
+    assert [(row.oncotree_code, row.variant_count) for row in result.counts] == [
+        ("IDC", expected_count)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("position", "ref", "alt"),
+    [
+        (103, "A", "G"),  # immediately after the deletion
+        (198, "A", "G"),  # one base left of the insertion's left flank
+        (201, "A", "G"),  # one base right of the insertion's right flank
+        (302, "A", "G"),  # immediately after the replacement
+    ],
+)
+def test_genomic_location_rejects_nearby_non_overlapping_variants(
+    tmp_path: Path, position: int, ref: str, alt: str
+) -> None:
+    path, tree = _database_with_interval_variants(tmp_path)
+    with AtlasDatabase(path, tree) as database:
+        result = database.annotate("chr2", position, ref, alt)
+    assert result is None
 
 
 def test_outside_coverage_returns_zero_denominators(tmp_path: Path) -> None:
     path, tree = _database(tmp_path)
     with AtlasDatabase(path, tree) as database:
         results = database.annotate("chr1", 20, "C", "T")
-    assert results
-    assert all(result.variant_count == 0 and result.coverage_count == 0 for result in results)
+    assert results is None
 
 
 def test_partition_lookup_finds_long_interval(tmp_path: Path) -> None:
@@ -151,8 +289,7 @@ def test_partition_lookup_finds_long_interval(tmp_path: Path) -> None:
         conn.commit()
     with AtlasDatabase(path, tree) as database:
         results = database.annotate("chr2", 150_000_000, "C", "T")
-    breast = next(result for result in results if result.oncotree_code == "BREAST")
-    assert breast.coverage_count == 5
+    assert results is None
 
 
 def test_named_rollup_and_unrolled_depth(tmp_path: Path) -> None:
@@ -162,7 +299,9 @@ def test_named_rollup_and_unrolled_depth(tmp_path: Path) -> None:
             "chr1", 6, "A", "G", OncoTreeQuery(depth=None, nodes=frozenset({"BRCA"}))
         )
         leaves = database.annotate("chr1", 6, "A", "G", OncoTreeQuery(depth=-1))
-    assert named == [named[0]]
+    assert named is not None
+    assert leaves is not None
+    assert named.counts == (named[0],)
     assert (named[0].oncotree_code, named[0].variant_count, named[0].coverage_count) == (
         "BRCA",
         3,
@@ -178,12 +317,10 @@ def test_named_rollup_and_unrolled_depth(tmp_path: Path) -> None:
 def test_maximum_depth_preserves_shallower_direct_diagnosis(tmp_path: Path) -> None:
     path, tree = _database(tmp_path)
     with closing(sqlite3.connect(path)) as conn:
-        conn.execute(
-            "INSERT INTO variant VALUES (?, ?, ?, ?, ?, ?)",
-            ("chr1", 6, "A", "G", "BREAST", 4),
-        )
+        conn.execute("INSERT INTO variant_count VALUES (?, ?, ?)", (1, "BREAST", 4))
         conn.commit()
     with AtlasDatabase(path, tree) as database:
         results = database.annotate("chr1", 6, "A", "G", OncoTreeQuery(depth=3))
+    assert results is not None
     indexed = {result.oncotree_code: result for result in results}
     assert indexed["BREAST"].variant_count == 4
