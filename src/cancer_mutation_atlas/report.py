@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from html import escape
 from pathlib import Path
 
 import plotly.graph_objects as go
@@ -32,6 +33,16 @@ nav a{text-decoration:none;color:#475569;font-size:.875rem;white-space:nowrap}
 nav a:hover{color:#2563eb}
 main{max-width:1200px;margin:0 auto;padding:2rem}
 section{background:#fff;border-radius:.5rem;padding:1.5rem;margin-bottom:1.5rem;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.attrition-stage{border:1px solid #e2e8f0;border-radius:.5rem;padding:1.25rem;margin-top:1.5rem}
+.attrition-stage h3{margin:0 0 .5rem}
+.attrition-scroll{overflow-x:auto}
+.attrition-prep{width:100%}
+.attrition-prep th:not(:first-child){min-width:8rem;white-space:normal}
+.attrition-prep td{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.attrition-prep tbody th{text-align:left;white-space:nowrap}
+.attrition-prep th:first-child{position:sticky;left:0;background:#f8fafc;z-index:1}
+.attrition-prep .attrition-total{font-weight:600;background:#f8fafc}
+.attrition-prep .drop-pct{display:block;color:#64748b;font-size:.75rem}
 h2{margin:0 0 .25rem;font-size:1.0625rem;font-weight:600;color:#1e293b}
 h3{margin:1.5rem 0 .5rem;font-size:.9375rem;font-weight:600;color:#334155;border-top:1px solid #f1f5f9;padding-top:1rem}
 h3:first-child{margin-top:0;border-top:none;padding-top:0}
@@ -752,32 +763,56 @@ def _attrition_table(
     dropout_stats: CollateDropoutStats,
     germline_filter_stats: GermlineFilterStats | None,
 ) -> str:
-    rows = ""
     # --- Per-study prep stages (mutation records) ---
-    rows += (
-        "<tr style='background:#f8fafc'>"
-        "<td colspan='2' style='font-weight:600;padding:.5rem .75rem;border-top:2px solid #e2e8f0'>"
-        "Study prep stages &nbsp;<span style='font-weight:400;font-size:.75rem;color:#64748b'>"
-        "(mutation records)</span></td></tr>"
-    )
+    reasons = sorted({reason for ps in prep_stats for reason in ps.dropped_mutation_records})
+    prep_rows = ""
     for ps in prep_stats:
-        rows += (
-            f"<tr><td style='font-weight:600'>{ps.study} — in</td>"
-            f"<td>{ps.input_mutation_records:,}</td></tr>"
+        cells = ""
+        for reason in reasons:
+            count = ps.dropped_mutation_records.get(reason)
+            if count is None:
+                cells += '<td class="na">&mdash;</td>'
+            else:
+                pct = (
+                    f'<span class="drop-pct">({100 * count / ps.input_mutation_records:.1f}%)</span>'
+                    if ps.input_mutation_records else ""
+                )
+                cells += f"<td>{count:,}{pct}</td>"
+        prep_rows += (
+            f'<tr><th scope="row">{escape(ps.study)}</th>'
+            f'<td class="attrition-total">{ps.input_mutation_records:,}</td>'
+            f'<td class="attrition-total">{ps.output_mutation_records:,}</td>{cells}</tr>'
         )
-        for reason, count in ps.dropped_mutation_records.items():
-            rows += _fmt_drop(reason.replace("_", " "), count, ps.input_mutation_records)
-        rows += (
-            f"<tr><td style='font-weight:600'>{ps.study} — out</td>"
-            f"<td>{ps.output_mutation_records:,}</td></tr>"
+    filter_headers = "".join(
+        f'<th scope="col">{escape(reason.replace("_", " "))}</th>' for reason in reasons
+    )
+    prep_table = (
+        '<div class="attrition-scroll" role="region" aria-labelledby="attrition-prep-title" tabindex="0">'
+        '<table class="attrition-prep"><thead><tr><th scope="col">Study</th>'
+        '<th scope="col" class="attrition-total">Variants In</th>'
+        '<th scope="col" class="attrition-total">Variants Out</th>'
+        f'{filter_headers}</tr></thead><tbody>{prep_rows}</tbody></table></div>'
+    ) if prep_stats else '<p class="na">No study preparation statistics recorded.</p>'
+    parts = [
+        '<div class="attrition-stage"><h3 id="attrition-prep-title">1. Study preparation</h3>'
+        '<p class="desc">Counts are mutation records (variant × sample), not unique variants. '
+        'Filter columns show records removed, with percentages of Variants In. '
+        'A dash means the filter was not reported for that study; 0 means no records were removed.</p>'
+        + prep_table + '</div>'
+    ]
+
+    def stage_table(title: str, rows: str) -> str:
+        return (
+            f'<div class="attrition-stage"><h3>{title}</h3>'
+            '<p class="desc">Counts are unique variants.</p>'
+            '<table><thead><tr><th scope="col">Stage / filter</th>'
+            '<th scope="col">Count</th></tr></thead>'
+            f'<tbody>{rows}</tbody></table></div>'
         )
+
     # --- Collation (unique variants) ---
     total_in = dropout_stats.total_unique_variants
-    rows += (
-        "<tr style='background:#f8fafc'>"
-        "<td colspan='2' style='font-weight:600;padding:.5rem .75rem;border-top:2px solid #e2e8f0'>"
-        "Collation &nbsp;<span style='font-weight:400;font-size:.75rem;color:#64748b'>"
-        "(unique variants)</span></td></tr>"
+    rows = (
         f"<tr><td style='font-weight:600'>Collation — in</td><td>{total_in:,}</td></tr>"
     )
     rows += _fmt_drop("outside panel coverage", dropout_stats.uncovered_unique_variants, total_in)
@@ -786,14 +821,11 @@ def _attrition_table(
         f"<tr><td style='font-weight:600'>Collation — out</td>"
         f"<td>{dropout_stats.covered_unique_variants:,}</td></tr>"
     )
+    parts.append(stage_table("2. Collation", rows))
     # --- Germline filter (unique variants) ---
     if germline_filter_stats is not None:
         gf = germline_filter_stats
-        rows += (
-            "<tr style='background:#f8fafc'>"
-            "<td colspan='2' style='font-weight:600;padding:.5rem .75rem;border-top:2px solid #e2e8f0'>"
-            "Germline filter &nbsp;<span style='font-weight:400;font-size:.75rem;color:#64748b'>"
-            "(unique variants)</span></td></tr>"
+        rows = (
             f"<tr><td style='font-weight:600'>Germline filter — in</td><td>{gf.total_input:,}</td></tr>"
         )
         for label, count in [
@@ -814,10 +846,8 @@ def _attrition_table(
             f"<tr><td style='font-weight:600'>Germline filter — out</td>"
             f"<td>{gf.total_retained:,}</td></tr>"
         )
-    return (
-        "<table><thead><tr><th>Stage</th><th>Count</th></tr></thead>"
-        f"<tbody>{rows}</tbody></table>"
-    )
+        parts.append(stage_table("3. Germline filter", rows))
+    return "".join(parts)
 
 
 def _patient_collapse_table(dropout_stats: CollateDropoutStats) -> str:

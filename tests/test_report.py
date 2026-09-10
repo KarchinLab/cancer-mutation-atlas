@@ -1,7 +1,9 @@
 """Tests for HTML QC report generation."""
 
+import re
 import sqlite3
 from collections import Counter
+from html import unescape
 from pathlib import Path
 
 from cancer_mutation_atlas.collate import collapse_to_patients, collate, compute_atlas_stats
@@ -12,8 +14,15 @@ from cancer_mutation_atlas.io import (
     write_atlas_stats,
     write_dropout_stats,
 )
-from cancer_mutation_atlas.model import CoverageIndex, Interval, Mutation, Sample, StudyPrepStats
-from cancer_mutation_atlas.report import generate_report
+from cancer_mutation_atlas.model import (
+    CoverageIndex,
+    GermlineFilterStats,
+    Interval,
+    Mutation,
+    Sample,
+    StudyPrepStats,
+)
+from cancer_mutation_atlas.report import _attrition_table, generate_report
 
 
 def _make_stats(with_coverage: bool = True):
@@ -114,6 +123,46 @@ def test_prep_stats_sample_warnings_render_apart_from_drops(tmp_path: Path) -> N
     assert "Kept, but no usable mutation data" in html
     # The drop table stays empty, agreeing with the 0-dropped In/Out line.
     assert "No drops recorded." in html
+
+
+def test_attrition_pivots_shared_filters_and_separates_stages() -> None:
+    prep = [
+        StudyPrepStats("A & B", 1000, 900, {"low_depth": 100, "unmapped": 0}, 2, 2, {}),
+        StudyPrepStats("C", 200, 150, {"unmapped": 50}, 1, 1, {}),
+        StudyPrepStats("Empty", 0, 0, {"low_depth": 0}, 0, 0, {}),
+    ]
+    gf = GermlineFilterStats(
+        total_input=2, removed_pon_gdc=0, removed_pon_gatk=1,
+        removed_freq_gnomad4=0, removed_freq_alfa=0, removed_freq_regeneron=0,
+        removed_freq_aou=0, removed_freq_esp6500=0, removed_freq_1000g=0,
+        rescued_hotspot=0, total_retained=1,
+    )
+    html = _attrition_table(prep, _make_stats()[0], gf)
+    tables = re.findall(r"<table\b[^>]*>(.*?)</table>", html)
+    assert len(tables) == 3
+    assert html.count('class="attrition-stage"') == 3
+    rows = [
+        [unescape(re.sub(r"<[^>]+>", "", cell))
+         for cell in re.findall(r"<t[hd]\b[^>]*>(.*?)</t[hd]>", row)]
+        for row in re.findall(r"<tr>(.*?)</tr>", tables[0])
+    ]
+    assert rows == [
+        ["Study", "Variants In", "Variants Out", "low depth", "unmapped"],
+        ["A & B", "1,000", "900", "100(10.0%)", "0(0.0%)"],
+        ["C", "200", "150", "—", "50(25.0%)"],
+        ["Empty", "0", "0", "0", "—"],
+    ]
+    assert "Collation — in" in tables[1]
+    assert "Germline filter — in" not in tables[1]
+    assert "Germline filter — out</td><td>1</td>" in tables[2]
+
+
+def test_attrition_handles_missing_prep_and_germline_stats() -> None:
+    html = _attrition_table([], _make_stats()[0], None)
+    assert "No study preparation statistics recorded." in html
+    assert html.count("<table") == 1
+    assert "Collation — out" in html
+    assert "3. Germline filter" not in html
 
 
 def test_empty_mafs_produce_no_warning_at_all(tmp_path: Path) -> None:
