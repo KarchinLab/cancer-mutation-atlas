@@ -19,3 +19,13 @@ test_base
 # output/ are tracked.
 notes/2026-08-13-msk-cbioportal-panel-survey/metadata/
 notes/2026-08-13-msk-cbioportal-panel-survey/output/master_sample_table.csv
+
+# CMA locus browser static artifacts (regenerable via scripts/export_web_loci.py)
+web/data
+
+# local demo stubs for the version switcher (not part of the deploy)
+web/versions.json
+web/version/
+
+# Pages deploy staging (assembled by scripts/publish_pages.py)
+web/dist/

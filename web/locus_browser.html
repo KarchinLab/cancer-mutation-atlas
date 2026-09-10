@@ -142,6 +142,26 @@ header.masthead {
   display: flex; flex-direction: column; gap: 8px;
 }
 
+.masthead-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+}
+
+.version-header-group {
+  display: flex; align-items: center; gap: 8px;
+}
+.version-header-group label {
+  font-family: var(--font-ui); font-size: 12px; font-weight: 600;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted);
+}
+.version-header-group select {
+  font-family: var(--font-body); font-size: 12.5px; padding: 4px 10px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  background: var(--surface-card); color: var(--text-heading); cursor: pointer;
+}
+.version-header-group select:focus-visible {
+  outline: none; box-shadow: var(--ring-focus); border-color: var(--border-focus);
+}
+
 .cma-eyebrow {
   font-family: var(--font-label);
   font-size: 12px; font-weight: 600;
@@ -182,25 +202,27 @@ h1 {
   outline: none; box-shadow: var(--ring-focus); border-color: var(--border-focus);
 }
 
-.v-info-tag {
-  font-family: var(--font-mono); font-size: 12px; color: var(--text-code);
-  padding: 5px 10px; background: var(--surface-alt); border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xs);
+.v-search-group {
+  display: flex; align-items: center; gap: 8px;
 }
-
-.btn-custom-modal {
-  margin-left: auto; appearance: none;
-  border: 1px solid var(--border-strong); background: var(--surface-card);
+.v-search-group label {
+  font-family: var(--font-ui); font-size: 13px; font-weight: 600; color: var(--text-heading);
+}
+.v-search-group input {
+  font-family: var(--font-mono); font-size: 13px; padding: 6px 12px; width: 24ch;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  background: var(--surface-card); color: var(--text-heading);
+}
+.v-search-group input:focus-visible {
+  outline: none; box-shadow: var(--ring-focus); border-color: var(--border-focus);
+}
+.v-search-group button {
+  appearance: none; border: 1px solid var(--border-strong); background: var(--surface-card);
   font-family: var(--font-ui); font-size: 12.5px; font-weight: 600;
-  padding: 6px 16px; border-radius: var(--radius-pill); cursor: pointer; color: var(--text-heading);
-  transition: all 0.15s ease;
+  padding: 6px 14px; border-radius: var(--radius-pill); cursor: pointer; color: var(--text-heading);
 }
-.btn-custom-modal:hover {
-  background: var(--surface-subtle); color: var(--ink-900); border-color: var(--ink-700);
-}
-.btn-custom-modal:focus-visible {
-  outline: none; box-shadow: var(--ring-focus);
-}
+.v-search-group button:hover { background: var(--surface-subtle); }
+.v-search-group button:focus-visible { outline: none; box-shadow: var(--ring-focus); }
 
 .notes-card {
   padding: 14px 20px 14px 22px; border-radius: var(--radius-sm);
@@ -219,52 +241,6 @@ footer code {
   padding: 2px 5px; border-radius: var(--radius-data); border: 1px solid var(--border-subtle);
 }
 
-/* Modal for custom direct counts JSON */
-.modal-overlay {
-  position: fixed; inset: 0; background: rgba(34,31,48,0.5); z-index: 100;
-  display: none; place-items: center; padding: 16px;
-}
-.modal-overlay.open { display: grid; }
-.modal-card {
-  background: var(--surface-card); border-radius: var(--radius-md); max-width: 550px; width: 100%;
-  padding: 24px; box-shadow: var(--shadow-lg); display: flex; flex-direction: column; gap: 14px;
-  border: 1px solid var(--border-subtle);
-}
-.modal-card h3 {
-  margin: 0; font-family: var(--font-display); font-size: 18px; font-weight: 700; color: var(--text-heading);
-}
-.modal-card p {
-  margin: 0; font-family: var(--font-body); font-size: 13px; color: var(--text-body);
-}
-.modal-card textarea {
-  width: 100%; height: 160px; font-family: var(--font-mono); font-size: 12px; padding: 10px;
-  border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
-  background: var(--surface-alt); color: var(--text-heading); box-sizing: border-box;
-}
-.modal-card textarea:focus-visible {
-  outline: none; box-shadow: var(--ring-focus); border-color: var(--border-focus);
-}
-.modal-actions {
-  display: flex; justify-content: flex-end; gap: 10px;
-}
-.modal-actions button {
-  padding: 8px 18px; border-radius: var(--radius-pill);
-  font-family: var(--font-ui); font-size: 13px; font-weight: 600; cursor: pointer;
-  transition: all 0.15s ease;
-}
-.btn-modal-cancel {
-  border: 1px solid var(--border-strong); background: var(--surface-card); color: var(--text-heading);
-}
-.btn-modal-cancel:hover {
-  background: var(--surface-subtle);
-}
-.btn-modal-apply {
-  border: 0; background: var(--red-500); color: #ffffff;
-}
-.btn-modal-apply:hover {
-  background: var(--red-600);
-}
-
 /* ==========================================================================
    CMA Widget Styles (Design System Aligned)
    ========================================================================== */
@@ -275,27 +251,28 @@ footer code {
   color: var(--text-heading);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-xs);
 }
 
 .cma-widget * { box-sizing: border-box; }
 
 .cma-widget .controls {
   display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
-  padding: 10px 14px; background: var(--surface-card); border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md); box-shadow: var(--shadow-xs);
+  padding: 10px 14px;
 }
 
-.cma-widget .match-context {
-  display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 7px 12px;
-  border: 1px solid var(--border-subtle); border-radius: var(--radius-sm);
-  background: var(--surface-card); color: var(--text-body); font-size: 12px;
+.cma-widget .status {
+  display: flex; flex-direction: column; gap: 2px; padding: 10px 14px;
+  color: var(--text-body); font-size: 13.5px;
 }
-.cma-widget .match-context .context-label {
-  margin-right: 6px; font-family: var(--font-ui); font-size: 10px;
-  font-weight: 700; letter-spacing: .04em; color: var(--text-muted);
+.cma-widget .status .status-label {
+  margin-right: 8px; font-family: var(--font-ui); font-weight: 600; color: var(--text-muted);
 }
-.cma-widget .match-context .context-value { color: var(--text-heading); }
+.cma-widget .status .status-value { color: var(--text-heading); font-weight: 600; }
+.cma-widget .status .status-sub { color: var(--text-body); font-variant-numeric: tabular-nums; }
 
 .cma-widget .search {
   flex: 1 1 200px; display: flex; align-items: center; gap: 8px;
@@ -371,8 +348,7 @@ footer code {
 .cma-widget .colchip:has(input:checked) .sw[data-c="ci"] { background: var(--red-500); }
 
 .cma-widget .frame {
-  border: 1px solid var(--border-subtle); border-radius: var(--radius-md);
-  background: var(--surface-card); overflow: hidden; box-shadow: var(--shadow-xs);
+  overflow: hidden;
 }
 .cma-widget .frame-head {
   display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
@@ -399,8 +375,8 @@ footer code {
   min-height: 40px; align-items: stretch;
 }
 .cma-widget .hcell {
-  padding: 0 10px; font-family: var(--font-ui); font-size: 11px;
-  font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted);
+  padding: 0 10px; font-family: var(--font-ui); font-size: 12.5px;
+  font-weight: 600; color: var(--text-muted);
   display: flex; align-items: center; gap: 5px; line-height: 1.25;
   cursor: pointer; border: 0; background: none; text-align: left;
   white-space: nowrap; user-select: none;
@@ -547,8 +523,7 @@ footer code {
 
 .cma-widget .legend {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 14px; padding: 10px 14px;
-  border: 1px solid var(--border-subtle); border-radius: var(--radius-sm);
-  background: var(--surface-card); font-family: var(--font-body); font-size: 12px; color: var(--text-body);
+  font-family: var(--font-body); font-size: 12px; color: var(--text-body);
 }
 .cma-widget .legend .item { display: flex; align-items: center; gap: 6px; }
 .cma-widget .legend .swatch { position: relative; width: 38px; height: 10px; flex: none; }
@@ -582,7 +557,13 @@ footer code {
 
 <div class="page-wrap">
   <header class="masthead">
-    <div class="cma-eyebrow">Cancer Mutation Atlas · Locus Browser</div>
+    <div class="masthead-top">
+      <div class="cma-eyebrow">Cancer Mutation Atlas · Locus Browser</div>
+      <div class="version-header-group" id="version-select-group" hidden>
+        <label for="version-select">Version</label>
+        <select id="version-select"></select>
+      </div>
+    </div>
     <h1>OncoTree Somatic Mutation Prevalence & Confidence Intervals</h1>
     <p class="standfirst">
       Interactive locus browser displaying somatic cancer mutation prevalence across OncoTree cancer types with 95% Wilson confidence intervals. Toggle between a multi-column hierarchical tree and a globally ranked flat list.
@@ -601,37 +582,19 @@ footer code {
         <option value="UNTESTED_LOCUS">Untested / Gap Locus (Coverage Gap Demo)</option>
       </select>
     </div>
-    <span class="v-info-tag" id="variant-subtitle">chr12:25245351 C&gt;A · GRCh38 · p.Gly12Cys</span>
-    <button class="btn-custom-modal" id="btn-open-modal">Custom Counts JSON...</button>
+    <div class="v-search-group">
+      <label for="locus-search">Find:</label>
+      <input type="text" id="locus-search" placeholder="chr7:140753336 or BRAF" spellcheck="false" autocomplete="off">
+      <button id="btn-locus-search" type="button">Go</button>
+    </div>
   </div>
 
-  <div class="notes-card">
-    <b>Interpreting intervals and coverage.</b>
-    A dot with whiskers represents an estimate. A solid tick at 0 with a whisker extending right represents <b>0 observed carriers out of a real tested denominator</b> — the whisker width reflects sample size. Diagonal hatching indicates <b>no assay coverage at this genomic position</b> (unmeasured), cleanly separating zero carriers from untested loci.
-  </div>
 
   <div id="cma-widget-mount"></div>
 
   <footer>
     Cancer Mutation Atlas · OncoTree taxonomy (897 nodes) from <code>workflow/resources/oncotree.json</code> · Wilson 95% interval formula matching <code>src/cancer_mutation_atlas/report.py:192</code>.
   </footer>
-</div>
-
-<div class="modal-overlay" id="custom-modal">
-  <div class="modal-card">
-    <h3>Load Custom Direct Counts JSON</h3>
-    <p>
-      Paste a JSON mapping of <code>{"ONCOTREE_CODE": [variant_count, covered_patient_count]}</code>:
-    </p>
-    <textarea id="custom-json-input" placeholder='{"LUAD": [103, 536], "COADREAD": [22, 409]}'></textarea>
-    <div style="display:flex; align-items:center; gap:8px;">
-      <label style="font-family:var(--font-ui); font-size:12.5px; font-weight:600; color:var(--text-heading);">Variant Name: <input type="text" id="custom-var-name" value="Custom Variant" style="padding:5px 10px; border-radius:6px; border:1px solid var(--border-strong); font-family:var(--font-body); font-size:13px;"></label>
-    </div>
-    <div class="modal-actions">
-      <button class="btn-modal-cancel" id="btn-modal-cancel">Cancel</button>
-      <button class="btn-modal-apply" id="btn-modal-apply">Apply</button>
-    </div>
-  </div>
 </div>
 
 <script>
@@ -642,7 +605,8 @@ function createCmaLocusWidget(container, options) {
   const baseNodes = options.baseNodes;
   const directCounts = options.directCounts || {};
   const variantName = options.variantName || 'Variant';
-  const matchContext = options.matchContext || null;
+  const coords = options.coords || '';
+  const versionLabel = options.versionLabel || '';
   const allTissues = Object.values(directCounts).reduce((total, counts) => {
     total[0] += Number(counts[0]) || 0;
     total[1] += Number(counts[1]) || 0;
@@ -729,7 +693,7 @@ function createCmaLocusWidget(container, options) {
     { id:'name', label:'Cancer type',   w:'minmax(240px,1fr)', num:false, sort:'name', always:true },
     { id:'ci',   label:'Prevalence',    w:'minmax(220px,1fr)', num:false, sort:'est' },
     { id:'est',  label:'Estimate',      w:'85px', num:true, sort:'est' },
-    { id:'frac', label:'With variant / sequenced', w:'170px', num:true, sort:'est' }
+    { id:'frac', label:'Mutations / sequenced', w:'170px', num:true, sort:'est' }
   ];
 
   const state = {
@@ -846,11 +810,10 @@ function createCmaLocusWidget(container, options) {
 
   container.innerHTML = `
     <div class="cma-widget">
-      ${matchContext ? `<div class="match-context">
-        <span><span class="context-label">Submitted</span><span class="context-value">${esc(matchContext.submitted)}</span></span>
-        <span><span class="context-label">Counts shown for</span><span class="context-value">${esc(matchContext.counted)}</span></span>
-        <span><span class="context-label">Prevalence</span><span class="context-value">${allTissuesPrevalence} · ${allTissues[0].toLocaleString('en-US')} with variant / ${allTissues[1].toLocaleString('en-US')} sequenced across all tissues</span></span>
-      </div>` : ''}
+      <div class="status">
+        <div class="status-main"><span class="status-label">Current Variant</span><span class="status-value">${esc(variantName)}${coords ? ' — ' + esc(coords) : ''}</span></div>
+        <div class="status-sub">Prevalence: ${allTissuesPrevalence} · ${allTissues[0].toLocaleString('en-US')} with variant / ${allTissues[1].toLocaleString('en-US')} sequenced across all tissues${versionLabel ? ' · ' + esc(versionLabel) : ''}</div>
+      </div>
       <div class="controls">
         <label class="search">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
@@ -1126,60 +1089,374 @@ function createCmaLocusWidget(container, options) {
 const mount = document.getElementById('cma-widget-mount');
 let currentWidget = null;
 
-function loadVariant(varKey, customCounts, customName) {
-  let counts = {};
-  let label = 'Variant';
-  let subtitle = '';
+// Search/status messages surface in the widget's status block (status-sub line).
+function setStatusNote(text) {
+  const el = mount.querySelector('.status-sub');
+  if (el) el.textContent = text;
+  else console.info(text);
+}
 
-  if (varKey && DEMO_VARIANTS[varKey]) {
-    const demo = DEMO_VARIANTS[varKey];
-    counts = demo.counts;
-    label = demo.title;
-    subtitle = demo.subtitle;
-  } else if (customCounts) {
-    counts = customCounts;
-    label = customName || 'Custom Variant';
-    subtitle = 'Custom user-provided direct counts map';
-  }
-
-  document.getElementById('variant-subtitle').textContent = subtitle;
-
+function renderWidget(label, coords, counts, version) {
   currentWidget = createCmaLocusWidget(mount, {
     baseNodes: BASE_NODES,
     directCounts: counts,
     variantName: label,
-    matchContext: {
-      submitted: label,
-      counted: label + ' (' + (subtitle || 'demo CMA alleles') + ')'
-    }
+    coords: coords || '',
+    versionLabel: version || (REAL.meta ? 'CMA ' + REAL.buildLabel : 'synthetic demo data')
   });
 }
 
+function loadVariant(varKey) {
+  const demo = DEMO_VARIANTS[varKey];
+  if (!demo) return;
+  renderWidget(demo.title, demo.subtitle, demo.counts, 'synthetic demo data');
+}
+
+// ---------------------------------------------------------------- real data
+// Format 2 artifacts next to this page: data/meta.json, data/top_variants.json,
+// data/search/<p1><p2>.json, data/chunks/<chr>/<n>.json (see scripts/export_web_loci.py).
+const DATA_BASE = 'data/';
+const REAL = { meta: null, top: null, buildLabel: '' };
+const MAX_GENE_CHUNKS = 24;
+
+function fmtInt(n) { return Number(n).toLocaleString('en-US'); }
+
+function alleleLabel(a) {
+  const gene = a.g || '—';
+  const prot = a.pr ? ' ' + a.pr : '';
+  return gene + prot + ' (' + a.r + '>' + a.a + ')';
+}
+
+function coordKey(chrom, pos, ref, alt) {
+  return chrom + ':' + fmtInt(pos) + ' ' + ref + '>' + alt;
+}
+
+// binary search the chunk index: entry [first, last, path] spans tile the chromosome
+function findChunkEntry(chrom, pos) {
+  const runs = REAL.meta.chromosomes[chrom];
+  if (!runs || !runs.length) return null;
+  let lo = 0, hi = runs.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const e = runs[mid];
+    if (pos < e[0]) hi = mid - 1;
+    else if (pos > e[1]) lo = mid + 1;
+    else return e;
+  }
+  return null;
+}
+
+// tested-patient pairs [[codeIdx, n]] at a 1-based position within a chunk
+function testedPairsAt(chunk, pos) {
+  const bp = pos - 1;
+  const runs = chunk.tested;
+  let lo = 0, hi = runs.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const r = runs[mid];
+    if (bp < r[0]) hi = mid - 1;
+    else if (bp >= r[1]) lo = mid + 1;
+    else return chunk.maps[r[2]];
+  }
+  return [];
+}
+
+// compose the widget contract {code: [variantCount, testedCount]} from a chunk allele
+function directCountsFromChunkAllele(chunk, allele) {
+  const codes = chunk.codes;
+  const t = testedPairsAt(chunk, allele.p);
+  const counts = {};
+  const seen = new Set();
+  for (const [ci, n] of allele.v) {
+    counts[codes[ci]] = [n, 0];
+    seen.add(ci);
+  }
+  for (const [ci, n] of t) {
+    if (seen.has(ci)) counts[codes[ci]][1] = n;
+    else counts[codes[ci]] = [0, n];
+  }
+  return counts;
+}
+
+function directCountsFromTopVariant(tv) {
+  const codes = REAL.top.codes;
+  const counts = {};
+  const seen = new Set();
+  for (const [ci, n] of tv.v) { counts[codes[ci]] = [n, 0]; seen.add(ci); }
+  for (const [ci, n] of tv.t) {
+    if (seen.has(ci)) counts[codes[ci]][1] = n;
+    else counts[codes[ci]] = [0, n];
+  }
+  return counts;
+}
+
+function alleleSubtitle(chrom, a) {
+  return chrom + ':' + fmtInt(a.p) + ' ' + a.r + '>' + a.a + ' · GRCh38';
+}
+
+function totalCarriers(allele) {
+  return allele.v.reduce((s, x) => s + x[1], 0);
+}
+
+async function fetchChunk(chrom, pos) {
+  const entry = findChunkEntry(chrom, pos);
+  if (!entry) return null;
+  const res = await fetch(DATA_BASE + entry[2]);
+  if (!res.ok) throw new Error('chunk fetch failed: ' + entry[2]);
+  return res.json();
+}
+
+// populate the <select> with a dynamic optgroup and load the first entry
+function offerRealOptions(groupLabel, options, selectFirst) {
+  const sel = document.getElementById('variant-select');
+  // drop any previous dynamic group
+  sel.querySelectorAll('optgroup[data-dynamic]').forEach(g => g.remove());
+  const og = document.createElement('optgroup');
+  og.setAttribute('label', groupLabel);
+  og.setAttribute('data-dynamic', '1');
+  for (const opt of options) {
+    const o = document.createElement('option');
+    o.value = opt.value;
+    o.textContent = opt.label;
+    o._load = opt.load;
+    og.appendChild(o);
+  }
+  // insert before the demo group (first child if no groups)
+  const demoGroup = sel.querySelector('optgroup[data-demo]');
+  sel.insertBefore(og, demoGroup || sel.firstChild);
+  if (selectFirst && options.length) {
+    sel.value = options[0].value;
+    options[0].load();
+  }
+}
+
+function reorganizeDemoOptions() {
+  const sel = document.getElementById('variant-select');
+  const og = document.createElement('optgroup');
+  og.setAttribute('label', 'Demo (synthetic)');
+  og.setAttribute('data-demo', '1');
+  while (sel.firstChild) og.appendChild(sel.firstChild);
+  sel.appendChild(og);
+}
+
+async function loadTopVariantsDropdown() {
+  const options = REAL.top.variants.map((tv, i) => ({
+    value: 'top:' + i,
+    label: (tv.g || '—') + (tv.pr ? ' ' + tv.pr : '') + ' — ' + fmtInt(tv.tot) + ' carriers',
+    load: () => {
+      renderWidget(
+        (tv.g || 'Variant') + (tv.pr ? ' ' + tv.pr : ''),
+        alleleSubtitle(tv.c, tv),
+        directCountsFromTopVariant(tv)
+      );
+    }
+  }));
+  offerRealOptions('CMA atlas — most prevalent', options, true);
+}
+
+// parse "chr7:140753336", "7 140753336", "chr7-140753336-A-T"
+function parseCoordinate(q) {
+  const m = q.match(/^\s*(?:chr)?([0-9]{1,2}|[XYM])\s*[:\-\s]\s*(\d+)\s*$/i);
+  if (!m) return null;
+  const chrom = 'chr' + m[1].toUpperCase();
+  const pos = parseInt(m[2], 10);
+  if (!REAL.meta.chromosomes[chrom]) return null;
+  return { chrom, pos };
+}
+
+async function searchCoordinate(chrom, pos) {
+  const entry = findChunkEntry(chrom, pos);
+  if (!entry) {
+    setStatusNote('No data chunk covers ' + chrom + ':' + fmtInt(pos));
+    return;
+  }
+  const chunk = await fetchChunk(chrom, pos);
+  const alleles = chunk.alleles.filter(a => a.p === pos);
+  if (!alleles.length) {
+    const tested = testedPairsAt(chunk, pos);
+    if (tested.length) {
+      const counts = {};
+      const codes = chunk.codes;
+      for (const [ci, n] of tested) counts[codes[ci]] = [0, n];
+      renderWidget(
+        chrom + ':' + fmtInt(pos) + ' — no annotated alleles',
+        alleleSubtitle(chrom, { p: pos, r: '?', a: '?' }) + ' · real denominators, 0 observed',
+        counts
+      );
+    } else {
+      setStatusNote(chrom + ':' + fmtInt(pos) + ' — no annotated alleles and no assay coverage');
+    }
+    return;
+  }
+  const options = alleles.map((a, i) => ({
+    value: 'pos:' + i,
+    label: alleleLabel(a) + (totalCarriers(a) ? ' — ' + fmtInt(totalCarriers(a)) + ' carriers' : ''),
+    load: () => {
+      const carriers = totalCarriers(a);
+      renderWidget(
+        (a.g || 'Variant') + (a.pr ? ' ' + a.pr : ''),
+        alleleSubtitle(chrom, a),
+        directCountsFromChunkAllele(chunk, a)
+      );
+    }
+  }));
+  offerRealOptions('At ' + chrom + ':' + fmtInt(pos), options, true);
+}
+
+async function searchGene(query) {
+  const q = query.trim().toUpperCase();
+  if (!/^[A-Z0-9]{1,12}$/.test(q)) {
+    setStatusNote('Enter a gene symbol or chr:position');
+    return;
+  }
+  const prefix = q.slice(0, 2);
+  const res = await fetch(DATA_BASE + 'search/' + prefix + '.json');
+  if (!res.ok) {
+    setStatusNote('No genes found for "' + query + '"');
+    return;
+  }
+  const { genes } = await res.json();
+  const hit = genes.find(g => g[0] === q) || genes.find(g => g[0].startsWith(q));
+  if (!hit) {
+    setStatusNote('No genes found for "' + query + '"');
+    return;
+  }
+  const [hugo, chrom, gStart, gEnd] = hit;
+  const runs = REAL.meta.chromosomes[chrom];
+  // chunk index entries overlapping the gene span
+  const chunkEntries = [];
+  for (const e of runs) {
+    if (e[1] >= gStart && e[0] <= gEnd) chunkEntries.push(e);
+  }
+  if (!chunkEntries.length) { setStatusNote('No chunks span ' + hugo); return; }
+  if (chunkEntries.length > MAX_GENE_CHUNKS) {
+    setStatusNote(hugo + ' spans ' + chunkEntries.length + ' chunks; showing first ' + MAX_GENE_CHUNKS);
+    chunkEntries.length = MAX_GENE_CHUNKS;
+  }
+  const chunks = await Promise.all(chunkEntries.map(e => fetch(DATA_BASE + e[2]).then(r => r.json())));
+  const hits = [];
+  for (const chunk of chunks) {
+    for (const a of chunk.alleles) {
+      if (a.g === hugo) hits.push({ chunk, a });
+    }
+  }
+  if (!hits.length) { setStatusNote('No annotated alleles for ' + hugo); return; }
+  hits.sort((x, y) => totalCarriers(y.a) - totalCarriers(x.a));
+  const options = hits.slice(0, 25).map((h, i) => ({
+    value: 'gene:' + i,
+    label: (h.a.pr ? hugo + ' ' + h.a.pr : coordKey(chrom, h.a.p, h.a.r, h.a.a)) +
+      ' — ' + fmtInt(totalCarriers(h.a)) + ' carriers',
+    load: () => {
+      renderWidget(
+        hugo + (h.a.pr ? ' ' + h.a.pr : ''),
+        alleleSubtitle(chrom, h.a),
+        directCountsFromChunkAllele(h.chunk, h.a)
+      );
+    }
+  }));
+  offerRealOptions(hugo + ' — top alleles (' + hits.length.toLocaleString('en-US') + ' total)', options, true);
+}
+
+function runSearch() {
+  const q = document.getElementById('locus-search').value.trim();
+  if (!q) return;
+  const coord = parseCoordinate(q);
+  if (coord) {
+    searchCoordinate(coord.chrom, coord.pos).catch(err => { console.error(err); setStatusNote('Search failed: ' + err.message); });
+  } else {
+    searchGene(q).catch(err => { console.error(err); setStatusNote('Search failed: ' + err.message); });
+  }
+}
+
+async function bootRealData() {
+  let meta;
+  try {
+    const res = await fetch(DATA_BASE + 'meta.json');
+    if (!res.ok) return false;
+    meta = await res.json();
+    if (meta.format !== 2) return false;
+  } catch {
+    return false; // demo mode (file:// or missing artifacts)
+  }
+  REAL.meta = meta;
+  REAL.buildLabel = meta.built.slice(0, 10) + (meta.source_sha_prefix ? ' · ' + meta.source_sha_prefix.slice(0, 7) : '');
+
+  try {
+    const res = await fetch(DATA_BASE + meta.top_variants);
+    if (res.ok) REAL.top = await res.json();
+  } catch { /* dropdown stays demo-only */ }
+
+  reorganizeDemoOptions();
+  if (REAL.top) await loadTopVariantsDropdown();
+  return true;
+}
+
 document.getElementById('variant-select').addEventListener('change', e => {
-  loadVariant(e.target.value);
+  const opt = e.target.selectedOptions[0];
+  if (opt && opt._load) opt._load();
+  else loadVariant(e.target.value);
 });
 
-// Custom modal
-const modal = document.getElementById('custom-modal');
-document.getElementById('btn-open-modal').addEventListener('click', () => {
-  modal.classList.add('open');
+document.getElementById('btn-locus-search').addEventListener('click', runSearch);
+document.getElementById('locus-search').addEventListener('keydown', e => {
+  if (e.key === 'Enter') runSearch();
 });
-document.getElementById('btn-modal-cancel').addEventListener('click', () => {
-  modal.classList.remove('open');
-});
-document.getElementById('btn-modal-apply').addEventListener('click', () => {
-  try {
-    const parsed = JSON.parse(document.getElementById('custom-json-input').value.trim());
-    const name = document.getElementById('custom-var-name').value.trim() || 'Custom Variant';
-    modal.classList.remove('open');
-    loadVariant(null, parsed, name);
-  } catch (err) {
-    alert('Invalid JSON: ' + err.message);
+
+// ---------------------------------------------------------------- versions
+// A published deployment lives under /version/<id>/; the site root carries a
+// mutable versions.json manifest. The switcher stays hidden when no manifest
+// is reachable (single-version or local deploys) — publication of a second
+// version lights it up retroactively in every older version.
+function currentVersionFromPath() {
+  const m = location.pathname.match(/\/version\/([^/]+)\//);
+  return m ? m[1] : null;
+}
+
+async function discoverVersions() {
+  for (const p of ['versions.json', '../versions.json', '../../versions.json']) {
+    try {
+      const res = await fetch(p);
+      if (!res.ok) continue;
+      const manifest = await res.json();
+      if (manifest && Array.isArray(manifest.versions)) return manifest;
+    } catch { /* try next candidate */ }
+  }
+  return null;
+}
+
+async function bootVersionSwitcher() {
+  const manifest = await discoverVersions();
+  if (!manifest) return;
+  const current = currentVersionFromPath();
+  const sel = document.getElementById('version-select');
+  for (const v of manifest.versions) {
+    const o = document.createElement('option');
+    o.value = v.url;
+    o.textContent = v.id + (v.id === manifest.latest ? ' (latest)' : '');
+    if (v.id === current) o.selected = true;
+    sel.appendChild(o);
+  }
+  if (!current) {
+    const o = document.createElement('option');
+    o.value = '';
+    o.textContent = 'this deployment';
+    o.selected = true;
+    sel.insertBefore(o, sel.firstChild);
+  }
+  sel.addEventListener('change', e => {
+    if (e.target.value) location.href = e.target.value + 'locus_browser.html';
+  });
+  document.getElementById('version-select-group').hidden = false;
+}
+
+// Initial load: real data if available, otherwise the synthetic demos
+bootRealData().then(ok => {
+  if (!ok) {
+    console.info('CMA locus browser: no data/ artifacts — demo mode');
+    loadVariant('KRAS_G12C');
   }
 });
-
-// Initial load
-loadVariant('KRAS_G12C');
+bootVersionSwitcher();
 </script>
 
 </body>
