@@ -1,27 +1,32 @@
-"""Assemble a Cloudflare Pages deploy directory for the CMA locus browser.
+"""Assemble a static deploy directory matching the production site layout.
 
-Pages cannot run the R2 routing Worker, so the deploy directory replicates its
-layout with two static config files:
+Production is R2 + routing Worker (web/worker/, see docs/web-deployment.md).
+This script assembles the same URL tree as a plain static directory, for local
+preview of exactly what production serves (and as an emergency static-host
+fallback):
 
-- ``_headers``  cache rules: /version/* immutable, versions.json short TTL
-- ``_redirects`` one 200-rewrite: / → the current latest version's page
+- index.html + fonts/   landing page, copied to the root on every run
+- version/<id>/…        immutable version bundles
+- versions.json         merged manifest (single source of truth for "latest")
+- _headers              cache rules, mirroring the Worker's Cache-Control
 
 Usage (from web/, after building artifacts per docs/web-deployment.md steps 1–3):
 
     uv run python publish_pages.py \
         --version 2026.09.09 \
         --bundle /export/staging          # dir with locus_browser.html,
-                                          # provenance.json, web_data/
+                                          # provenance.json, web_data/,
+                                          # qc_report.html, atlas.tsv, parquets
         --pages-dir dist                  # assembled deploy root
 
-Then deploy:
+Then serve locally:
 
-    npx wrangler pages deploy dist --project-name cma-web
+    python3 -m http.server 8642 --directory dist
 
 The script hardlinks artifact files (no data copy), updates versions.json
-(merging entries from an existing dist/ manifest if present), and rewrites
-_redirects to point / at the new latest. Re-running for a new version never
-touches previous versions' files, so old URLs stay immutable.
+(merging entries from an existing dist/ manifest if present), and copies the
+landing page + fonts to the root. Re-running for a new version never touches
+previous versions' files, so old URLs stay immutable.
 """
 
 from __future__ import annotations
@@ -32,17 +37,33 @@ import shutil
 import sys
 from pathlib import Path
 
-HEADERS = """/version/*
-  Cache-Control: public, max-age=31536000, immutable
+HEADERS = """/
+  Cache-Control: public, max-age=300
+
+/index.html
+  Cache-Control: public, max-age=300
+
+/fonts/*
+  Cache-Control: public, max-age=86400
 
 /versions.json
   Cache-Control: public, max-age=300
 
 /provenance.json
   Cache-Control: public, max-age=300
+
+/version/*
+  Cache-Control: public, max-age=31536000, immutable
 """
 
-REDIRECT = "/ /version/{latest}/locus_browser.html 200\n"
+# Release files the landing page links to, published inside each version dir
+# next to the locus browser page.
+VERSION_EXTRAS = (
+    "qc_report.html",
+    "atlas.tsv",
+    "atlas.oncotree.parquet",
+    "atlas.study.parquet",
+)
 
 
 def link_tree(src: Path, dst: Path) -> int:
@@ -88,6 +109,14 @@ def main(argv: list[str] | None = None) -> int:
     if (bundle / "provenance.json").is_file():
         (version_dir / "provenance.json").write_bytes((bundle / "provenance.json").read_bytes())
 
+    # release files linked from the landing page (absent in early bundles)
+    for name in VERSION_EXTRAS:
+        p = bundle / name
+        if p.is_file():
+            (version_dir / name).write_bytes(p.read_bytes())
+        else:
+            print(f"note: {name} not in bundle; skipping", file=sys.stderr)
+
     # artifacts (hardlinked)
     n = link_tree(bundle / "web_data", version_dir / "data")
     print(f"linked {n} artifact files into {version_dir / 'data'}")
@@ -115,10 +144,21 @@ def main(argv: list[str] | None = None) -> int:
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
     (args.pages_dir / "_headers").write_text(HEADERS)
-    (args.pages_dir / "_redirects").write_text(REDIRECT.format(latest=args.version))
+
+    # landing page + fonts at the site root (mutable across deploys)
+    web_dir = Path(__file__).resolve().parents[1]
+    index_src = web_dir / "index.html"
+    if index_src.is_file():
+        (args.pages_dir / "index.html").write_bytes(index_src.read_bytes())
+        fonts_src = web_dir / "fonts"
+        if fonts_src.is_dir():
+            n = link_tree(fonts_src, args.pages_dir / "fonts")
+            print(f"linked {n} font files into {args.pages_dir / 'fonts'}")
+    else:
+        print("warning: web/index.html missing; site root will 404", file=sys.stderr)
 
     print(f"assembled {args.pages_dir} (latest={args.version}, {len(manifest['versions'])} versions)")
-    print(f"deploy: npx wrangler pages deploy {args.pages_dir} --project-name cma-web")
+    print(f"preview: python3 -m http.server 8642 --directory {args.pages_dir}")
     return 0
 
 

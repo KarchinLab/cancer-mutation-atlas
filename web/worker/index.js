@@ -3,8 +3,10 @@
  *
  * Serves one R2 bucket (binding: BUCKET) as a versioned static site:
  *
+ *   GET /index.html           → the landing page (mutable, short cache)
+ *   GET /                     → the landing page, same as /index.html
+ *   GET /fonts/*              → landing-page fonts (day cache)
  *   GET /versions.json        → the manifest (short cache; the only mutable asset)
- *   GET /                     → latest version's page, rewritten at the edge (URL-stable)
  *   GET /version/<id>/        → that version's locus_browser.html
  *   GET /version/<id>/<path>  → immutable versioned assets (data/, provenance.json)
  *
@@ -12,10 +14,12 @@
  * public URL with the Cache-Control set here; R2 is hit only on cache miss.
  *
  * Publishing flow lives in docs/web-deployment.md. All /version/* content is
- * immutable — publish = upload objects + one atomic versions.json PUT.
+ * immutable — publish = upload objects + one atomic versions.json PUT. The
+ * landing page resolves its release links client-side against the manifest.
  */
 
 const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
+const LANDING_CACHE = "public, max-age=300";
 const MANIFEST_CACHE = "public, max-age=300";
 
 const CONTENT_TYPES = {
@@ -25,6 +29,10 @@ const CONTENT_TYPES = {
   png: "image/png",
   ico: "image/x-icon",
   txt: "text/plain; charset=utf-8",
+  tsv: "text/tab-separated-values; charset=utf-8",
+  parquet: "application/vnd.apache.parquet",
+  woff: "font/woff",
+  woff2: "font/woff2",
 };
 
 function contentTypeOf(pathname) {
@@ -51,7 +59,10 @@ function notFound(url, message) {
  */
 async function serveObject(request, env, ctx, key, url, cacheControl) {
   const isHead = request.method === "HEAD";
-  const cacheKey = new Request(url.href, { method: "GET" });
+  // Cache under the bare path: state params like ?locus=… are consumed by the
+  // page's JS, not by the served bytes, so query variants must not fragment
+  // the edge cache.
+  const cacheKey = new Request(url.origin + url.pathname, { method: "GET" });
   const cache = caches.default;
 
   if (!isHead) {
@@ -112,15 +123,16 @@ export default {
       return serveObject(request, env, ctx, "versions.json", url, MANIFEST_CACHE);
     }
 
-    // site root → latest version's page, same URL (edge rewrite, not a redirect)
-    if (pathname === "/") {
-      const manifestObject = await env.BUCKET.get("versions.json");
-      if (manifestObject === null) return notFound(url, "no versions published");
-      const manifest = await manifestObject.json();
-      if (!manifest.latest) return notFound(url, "manifest has no latest version");
-      const key = `version/${manifest.latest}/locus_browser.html`;
-      // keep caching keyed on the original "/" URL
-      return serveObject(request, env, ctx, key, url, IMMUTABLE_CACHE);
+    // site root → landing page (mutable, short cache); the landing page links
+    // to the latest version's browser via the manifest, fetched client-side
+    if (pathname === "/" || pathname === "/index.html") {
+      return serveObject(request, env, ctx, "index.html", url, LANDING_CACHE);
+    }
+
+    // landing-page fonts (day cache; stable assets served at the site root)
+    if (pathname.startsWith("/fonts/")) {
+      return serveObject(request, env, ctx, pathname.slice(1), url,
+                         "public, max-age=86400");
     }
 
     // bare /version/<id> or /version/<id>/ → that version's page

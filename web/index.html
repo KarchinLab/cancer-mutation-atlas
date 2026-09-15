@@ -173,8 +173,11 @@
               </tbody>
             </table>
           </div>
-          <!-- Replace the release-relative links and add verified beta1 totals when the release bundle is available. Source cohort sizes are not post-filter atlas counts. -->
-          <p><strong>Release sample and mutation counts:</strong> see the <a href="../workflow/prepared/qc_report.html">beta1 QC report</a> for the included studies, input samples, retained patient units, mutation counts, and filtering losses. Sample counts describe study preparation; prevalence uses the patient units retained after collation.</p>
+          <!-- Release-relative links carry a data-versioned attribute naming the
+               file inside /version/<id>/. Locally (no versions.json) they fall
+               back to the repo-relative paths below; when deployed, the boot
+               script resolves them against the manifest's latest entry. -->
+          <p><strong>Release sample and mutation counts:</strong> see the <a href="../workflow/prepared/qc_report.html" data-versioned="qc_report.html">beta1 QC report</a> for the included studies, input samples, retained patient units, mutation counts, and filtering losses. Sample counts describe study preparation; prevalence uses the patient units retained after collation.</p>
 
           <h3 id="version-history">Version history</h3>
           <div class="release">
@@ -191,9 +194,9 @@
               <h3>Download the data</h3>
               <p>Use the germline-filtered atlas for your own analyses. The TSV contains one row per variant with cancer-type and study counts. Parquet files provide one row per variant and cancer type or study, ready for Python, R, or SQL.</p>
               <ul class="download-links" aria-label="Atlas downloads">
-                <li><a href="../workflow/prepared/atlas.tsv" download>Atlas TSV</a></li>
-                <li><a href="../workflow/prepared/atlas.oncotree.parquet" download>OncoTree Parquet</a></li>
-                <li><a href="../workflow/prepared/atlas.study.parquet" download>Study Parquet</a></li>
+                <li><a href="../workflow/prepared/atlas.tsv" download data-versioned="atlas.tsv">Atlas TSV</a></li>
+                <li><a href="../workflow/prepared/atlas.oncotree.parquet" download data-versioned="atlas.oncotree.parquet">OncoTree Parquet</a></li>
+                <li><a href="../workflow/prepared/atlas.study.parquet" download data-versioned="atlas.study.parquet">Study Parquet</a></li>
               </ul>
               <p class="note">Coordinates use GRCh38 and 1-based VCF positions. Downloads retain directly assigned OncoTree counts; combine counts with the matching OncoTree hierarchy when analyzing broader groups. Record the atlas version with your results.</p>
             </div>
@@ -212,8 +215,8 @@
             <div>
               <h3>Explore on the web</h3>
               <p>Explore how mutation prevalence varies between cancer types using the CMA locus browser. Expand the cancer tree to compare related diagnoses and inspect carrier counts alongside the number of patients tested.</p>
-              <p><a href="locus_browser.html">Open the locus browser demo</a></p>
-              <p class="note">The browser bundled here uses example variants and demonstration counts; it is not a search of the beta1 atlas.</p>
+              <p><a href="locus_browser.html" data-versioned="locus_browser.html">Open the locus browser</a></p>
+              <p class="note">From a published release this opens the atlas browser for the latest version; the copy bundled in the repo uses example variants and demonstration counts.</p>
             </div>
           </div>
         </section>
@@ -226,5 +229,31 @@
       <p><a href="https://github.com/KarchinLab/cancer-mutation-atlas">Source code and documentation</a></p>
     </div>
   </footer>
+  <script>
+    // Resolve release-relative links against the published manifest, so the
+    // landing page always points at the latest version's browser, QC report,
+    // and downloads. Same discovery pattern as the locus browser's version
+    // switcher; without a manifest (local repo preview) the markup's
+    // repo-relative fallbacks stay put.
+    (async () => {
+      let manifest = null;
+      for (const p of ['versions.json', '../versions.json', '../../versions.json']) {
+        try {
+          const res = await fetch(p);
+          if (!res.ok) continue;
+          manifest = await res.json();
+          break;
+        } catch { /* try next candidate */ }
+      }
+      if (!manifest || !Array.isArray(manifest.versions)) return;
+      const latest = manifest.versions.find(v => v.id === manifest.latest)
+        || manifest.versions[manifest.versions.length - 1];
+      if (!latest || !latest.url) return;
+      const base = latest.url.endsWith('/') ? latest.url : latest.url + '/';
+      for (const a of document.querySelectorAll('a[data-versioned]')) {
+        a.href = base + a.dataset.versioned;
+      }
+    })();
+  </script>
 </body>
 </html>

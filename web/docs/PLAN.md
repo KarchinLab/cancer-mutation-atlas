@@ -90,10 +90,11 @@ reportability mask mechanism in the architecture note consumes those flags.
 
 - `provenance.json` generation is manual (runbook step 3); could fold into
   the exporter (full DB SHA-256 costs one pass over 896 MB).
-- Migrate Pages → R2+Worker before ~4 versions accumulate (commands already
-  in the runbook).
 - OncoTree rollup location (browser vs pipeline) — decide when the
   cancer-type view is designed.
+- Per-URL access logging: the Worker dashboard shows aggregate invocations
+  only; if "most searched loci" analytics are ever wanted, add sampled
+  request records from `web/worker/index.js` to a dedicated R2 prefix.
 - Astro/prerendered HTML: locus browser is a single client-rendered page;
   crawlable prerendered gene/cancer-type pages are deferred until those page
   types exist.

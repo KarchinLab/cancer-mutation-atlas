@@ -115,6 +115,7 @@
 
     --red-50: rgba(217, 58, 29, 0.18);
     --cyan-50: rgba(0, 188, 212, 0.15);
+    --amber-50: rgba(245, 179, 53, 0.14);
     --census-untested: #3a3945;
 
     --cma-ts: 46%;
@@ -161,6 +162,22 @@ header.masthead {
 .version-header-group select:focus-visible {
   outline: none; box-shadow: var(--ring-focus); border-color: var(--border-focus);
 }
+.version-latest {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-family: var(--font-ui); font-size: 12px; font-weight: 600;
+  color: var(--ink-700); background: var(--amber-50);
+  border: 1px solid var(--amber-500); border-radius: var(--radius-pill);
+  padding: 3px 12px; text-decoration: none; cursor: pointer;
+}
+.version-latest::before {
+  content: ''; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--amber-500); flex: none;
+}
+.version-latest:hover { border-color: var(--red-500); text-decoration: underline; }
+.version-latest:focus-visible {
+  outline: none; box-shadow: var(--ring-focus); border-color: var(--border-focus);
+}
+.version-latest[hidden] { display: none; }
 
 .cma-eyebrow {
   font-family: var(--font-label);
@@ -562,6 +579,7 @@ footer code {
       <div class="version-header-group" id="version-select-group" hidden>
         <label for="version-select">Version</label>
         <select id="version-select"></select>
+        <a class="version-latest" id="version-latest-link" hidden></a>
       </div>
     </div>
     <h1>OncoTree Somatic Mutation Prevalence & Confidence Intervals</h1>
@@ -607,6 +625,8 @@ function createCmaLocusWidget(container, options) {
   const variantName = options.variantName || 'Variant';
   const coords = options.coords || '';
   const versionLabel = options.versionLabel || '';
+  const initialState = options.initialState;
+  const onState = options.onState;
   const allTissues = Object.values(directCounts).reduce((total, counts) => {
     total[0] += Number(counts[0]) || 0;
     total[1] += Number(counts[1]) || 0;
@@ -707,6 +727,13 @@ function createCmaLocusWidget(container, options) {
     selected: 'LUAD',
     open: new Set()
   };
+  // restore shared view state over the defaults (deep link, or carried over
+  // from the previous widget instance when switching variants)
+  if (initialState) {
+    for (const k of ['q', 'mode', 'sortBy', 'sortDir', 'onlyData', 'minN', 'log', 'selected']) {
+      if (initialState[k] !== undefined && initialState[k] !== null) state[k] = initialState[k];
+    }
+  }
 
   const passes = n => !state.onlyData || n.cr > 0;
 
@@ -962,9 +989,17 @@ function createCmaLocusWidget(container, options) {
     rowsEl.innerHTML = out.length ? out.join('') : '<p class="empty">No matching OncoTree cancer types found.</p>';
   }
 
+  function snapshot() {
+    return {
+      q: state.q, mode: state.mode, sortBy: state.sortBy, sortDir: state.sortDir,
+      onlyData: state.onlyData, minN: state.minN, log: state.log, selected: state.selected
+    };
+  }
+
   function render() {
     renderHeader();
     renderRows();
+    if (onState) onState(snapshot());
   }
 
   function select(code) {
@@ -1070,17 +1105,18 @@ function createCmaLocusWidget(container, options) {
     render();
   });
 
-  // Pre-expand ancestors of LUAD
-  select('LUAD');
+  // Pre-expand ancestors of the selected cancer type (default LUAD)
+  select(state.selected);
   render();
 
   return {
     updateCounts: function(newDirectCounts, newVariantName) {
+      // re-create the widget but carry over the current view state (and the
+      // onState hook), so sort/filter/mode survive a variant switch
       createCmaLocusWidget(container, {
-        baseNodes: baseNodes,
+        ...options,
         directCounts: newDirectCounts,
-        variantName: newVariantName || variantName,
-        matchContext: matchContext
+        variantName: newVariantName || variantName
       });
     }
   };
@@ -1088,6 +1124,74 @@ function createCmaLocusWidget(container, options) {
 
 const mount = document.getElementById('cma-widget-mount');
 let currentWidget = null;
+
+// --------------------------------------------------------------- shareable URL
+// The query string carries the full view state so any view can be copied and
+// pasted, and so the state is visible to server logs and to a future
+// server-side renderer:
+//
+//   ?locus=BRAF&v=gene:1&mode=flat&sort=name&dir=asc&q=lung&min=10&data=0&log=1&sel=LUAD
+//
+//   locus  search-box text — re-run at boot (coordinate or gene symbol)
+//   v      variant-dropdown selection: top:<i> / pos:<i> / gene:<i> / demo key
+//   mode   tree (default, omitted) | flat
+//   sort   header sort key (default 'est', omitted)   dir=asc overrides 'desc'
+//   q      OncoTree filter text      min=  tested-patient threshold (default 50)
+//   data=0 disables 'only sequenced at this site'    log=1  log CI axis
+//   sel    selected OncoTree code (default 'LUAD', omitted)
+//
+// Only non-default values are written. The version is part of the path
+// (/version/<id>/…), so a copied link pins code, data, and view together.
+// (Legacy #fragment links from early builds are still read, never written.)
+const URL_PARAMS = location.search.length > 1
+  ? new URLSearchParams(location.search)
+  : new URLSearchParams(location.hash.replace(/^#/, ''));
+let WIDGET_STATE = {
+  mode: URL_PARAMS.get('mode') || undefined,
+  sortBy: URL_PARAMS.get('sort') || undefined,
+  sortDir: URL_PARAMS.get('dir') || undefined,
+  q: URL_PARAMS.has('q') ? URL_PARAMS.get('q') : undefined,
+  minN: URL_PARAMS.has('min') ? +URL_PARAMS.get('min') : undefined,
+  onlyData: URL_PARAMS.has('data') ? URL_PARAMS.get('data') !== '0' : undefined,
+  log: URL_PARAMS.has('log') ? URL_PARAMS.get('log') === '1' : undefined,
+  selected: URL_PARAMS.get('sel') || undefined
+};
+let urlSyncTimer = null;
+
+function scheduleSyncUrl() {
+  clearTimeout(urlSyncTimer);
+  urlSyncTimer = setTimeout(syncUrl, 250); // debounce the OncoTree filter typing
+}
+
+function syncUrl() {
+  const p = new URLSearchParams();
+  const w = WIDGET_STATE || {};
+  if (w.mode === 'flat') p.set('mode', 'flat');
+  if (w.sortBy && w.sortBy !== 'est') p.set('sort', w.sortBy);
+  if (w.sortDir && w.sortDir !== 'desc') p.set('dir', 'asc');
+  if (w.q) p.set('q', w.q);
+  if (w.minN != null && w.minN !== 50) p.set('min', String(w.minN));
+  if (w.onlyData === false) p.set('data', '0');
+  if (w.log) p.set('log', '1');
+  if (w.selected && w.selected !== 'LUAD') p.set('sel', w.selected);
+  const sel = document.getElementById('variant-select');
+  if (sel.value && sel.value !== 'KRAS_G12C') p.set('v', sel.value);
+  const locus = document.getElementById('locus-search').value.trim();
+  if (locus) p.set('locus', locus);
+  const qs = p.toString();
+  history.replaceState(null, '', location.pathname + (qs ? '?' + qs : ''));
+}
+
+function applyUrlVariant(v) {
+  if (!v) return false;
+  const sel = document.getElementById('variant-select');
+  const opt = [...sel.options].find(o => o.value === v);
+  if (!opt) return false;
+  sel.value = v;
+  if (opt._load) opt._load();
+  else loadVariant(v);
+  return true;
+}
 
 // Search/status messages surface in the widget's status block (status-sub line).
 function setStatusNote(text) {
@@ -1102,7 +1206,9 @@ function renderWidget(label, coords, counts, version) {
     directCounts: counts,
     variantName: label,
     coords: coords || '',
-    versionLabel: version || (REAL.meta ? 'CMA ' + REAL.buildLabel : 'synthetic demo data')
+    versionLabel: version || (REAL.meta ? 'CMA ' + REAL.buildLabel : 'synthetic demo data'),
+    initialState: WIDGET_STATE,
+    onState: s => { WIDGET_STATE = s; scheduleSyncUrl(); }
   });
 }
 
@@ -1359,13 +1465,14 @@ async function searchGene(query) {
 
 function runSearch() {
   const q = document.getElementById('locus-search').value.trim();
-  if (!q) return;
+  if (!q) return null;
   const coord = parseCoordinate(q);
   if (coord) {
-    searchCoordinate(coord.chrom, coord.pos).catch(err => { console.error(err); setStatusNote('Search failed: ' + err.message); });
-  } else {
-    searchGene(q).catch(err => { console.error(err); setStatusNote('Search failed: ' + err.message); });
+    return searchCoordinate(coord.chrom, coord.pos)
+      .catch(err => { console.error(err); setStatusNote('Search failed: ' + err.message); });
   }
+  return searchGene(q)
+    .catch(err => { console.error(err); setStatusNote('Search failed: ' + err.message); });
 }
 
 async function bootRealData() {
@@ -1443,14 +1550,36 @@ async function bootVersionSwitcher() {
     o.selected = true;
     sel.insertBefore(o, sel.firstChild);
   }
+  // stale-version notice: when the page is a published version but not the
+  // manifest's latest, surface an amber pill linking to the newest one.
+  const warn = document.getElementById('version-latest-link');
+  if (current && manifest.latest && current !== manifest.latest) {
+    const latest = manifest.versions.find(v => v.id === manifest.latest);
+    if (latest && latest.url) {
+      warn.href = (latest.url.endsWith('/') ? latest.url : latest.url + '/') + 'locus_browser.html';
+      warn.textContent = `Newer version available: ${manifest.latest}`;
+      warn.hidden = false;
+    }
+  }
   sel.addEventListener('change', e => {
     if (e.target.value) location.href = e.target.value + 'locus_browser.html';
   });
   document.getElementById('version-select-group').hidden = false;
 }
 
-// Initial load: real data if available, otherwise the synthetic demos
+// Initial load: real data if available, otherwise the synthetic demos. A
+// shareable hash (#locus=… / #v=…) is applied once the dropdown is populated.
 bootRealData().then(ok => {
+  const locus = URL_PARAMS.get('locus');
+  const v = URL_PARAMS.get('v');
+  if (locus) {
+    document.getElementById('locus-search').value = locus;
+    const p = runSearch();
+    // restore the exact allele within the restored search results
+    if (p && v) p.then(() => { applyUrlVariant(v); });
+    return;
+  }
+  if (v && applyUrlVariant(v)) return;
   if (!ok) {
     console.info('CMA locus browser: no data/ artifacts — demo mode');
     loadVariant('KRAS_G12C');
