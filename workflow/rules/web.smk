@@ -4,7 +4,6 @@ import re
 
 WEB_ROOT = Path(workflow.basedir).parent / "web"
 WEB_SITE = config.get("web_site_dir", f"{OUT}/website")
-WEB_STAGE = f"{OUT}/webstage"
 
 
 def _web_release_input(wildcards):
@@ -25,7 +24,7 @@ rule web_export:
         database=f"{OUT}/cma.sqlite",
         exporter=str(SCRIPTS / "export_web_loci.py"),
     output:
-        data=directory(f"{WEB_STAGE}/{{web_version}}/web_data"),
+        data=directory(f"{WEB_SITE}/version/{{web_version}}/data"),
     params:
         top=config.get("web_top", 500),
         chunk_size=config.get("web_chunk_size", 1000),
@@ -36,7 +35,7 @@ rule web_export:
 
 rule web_assemble:
     input:
-        data=f"{WEB_STAGE}/{{web_version}}/web_data",
+        data=f"{WEB_SITE}/version/{{web_version}}/data",
         database=f"{OUT}/cma.sqlite",
         page=str(WEB_ROOT / "locus_browser.html"),
         publisher=str(WEB_ROOT / "scripts/publish_pages.py"),
@@ -49,11 +48,9 @@ rule web_assemble:
     output:
         provenance=f"{WEB_SITE}/version/{{web_version}}/provenance.json",
     params:
-        bundle=lambda w: f"{WEB_STAGE}/{w.web_version}",
+        prepared=OUT,
         site=WEB_SITE,
     shell:
-        "cp {input.page:q} {input.report:q} {input.atlas:q}"
-        " {input.oncotree:q} {input.study:q} {params.bundle:q}/ && "
         "python {input.publisher:q} --version {wildcards.web_version:q}"
-        " --bundle {params.bundle:q} --pages-dir {params.site:q}"
+        " --prepared-dir {params.prepared:q} --pages-dir {params.site:q}"
         " --source-db {input.database:q}"

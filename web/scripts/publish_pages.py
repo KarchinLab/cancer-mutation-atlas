@@ -1,39 +1,12 @@
-"""Assemble a static deploy directory matching the production site layout.
+"""Finalize a web release after exporting directly into version/<id>/data/.
 
-Production is R2 + routing Worker (web/worker/, see docs/web-deployment.md).
-This script assembles the same URL tree as a plain static directory, for local
-preview of exactly what production serves (and as an emergency static-host
-fallback):
+From the repo root:
+    uv run python web/scripts/publish_pages.py --version 2026.09.09 \
+        --pages-dir workflow/prepared/website --prepared-dir workflow/prepared \
+        --source-db workflow/prepared/cma.sqlite
 
-- index.html + fonts/   landing page, copied to the root on every run
-- version/<id>/…        immutable version bundles
-- versions.json         merged manifest (single source of truth for "latest")
-- _headers              cache rules, mirroring the Worker's Cache-Control
-
-Usage (from web/, after building artifacts per docs/web-deployment.md steps 1–3):
-
-    uv run python publish_pages.py \
-        --version 2026.09.09 \
-        --bundle /export/staging          # dir with locus_browser.html,
-                                          # provenance.json, web_data/,
-                                          # qc_report.html, atlas.tsv, parquets
-        --pages-dir dist                  # assembled deploy root
-
-Then publish (single upload; rclone copies only new/changed files — see
-docs/web-deployment.md runbook):
-
-    rclone copy dist <r2-remote>:<bucket> --transfers 32
-
-Or preview locally:
-
-    python3 -m http.server 8642 --directory dist
-
-The script hardlinks artifact files (no data copy), auto-generates
-provenance.json from the exporter's meta.json unless the bundle provides one,
-links the release files (qc_report.html, atlas.tsv, the parquets) into the
-version dir, copies the landing page + web/fonts/ to the root, and merges the
-new version into versions.json. Re-running for a new version never touches
-previous versions' files, so old URLs stay immutable.
+Copies HTML and downloads, writes provenance, and updates versions.json last.
+Upload the resulting site directory separately with rclone.
 """
 
 from __future__ import annotations
@@ -41,6 +14,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -88,7 +63,7 @@ def link_tree(src: Path, dst: Path) -> int:
         if target.exists():
             target.unlink()
         try:
-            target.hardlink_to(p.resolve())
+            os.link(p.resolve(), target)
         except OSError:  # cross-device: fall back to copy
             target.write_bytes(p.read_bytes())
         count += 1
@@ -113,9 +88,9 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def make_provenance(bundle: Path, version: str, source_db: Path | None) -> dict:
+def make_provenance(version_dir: Path, version: str, source_db: Path) -> dict:
     """Build provenance.json from the exporter's meta.json (+ git + --source-db)."""
-    meta = json.loads((bundle / "web_data" / "meta.json").read_text())
+    meta = json.loads((version_dir / "data" / "meta.json").read_text())
     return {
         "version": version,
         "code": {
@@ -124,7 +99,7 @@ def make_provenance(bundle: Path, version: str, source_db: Path | None) -> dict:
         },
         "source_db": {
             "path": meta.get("source_db"),
-            "sha256": sha256_file(source_db) if source_db else None,
+            "sha256": sha256_file(source_db),
             "sha256_prefix": meta.get("source_sha_prefix"),
             "schema_version": meta.get("schema_version"),
             "allele_count": meta.get("allele_count"),
@@ -136,57 +111,36 @@ def make_provenance(bundle: Path, version: str, source_db: Path | None) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--version", required=True, help="version id, e.g. 2026.09.09")
-    ap.add_argument("--bundle", required=True, type=Path,
-                    help="staging dir: locus_browser.html, provenance.json, web_data/")
+    ap.add_argument("--prepared-dir", required=True, type=Path,
+                    help="workflow outputs: qc_report.html, atlas.tsv, and parquets")
     ap.add_argument("--pages-dir", type=Path, default=Path("dist"))
-    ap.add_argument("--source-db", type=Path, default=None,
+    ap.add_argument("--source-db", type=Path, required=True,
                     help="cma.sqlite to hash into provenance.json's "
-                         "source_db.sha256 (one streaming pass; omitted = null)")
+                         "source_db.sha256 (one streaming pass)")
     args = ap.parse_args(argv)
 
-    bundle = args.bundle
-    for required in ("locus_browser.html", "web_data/meta.json"):
-        if not (bundle / required).is_file():
-            print(f"error: {bundle / required} missing — is --bundle the staging dir?", file=sys.stderr)
+    version_dir = args.pages_dir / "version" / args.version
+    web_dir = Path(__file__).resolve().parents[1]
+    required_files = [version_dir / "data/meta.json", args.source_db,
+                      web_dir / "locus_browser.html", web_dir / "index.html"]
+    required_files.extend(args.prepared_dir / name for name in VERSION_EXTRAS)
+    for required in required_files:
+        if not required.is_file():
+            print(f"error: {required} missing", file=sys.stderr)
             return 1
 
-    version_dir = args.pages_dir / "version" / args.version
-    version_dir.mkdir(parents=True, exist_ok=True)
-
-    # page + provenance (a bundle-provided provenance.json overrides the
-    # auto-generated one)
-    (version_dir / "locus_browser.html").write_bytes((bundle / "locus_browser.html").read_bytes())
-    prov_src = bundle / "provenance.json"
-    if prov_src.is_file():
-        (version_dir / "provenance.json").write_bytes(prov_src.read_bytes())
-    else:
-        prov = make_provenance(bundle, args.version, args.source_db)
-        if prov["source_db"]["sha256"] is None:
-            print("note: provenance.json auto-generated without full source-DB "
-                  "sha256 (pass --source-db <cma.sqlite> to include it)", file=sys.stderr)
-        (version_dir / "provenance.json").write_text(json.dumps(prov, indent=2) + "\n")
-
-    # release files linked from the landing page (absent in early bundles)
+    shutil.copyfile(web_dir / "locus_browser.html", version_dir / "locus_browser.html")
     for name in VERSION_EXTRAS:
-        p = bundle / name
-        if p.is_file():
-            (version_dir / name).write_bytes(p.read_bytes())
-        else:
-            print(f"note: {name} not in bundle; skipping", file=sys.stderr)
-
-    # artifacts (hardlinked)
-    n = link_tree(bundle / "web_data", version_dir / "data")
-    print(f"linked {n} artifact files into {version_dir / 'data'}")
+        shutil.copyfile(args.prepared_dir / name, version_dir / name)
+    prov = make_provenance(version_dir, args.version, args.source_db)
+    (version_dir / "provenance.json").write_text(json.dumps(prov, indent=2) + "\n")
 
     # manifest: merge with any existing dist manifest
     manifest_path = args.pages_dir / "versions.json"
     manifest = {"latest": args.version, "versions": []}
     if manifest_path.is_file():
-        try:
-            manifest = json.loads(manifest_path.read_text())
-        except json.JSONDecodeError:
-            print("warning: existing versions.json unparseable; recreating", file=sys.stderr)
-    meta = json.loads((bundle / "web_data" / "meta.json").read_text())
+        manifest = json.loads(manifest_path.read_text())
+    meta = json.loads((version_dir / "data" / "meta.json").read_text())
     entry = {
         "id": args.version,
         "url": f"/version/{args.version}/",
@@ -198,12 +152,10 @@ def main(argv: list[str] | None = None) -> int:
     manifest["versions"] = [v for v in manifest.get("versions", []) if v.get("id") != args.version]
     manifest["versions"].append(entry)
     manifest["latest"] = args.version
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
     (args.pages_dir / "_headers").write_text(HEADERS)
 
     # landing page + fonts at the site root (mutable across deploys)
-    web_dir = Path(__file__).resolve().parents[1]
     index_src = web_dir / "index.html"
     if index_src.is_file():
         (args.pages_dir / "index.html").write_bytes(index_src.read_bytes())
@@ -213,6 +165,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"linked {n} font files into {args.pages_dir / 'fonts'}")
     else:
         print("warning: web/index.html missing; site root will 404", file=sys.stderr)
+
+    # Advertise the release only after all files are ready.
+    manifest_tmp = manifest_path.with_suffix(".json.tmp")
+    manifest_tmp.write_text(json.dumps(manifest, indent=2) + "\n")
+    manifest_tmp.replace(manifest_path)
 
     print(f"assembled {args.pages_dir} (latest={args.version}, {len(manifest['versions'])} versions)")
     print(f"publish: rclone copy {args.pages_dir} <r2-remote>:<bucket> --transfers 32")

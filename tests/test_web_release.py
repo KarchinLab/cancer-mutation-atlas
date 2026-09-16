@@ -1,6 +1,7 @@
 """Exercise export compatibility and the optional local release target."""
 
 import datetime
+import errno
 import hashlib
 import importlib.util
 import json
@@ -13,6 +14,31 @@ from types import SimpleNamespace
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize("cross_device", [False, True])
+def test_publish_without_path_hardlink_to(tmp_path, monkeypatch, cross_device):
+    spec = importlib.util.spec_from_file_location(
+        "publish_pages", REPO / "web/scripts/publish_pages.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.delattr(Path, "hardlink_to", raising=False)
+    if cross_device:
+
+        def fail_link(*args, **kwargs):
+            raise OSError(errno.EXDEV, "Cross-device link")
+
+        monkeypatch.setattr(module.os, "link", fail_link)
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "meta.json").write_text('{"format":2}')
+    target = tmp_path / "target"
+    for _ in range(2):
+        assert module.link_tree(source, target) == 1
+        assert (target / "meta.json").read_bytes() == (source / "meta.json").read_bytes()
+        assert (target / "meta.json").samefile(source / "meta.json") is not cross_device
 
 
 def make_database(path):
@@ -28,6 +54,54 @@ def make_database(path):
             INSERT INTO coverage VALUES ('chr7', 0, 200, 1);
             INSERT INTO coverage_counts VALUES (1, '{"LUAD":10}');
         """)
+
+
+def test_finalize_failure_preserves_manifest_and_export(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "publish_pages", REPO / "web/scripts/publish_pages.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    site = tmp_path / "site"
+    data = site / "version/2026.09.09/data"
+    data.mkdir(parents=True)
+    meta = data / "meta.json"
+    meta.write_text('{"format":2}')
+    original_inode = meta.stat().st_ino
+    manifest = site / "versions.json"
+    original_manifest = '{"latest":"old","versions":[{"id":"old"}]}'
+    manifest.write_text(original_manifest)
+    prepared = tmp_path / "prepared"
+    prepared.mkdir()
+    for name in module.VERSION_EXTRAS:
+        (prepared / name).write_text("fixture")
+    database = prepared / "cma.sqlite"
+    make_database(database)
+    command = [
+        "--version",
+        "2026.09.09",
+        "--pages-dir",
+        str(site),
+        "--prepared-dir",
+        str(prepared),
+        "--source-db",
+        str(database),
+    ]
+    original_link_tree = module.link_tree
+
+    def fail_fonts(*args):
+        raise OSError("simulated font copy failure")
+
+    monkeypatch.setattr(module, "link_tree", fail_fonts)
+    with pytest.raises(OSError, match="font copy failure"):
+        module.main(command)
+    assert manifest.read_text() == original_manifest
+    monkeypatch.setattr(module, "link_tree", original_link_tree)
+    assert module.main(command) == 0
+    assert json.loads(manifest.read_text())["latest"] == "2026.09.09"
+    assert meta.stat().st_ino == original_inode
+    assert meta.read_text() == '{"format":2}'
 
 
 def test_export_without_datetime_utc(tmp_path, monkeypatch):
@@ -101,3 +175,4 @@ def test_web_release_target(tmp_path):
     assert manifest["latest"] == "2026.09.09-2"
     assert len(manifest["versions"]) == 2
     assert (prepared / "website/version/2026.09.09/data/meta.json").is_file()
+    assert not (prepared / "webstage").exists()

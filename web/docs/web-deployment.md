@@ -92,19 +92,14 @@ report, and downloads from the same workflow run.
 ```sh
 ID=2026.09.09
 uv run python scripts/export_web_loci.py workflow/prepared/cma.sqlite \
-    --out /export/staging/web_data --top 500 --chunk-size 1000
-cp web/locus_browser.html /export/staging/
-cp workflow/prepared/qc_report.html workflow/prepared/atlas.tsv \
-   workflow/prepared/atlas.oncotree.parquet workflow/prepared/atlas.study.parquet \
-   /export/staging/
+    --out "/export/site/version/$ID/data" --top 500 --chunk-size 1000
 uv run python web/scripts/publish_pages.py \
-    --version "$ID" --bundle /export/staging --pages-dir /export/site \
+    --version "$ID" --prepared-dir workflow/prepared --pages-dir /export/site \
     --source-db workflow/prepared/cma.sqlite
 rclone copy /export/site r2:cma-web --transfers 32
 ```
 
-The publisher places staging `web_data/` under `version/$ID/data/` and records
-the full database checksum. Keep `/export/site/` between releases.
+Keep `/export/site/` between releases.
 
 ## Hosting
 
