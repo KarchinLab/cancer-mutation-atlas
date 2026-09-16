@@ -1,0 +1,115 @@
+# Publishing CMA web versions
+
+Tag the code, build the site with Snakemake, then upload it to R2.
+Use `YYYY.MM.DD` for release IDs, adding `-2`, `-3`, etc. for same-day releases.
+Never overwrite a published version.
+
+## Prerequisites
+
+- R2 bucket and routing Worker configured (see [Hosting](#hosting)).
+- Cluster tools: `git`, `uv`, and `rclone` with an R2 remote such as `r2:cma-web`.
+
+## 1. Tag the code
+
+On your workstation, at the commit to release:
+
+```sh
+git tag -a cma-web/2026.09.09 -m "CMA web 2026.09.09"
+git push origin cma-web/2026.09.09
+```
+
+Optionally add a short release summary to the tag message.
+
+## 2. Build (cluster)
+
+```sh
+cd <repo>
+git fetch origin --tags
+git switch --detach cma-web/2026.09.09
+cd workflow
+ID=2026.09.09
+uv run --extra workflow snakemake web_release --cores 1 \
+    --config web_version="$ID"
+```
+
+Output: `prepared/website/`, ready to upload. This includes the browser,
+QC report, downloads, and database checksum. Missing workflow inputs are built
+automatically. Keep this directory between releases to preserve old versions
+and the manifest.
+
+Optional `--config` settings: `web_site_dir` (default `prepared/website`),
+`web_top` (500), `web_chunk_size` (1000). Paths are relative to `workflow/`.
+
+## 3. Upload
+
+From `workflow/`:
+
+```sh
+rclone copy prepared/website r2:cma-web --transfers 32
+```
+
+Upload raw files, not `.gz`. If you set `web_site_dir`, use that path instead.
+
+## 4. Verify
+
+```sh
+curl -fsS https://<domain>/versions.json | jq .latest
+curl -fI "https://<domain>/version/$ID/data/meta.json"
+curl -fI "https://<domain>/version/$ID/qc_report.html"
+```
+
+Open the site and check the release links, version switcher, and gene search.
+The manifest caches for 300 seconds; purge `/versions.json` to update immediately.
+
+To roll back, set `latest` in `prepared/website/versions.json` to the previous
+release, repeat the upload, and purge the manifest cache.
+
+## Published layout
+
+```text
+/index.html
+/fonts/
+/versions.json                 # release list and latest version
+/version/2026.09.09/
+├── locus_browser.html
+├── qc_report.html
+├── atlas.tsv
+├── atlas.oncotree.parquet
+├── atlas.study.parquet
+├── provenance.json             # code commit and full database SHA-256
+└── data/
+    ├── meta.json
+    ├── top_variants.json
+    ├── search/<p1><p2>.json
+    └── chunks/<chr>/<n>.json
+```
+
+## Manual build alternative
+
+Instead of Snakemake, run these from the tagged repo. Use the database, QC
+report, and downloads from the same workflow run.
+
+```sh
+ID=2026.09.09
+uv run python scripts/export_web_loci.py workflow/prepared/cma.sqlite \
+    --out "/export/site/version/$ID/data" --top 500 --chunk-size 1000
+uv run python web/scripts/publish_pages.py \
+    --version "$ID" --prepared-dir workflow/prepared --pages-dir /export/site \
+    --source-db workflow/prepared/cma.sqlite
+rclone copy /export/site r2:cma-web --transfers 32
+```
+
+Keep `/export/site/` between releases.
+
+## Hosting
+
+Once, from `web/worker/`, authenticated to Cloudflare:
+
+```sh
+wrangler r2 bucket create cma-web
+wrangler deploy
+```
+
+Bind your hostname to the Worker via `wrangler.toml` routes or a Custom Domain.
+The Worker serves the whole site from R2. Root pages and the manifest cache for
+300 seconds, fonts for one day, and versioned files for one year (immutable).

@@ -1,0 +1,20 @@
+name = "cma-web"
+main = "index.js"
+compatibility_date = "2026-09-01"
+
+# Point the Worker at your domain (or bind a Custom Domain in the dashboard).
+# The Worker must own the whole hostname — it routes /, /versions.json, and
+# /version/* itself.
+#
+# NOTE: top-level keys like `routes` must appear BEFORE the first [[table]]
+# header — everything after [[r2_buckets]] belongs to that table.
+routes = [
+  { pattern = "cancermutationatlas.org", custom_domain = true }
+]
+
+# Deploy from web/worker/ (see ../docs/web-deployment.md).
+
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "cma-web"
