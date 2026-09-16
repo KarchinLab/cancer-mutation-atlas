@@ -26,7 +26,7 @@
       '\n.cma-widget .match-context .context-label { margin-right:6px; font-family:var(--font-ui); font-size:10px; font-weight:700; letter-spacing:.04em; color:var(--text-muted); }' +
       '\n.cma-widget .match-context .context-value { color:var(--text-heading); }';
     style.textContent += `
-.cma-widget .foverflow { position: absolute; top: 9px; width: 0; height: 0; border-top: 3px solid transparent; border-bottom: 3px solid transparent; }
+.cma-widget .foverflow { position: absolute; top: 5.5px; width: 0; height: 0; border-top: 3px solid transparent; border-bottom: 3px solid transparent; }
 .cma-widget .foverflow.right { right: 0; border-left: 6px solid var(--cyan-600); }
 .cma-widget .foverflow.left { left: 0; border-right: 6px solid var(--cyan-600); }
 .cma-widget .foffscale { position: absolute; top: 0; width: 7px; height: 7px; border: 2px solid var(--red-500); transform: rotate(45deg); background: var(--surface-card); }
