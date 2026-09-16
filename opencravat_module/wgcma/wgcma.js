@@ -25,6 +25,15 @@
       '\n.cma-widget .match-context { display:flex; flex-wrap:wrap; gap:4px 18px; padding:7px 12px; border:1px solid var(--border-default); border-radius:6px; background:var(--surface-card); color:var(--text-secondary); font-size:12px; }' +
       '\n.cma-widget .match-context .context-label { margin-right:6px; font-family:var(--font-ui); font-size:10px; font-weight:700; letter-spacing:.04em; color:var(--text-muted); }' +
       '\n.cma-widget .match-context .context-value { color:var(--text-heading); }';
+    style.textContent += `
+.cma-widget .foverflow { position: absolute; top: 9px; width: 0; height: 0; border-top: 3px solid transparent; border-bottom: 3px solid transparent; }
+.cma-widget .foverflow.right { right: 0; border-left: 6px solid var(--cyan-600); }
+.cma-widget .foverflow.left { left: 0; border-right: 6px solid var(--cyan-600); }
+.cma-widget .foffscale { position: absolute; top: 0; width: 7px; height: 7px; border: 2px solid var(--red-500); transform: rotate(45deg); background: var(--surface-card); }
+.cma-widget .foffscale.right { right: 0; }
+.cma-widget .foffscale.left { left: 0; }
+.cma-widget .axis-note { padding: 4px 14px; color: var(--text-secondary); font-size: 11px; }
+    `;
     document.head.appendChild(style);
   }
 
@@ -180,7 +189,7 @@
     const LOG_MIN = 0.001;
     function scalePos(v, max) {
       if (state.log) {
-        const lo = Math.log10(LOG_MIN), hi = Math.log10(Math.max(max, LOG_MIN * 10));
+        const lo = Math.log10(LOG_MIN), hi = Math.log10(max);
         const x = Math.log10(Math.max(v, LOG_MIN));
         return Math.max(0, Math.min(1, (x - lo) / (hi - lo)));
       }
@@ -188,9 +197,14 @@
     }
 
     function ciMax(list) {
-      let m = 0;
-      for (const n of list) if (n.hi !== null && n.hi > m) m = n.hi;
-      return m > 0 ? m : 1;
+      const tested = list.filter(n => n.cr > 0 && n.hi !== null);
+      const ranked = tested.filter(ciRankable);
+      const fallback = ranked.length === 0 && tested.length > 0;
+      const candidates = ranked.length ? ranked : tested;
+      let max = candidates.reduce((m, n) => Math.max(m, n.hi), 0) || 1;
+      // Use the same domain for tick labels and marks, including the log floor.
+      if (state.log) max = Math.max(max, LOG_MIN * 10);
+      return { max, fallback };
     }
 
     function ciCell(n, max) {
@@ -198,14 +212,25 @@
       const lo = scalePos(n.lo, max) * 100, hi = scalePos(n.hi, max) * 100, p = scalePos(n.est, max) * 100;
       const zero = n.vr === 0;
       const ghost = !ciRankable(n);
+      const min = state.log ? LOG_MIN : 0;
+      const clippedLeft = n.lo < min, clippedRight = n.hi > max;
+      const offscale = n.est > max ? 'right' : n.est < min ? 'left' : null;
+      const intervalWidth = n.hi < min || n.lo > max
+        ? 0 : Math.min(100 - lo, Math.max(0.6, hi - lo));
       const title = `${n.vr} of ${n.cr} tested · ${(n.est*100).toFixed(2)}% [${(n.lo*100).toFixed(2)}–${(n.hi*100).toFixed(2)}]` +
-        (ghost ? ` · below the ${state.minN}-sample threshold, not ranked` : '');
+        (ghost ? ` · below the ${state.minN}-patient threshold, not ranked` : '') +
+        (clippedLeft || clippedRight ? ' · interval extends beyond the displayed axis' : '') +
+        (offscale && !zero ? ' · point estimate is off scale' : '');
       return `<div class="forest${ghost ? ' ghost' : ''}" title="${esc(title)}">` +
         `<span class="ftrack"></span>` +
-        `<span class="fci" style="left:${lo}%;width:${Math.max(0.6, hi - lo)}%"></span>` +
-        `<span class="fcap" style="left:${lo}%"></span>` +
-        `<span class="fcap" style="left:${hi}%"></span>` +
-        (zero ? `<span class="fzero"></span>` : `<span class="fdot" style="left:${p}%"></span>`) +
+        `<span class="fci" style="left:${lo}%;width:${intervalWidth}%"></span>` +
+        (!clippedLeft && n.lo <= max ? `<span class="fcap" style="left:${lo}%"></span>` : '') +
+        (!clippedRight && n.hi >= min ? `<span class="fcap" style="left:${hi}%"></span>` : '') +
+        (clippedLeft ? '<span class="foverflow left"></span>' : '') +
+        (clippedRight ? '<span class="foverflow right"></span>' : '') +
+        (zero ? `<span class="fzero"></span>` : offscale
+          ? `<span class="foffscale ${offscale}"></span>`
+          : `<span class="fdot" style="left:${p}%"></span>`) +
         `</div>`;
     }
 
@@ -280,6 +305,7 @@
           <label class="toggle"><input type="checkbox" class="chk-log"> Log CI axis</label>
         </div>
 
+        <div class="axis-note" aria-live="polite"></div>
         <div class="frame">
           <div class="viewport">
             <div class="grid grid-el">
@@ -296,6 +322,7 @@
           <span class="item"><span class="swatch"><span class="fzero"></span><span class="fci" style="left:0;width:12px"></span></span> No patients with variant; site was sequenced</span>
           <span class="item"><span class="swatch"><span class="funtested"></span></span> No assay coverage at locus (untested gap)</span>
           <span class="item"><span class="swatch" style="opacity:.35"><span class="fci" style="left:2px;right:2px"></span><span class="fdot" style="left:12px"></span></span> Below min-tested threshold (drawn, but unranked)</span>
+          <span class="item">Arrows: interval continues off scale; hollow diamonds: off-scale estimates. Zero counts remain at the left edge.</span>
         </div>
 
     </div>
@@ -340,9 +367,9 @@
       const ticks = state.log
         ? [LOG_MIN, Math.sqrt(LOG_MIN * max), max]
         : [0, max / 2, max];
-      axisCell.innerHTML = ticks.map(t => {
+      axisCell.innerHTML = ticks.map((t, i) => {
         const lbl = t === 0 ? '0' : (t * 100 >= 1 ? (t * 100).toFixed(0) : (t * 100).toFixed(1)) + '%';
-        return `<span class="atick">${lbl}<i></i></span>`;
+        return `<span class="atick" style="left:${i * 50}%">${lbl}<i></i></span>`;
       }).join('');
   }
 
@@ -362,20 +389,21 @@
       order = [];
       const out = [];
 
+      // Search and expansion do not change the domain: both layouts share a scale.
+      const { max, fallback } = ciMax(nodes.filter(passes));
+      renderAxis(max);
+      rootEl.querySelector('.axis-note').textContent = fallback
+        ? 'No cancer types meet Min tested; axis uses all tested cancer types.'
+        : 'Axis uses all cancer types meeting Min tested, including those outside the current view.';
       let list;
       if (state.mode === 'flat') {
         list = nodes.filter(n => passes(n) && (!ss || ss.hits.has(n.c)));
         list.sort(cmp);
-        const max = ciMax(list);
-        renderAxis(max);
         for (const n of list) {
           order.push(n.c);
           out.push(rowHTML(n, 0, false, false, q, cols, max, ss));
         }
       } else {
-        const flatForMax = nodes.filter(passes);
-        const max = ciMax(flatForMax);
-        renderAxis(max);
         const walk = (n, depth) => {
           if (!passes(n)) return;
           if (ss && !ss.keep.has(n.c)) return;
