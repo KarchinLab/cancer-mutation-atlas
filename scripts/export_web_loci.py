@@ -159,9 +159,9 @@ class Exporter:
         same chromosome (None at chromosome end); the final coverage run is
         clipped to ``next_first - 1`` so chunks tile the indexed span.
         """
-        if not self.chunk:
+        if not self.chunk or self.chunk_chrom is None:
             return
-        chrom = self.chunk_chrom
+        chrom = self.chunk_chrom  # narrowed: a non-empty chunk always has its chromosome
         first, last = self.chunk[0][1], self.chunk[-1][1]
 
         counts = _variant_counts(self.c, [r[6] for r in self.chunk])
