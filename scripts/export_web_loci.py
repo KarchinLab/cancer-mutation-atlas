@@ -362,7 +362,7 @@ def export(
 
     meta = {
         "format": 2,
-        "built": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        "built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "exporter_commit": _exporter_commit(),
         "source_db": str(db_path),
         "source_sha_prefix": _file_sha_prefix(db_path),

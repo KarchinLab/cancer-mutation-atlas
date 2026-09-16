@@ -29,6 +29,17 @@ study](#adding-a-new-study) for the onboarding steps.
 
 ## Setup
 
+To assemble a web release after checking out its code tag, run from `workflow/`:
+
+```sh
+uv run --extra workflow snakemake web_release --cores 1 --config web_version=2026.09.09
+```
+
+This prepares `prepared/website/` for upload, including the locus-browser
+export, QC report, atlas downloads, and database provenance. Tagging and upload
+remain manual. See the [web deployment runbook](../web/docs/web-deployment.md)
+for release ordering, configuration, and the upload command.
+
 The base directory should be laid out like this:
 
 ```text

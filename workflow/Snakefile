@@ -520,3 +520,7 @@ rule cma_opencravat_database:
         " --oc-annotations {input.oc_annotations}"
         " --reference-fasta {input.reference_fasta}"
         " --output {output}"
+
+
+# Optional release target; deliberately excluded from rule all.
+include: "rules/web.smk"
