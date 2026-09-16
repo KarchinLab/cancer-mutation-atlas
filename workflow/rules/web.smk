@@ -30,7 +30,7 @@ rule web_export:
         top=config.get("web_top", 500),
         chunk_size=config.get("web_chunk_size", 1000),
     shell:
-        "uv run python {input.exporter:q} {input.database:q}"
+        "python {input.exporter:q} {input.database:q}"
         " --out {output.data:q} --top {params.top} --chunk-size {params.chunk_size}"
 
 
@@ -54,6 +54,6 @@ rule web_assemble:
     shell:
         "cp {input.page:q} {input.report:q} {input.atlas:q}"
         " {input.oncotree:q} {input.study:q} {params.bundle:q}/ && "
-        "uv run python {input.publisher:q} --version {wildcards.web_version:q}"
+        "python {input.publisher:q} --version {wildcards.web_version:q}"
         " --bundle {params.bundle:q} --pages-dir {params.site:q}"
         " --source-db {input.database:q}"
