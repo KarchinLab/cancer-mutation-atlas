@@ -19,21 +19,29 @@ Usage (from web/, after building artifacts per docs/web-deployment.md steps 1–
                                           # qc_report.html, atlas.tsv, parquets
         --pages-dir dist                  # assembled deploy root
 
-Then serve locally:
+Then publish (single upload; rclone copies only new/changed files — see
+docs/web-deployment.md runbook):
+
+    rclone copy dist <r2-remote>:<bucket> --transfers 32
+
+Or preview locally:
 
     python3 -m http.server 8642 --directory dist
 
-The script hardlinks artifact files (no data copy), updates versions.json
-(merging entries from an existing dist/ manifest if present), and copies the
-landing page + fonts to the root. Re-running for a new version never touches
+The script hardlinks artifact files (no data copy), auto-generates
+provenance.json from the exporter's meta.json unless the bundle provides one,
+links the release files (qc_report.html, atlas.tsv, the parquets) into the
+version dir, copies the landing page + web/fonts/ to the root, and merges the
+new version into versions.json. Re-running for a new version never touches
 previous versions' files, so old URLs stay immutable.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
-import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -87,12 +95,53 @@ def link_tree(src: Path, dst: Path) -> int:
     return count
 
 
+def git_commit(repo: Path) -> str | None:
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True,
+            text=True, timeout=10, check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def make_provenance(bundle: Path, version: str, source_db: Path | None) -> dict:
+    """Build provenance.json from the exporter's meta.json (+ git + --source-db)."""
+    meta = json.loads((bundle / "web_data" / "meta.json").read_text())
+    return {
+        "version": version,
+        "code": {
+            "commit": git_commit(Path(__file__).resolve().parents[1]) or "unknown",
+            "chunk_format": meta.get("format", 2),
+        },
+        "source_db": {
+            "path": meta.get("source_db"),
+            "sha256": sha256_file(source_db) if source_db else None,
+            "sha256_prefix": meta.get("source_sha_prefix"),
+            "schema_version": meta.get("schema_version"),
+            "allele_count": meta.get("allele_count"),
+        },
+        "built": meta.get("built"),
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--version", required=True, help="version id, e.g. 2026.09.09")
     ap.add_argument("--bundle", required=True, type=Path,
                     help="staging dir: locus_browser.html, provenance.json, web_data/")
     ap.add_argument("--pages-dir", type=Path, default=Path("dist"))
+    ap.add_argument("--source-db", type=Path, default=None,
+                    help="cma.sqlite to hash into provenance.json's "
+                         "source_db.sha256 (one streaming pass; omitted = null)")
     args = ap.parse_args(argv)
 
     bundle = args.bundle
@@ -104,10 +153,18 @@ def main(argv: list[str] | None = None) -> int:
     version_dir = args.pages_dir / "version" / args.version
     version_dir.mkdir(parents=True, exist_ok=True)
 
-    # page + provenance
+    # page + provenance (a bundle-provided provenance.json overrides the
+    # auto-generated one)
     (version_dir / "locus_browser.html").write_bytes((bundle / "locus_browser.html").read_bytes())
-    if (bundle / "provenance.json").is_file():
-        (version_dir / "provenance.json").write_bytes((bundle / "provenance.json").read_bytes())
+    prov_src = bundle / "provenance.json"
+    if prov_src.is_file():
+        (version_dir / "provenance.json").write_bytes(prov_src.read_bytes())
+    else:
+        prov = make_provenance(bundle, args.version, args.source_db)
+        if prov["source_db"]["sha256"] is None:
+            print("note: provenance.json auto-generated without full source-DB "
+                  "sha256 (pass --source-db <cma.sqlite> to include it)", file=sys.stderr)
+        (version_dir / "provenance.json").write_text(json.dumps(prov, indent=2) + "\n")
 
     # release files linked from the landing page (absent in early bundles)
     for name in VERSION_EXTRAS:
@@ -158,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         print("warning: web/index.html missing; site root will 404", file=sys.stderr)
 
     print(f"assembled {args.pages_dir} (latest={args.version}, {len(manifest['versions'])} versions)")
+    print(f"publish: rclone copy {args.pages_dir} <r2-remote>:<bucket> --transfers 32")
     print(f"preview: python3 -m http.server 8642 --directory {args.pages_dir}")
     return 0
 

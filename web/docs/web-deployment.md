@@ -85,88 +85,65 @@ cp workflow/prepared/qc_report.html workflow/prepared/atlas.tsv \
 ```
 
 The exporter stamps `built`, `exporter_commit` (or `CMA_EXPORT_COMMIT` env
-override), and the source-DB fingerprint into `data/meta.json`. The QC report
-and download files come from the same workflow run that produced `cma.sqlite`,
-so copy them from that run's `workflow/prepared/`.
+override), and the source-DB fingerprint into `web_data/meta.json`. The QC
+report and download files come from the same workflow run that produced
+`cma.sqlite`, so copy them from that run's `workflow/prepared/`.
 
-### 3. Write provenance.json
+### 3. Assemble the site tree
 
-In `/export/staging/` (next to `web_data/`, later uploaded as
-`version/<id>/provenance.json`):
+One command turns the bundle into a complete site directory — immutable
+`version/<id>/` bundle, merged `versions.json`, landing page + fonts at the
+root, and a `provenance.json` generated from `meta.json` + the checked-out
+commit:
+
+```sh
+ID=2026.09.09
+uv run python web/scripts/publish_pages.py \
+    --version $ID --bundle /export/staging --pages-dir /export/site \
+    --source-db /path/to/cma.sqlite
+```
+
+`--source-db` is optional but recommended: it hashes the full DB (one
+streaming pass) into `provenance.json`'s `source_db.sha256`, the authoritative
+code ↔ data binding. The short prefix fingerprint in `meta.json` is a fast
+hash, not a substitute. A hand-written `provenance.json` in the bundle
+overrides the generated one; the generated form is:
 
 ```json
 {
   "version": "2026.09.09",
-  "code": {
-    "tag": "cma-web/2026.09.09",
-    "commit": "<git rev-parse HEAD>",
-    "chunk_format": 2
-  },
-  "source_db": {
-    "path": "<cluster path for the record>",
-    "sha256": "<shasum -a 256 cma.sqlite>",
-    "schema_version": 8,
-    "allele_count": 3918034
-  },
-  "built": "<ISO timestamp>",
-  "config": "<digest or copy of workflow config.yaml used>"
+  "code": {"commit": "<git rev-parse HEAD>", "chunk_format": 2},
+  "source_db": {"path": "…", "sha256": "…", "sha256_prefix": "282108df…",
+                "schema_version": 8, "allele_count": 3918034},
+  "built": "2026-09-09T20:28:39+00:00"
 }
 ```
 
-`sha256` of the full DB is the authoritative identity; the short fingerprint
-in the page UI is a fast prefix hash, not a substitute.
+The assembler is idempotent and merge-based: re-running for a new version
+appends it to the existing `/export/site/versions.json` and never touches
+previous versions' files. `--pages-dir` may point at a persistent directory so
+the manifest accumulates across publishes (back it up — it is the one
+authoritative copy of `versions.json`).
 
-### 4. Upload (idempotent)
-
-```sh
-ID=2026.09.09
-rclone copy /export/staging/web_data  r2:cma-web/version/$ID/data
-rclone copy /export/staging/locus_browser.html r2:cma-web/version/$ID/
-rclone copy /export/staging/provenance.json    r2:cma-web/version/$ID/
-# release files linked from the landing page (from the workflow's OUT dir)
-rclone copy /export/staging/qc_report.html          r2:cma-web/version/$ID/
-rclone copy /export/staging/atlas.tsv               r2:cma-web/version/$ID/
-rclone copy /export/staging/atlas.oncotree.parquet  r2:cma-web/version/$ID/
-rclone copy /export/staging/atlas.study.parquet     r2:cma-web/version/$ID/
-# landing page + fonts at the site root (re-uploaded every publish)
-rclone copy <repo>/web/index.html        r2:cma-web/index.html
-rclone copy <repo>/web/fonts             r2:cma-web/fonts
-```
-
-Re-running is safe; objects are content-addressed by path and unchanged files
-are skipped. A botched build is fixed by deleting the prefix and re-uploading
-— *before* step 5. Once the manifest names a version, treat it as immutable.
-
-### 5. Publish: update versions.json
-
-Append the version and set `latest`:
-
-```json
-{
-  "latest": "2026.09.09",
-  "versions": [
-    {
-      "id": "2026.09.09",
-      "url": "/version/2026.09.09/",
-      "built": "2026-09-09T20:28:39+00:00",
-      "code_commit": "<git hash>",
-      "source_sha": "282108df04424828",
-      "allele_count": 3918034
-    }
-  ]
-}
-```
-
-Single-object PUT (atomic). Root "latest" resolves through this file, so
-publishing, rolling back, and deprecating are all the same operation: edit the
-manifest. Upload:
+### 4. Publish (single upload, idempotent)
 
 ```sh
-rclone copyto versions.json r2:cma-web/versions.json \
-    --header-upload "Cache-Control: max-age=300"
+rclone copy /export/site r2:cma-web --transfers 32
 ```
 
-### 6. Verify
+That is the whole publish: the new version's files, the merged manifest, and
+the current landing page go up in one command. rclone skips unchanged files;
+the Worker sets all `Cache-Control` headers, so no upload flags are needed.
+A botched build is fixed by deleting the version prefix (and restoring the
+old manifest entry), re-assembling, and re-uploading — *before* the new
+version is reachable at `/`. Once the manifest names a version, treat it as
+immutable.
+
+Rollback is the reverse: edit `versions.json`'s `latest` in `/export/site/`,
+re-run the same `rclone copy`, and purge `https://<domain>/versions.json` in
+the dashboard (or wait out its 300 s cache).
+
+### 5. Verify
 
 ```sh
 curl -s https://<domain>/versions.json | jq .latest
