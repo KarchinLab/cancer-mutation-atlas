@@ -691,6 +691,16 @@ study's `STUDY_REGISTRY` name. To onboard a study:
 3. Run `pytest tests/test_studies.py`. It checks the new entry against every
    registry invariant without needing fixtures or a workflow run.
 
+TCGA, FM, CPTAC_open and ALCHEMIST use `study_prep.prepare_maf` for MAF
+ingestion. Their mutation rules declare a `MafPrepSpec` referencing the registry
+entry: depth filtering, source QC and aliquot handling come from `StudyPolicy`,
+while source selection, depth formatting and legacy drop-count keys are explicit
+adapter options. Keep study-specific rationale beside those declarations.
+Coverage, sample preparation and prep-stat assembly remain in each study's rule
+file. REBC's VCF path and GENIE's liftover/artifact path are separate.
+`uv run --extra test pytest tests/test_study_prep.py` exercises all four MAF
+adapters with synthetic files without requiring reference genomes or liftOver.
+
 **Why the registry is declarative.** Study onboarding used to proceed by copying
 a neighbouring `.smk`, which meant silently inheriting whatever that neighbour
 happened to do: CPTAC_open was modelled on TCGA and missed coverage padding,

@@ -84,143 +84,16 @@ rule fm_mutations:
     params:
         min_tumor_ad=_MIN_TUMOR_AD,
     run:
-        import json
-        import sys
+        from cancer_mutation_atlas.study_prep import MafPrepSpec, prepare_maf
 
-        from cancer_mutation_atlas.artifact_filter import gdc_sample_ids, min_alt_depth_mask
-
-        df_meta = pd.read_csv(input.metadata)
-        df_meta = df_meta[df_meta["data_type"] == "Aggregated Somatic Mutation"]
-        # The tumour sample the file came from, not the case -- see gdc_sample_ids.
-        # FM has exactly one MAF per case, so this is an identity in practice;
-        # it is written the same way as the other GDC studies so they cannot drift.
-        df_meta["cma_sample"], _n_fallback = gdc_sample_ids(df_meta)
-        if df_meta.empty:
-            raise ValueError(
-                f"No 'Aggregated Somatic Mutation' rows found in {input.metadata} "
-                "- check data_type values"
-            )
-
-        MAF_COLS = [
-            "Chromosome", "Start_Position", "Reference_Allele",
-            "Tumor_Seq_Allele2", "t_alt_count", "t_depth", "GDC_FILTER",
-        ]
-        # FM's own germline/PoN assessment. Priority order only matters for
-        # which single reason a row with both flags gets attributed to.
-        GERMLINE_FLAGS = ["gdc_pon", "common_in_gnomAD"]
-
-        chunks = []
-        n_missing = 0
-        n_error = 0
-        n_no_variant_rows = 0
-
-        for row in df_meta.itertuples():
-            path = Path(f"{FM_DATA_DIR}/{row.file_id}/{row.file_name}")
-            if not path.exists():
-                print(f"WARNING [fm_mutations]: missing {path}", file=sys.stderr)
-                n_missing += 1
-                continue
-            try:
-                chunk = pd.read_csv(
-                    path, sep="\t", comment="#", compression="gzip",
-                    usecols=MAF_COLS, dtype=str, low_memory=False,
-                )
-            except Exception as e:
-                print(f"WARNING [fm_mutations]: error reading {path}: {e}", file=sys.stderr)
-                n_error += 1
-                continue
-            # Header present, zero variant rows -- a real no-calls result.  A
-            # file that is empty or headerless raises EmptyDataError and is
-            # counted as files_error instead; see alchemist_mutations.
-            if chunk.empty:
-                n_no_variant_rows += 1
-                continue
-            chunk["sample"] = row.cma_sample
-            chunks.append(chunk)
-
-        if not chunks:
-            raise ValueError(
-                "No FM-AD MAF files could be read — check that files are downloaded"
-                f" into {FM_DATA_DIR}/<file_id>/<file_name>"
-            )
-
-        df = pd.concat(chunks, ignore_index=True)
-        n_total_raw = len(df)
-
-        flags = df["GDC_FILTER"].fillna("").apply(lambda s: set(s.split(";")))
-
-        # Census of every GDC_FILTER flag present, before any of them are acted
-        # on.  GERMLINE_FLAGS is a hand-picked pair; without this the flags we
-        # do NOT filter on are invisible, so a value that ought to be dropped
-        # (or one that has silently disappeared from the source data) can't be
-        # noticed from the pipeline's own output.  Row counts per flag, so a row
-        # with 'NonExonic;common_in_gnomAD' is counted under both.
-        flag_census = {}
-        for flag_set in flags:
-            for flag in flag_set:
-                if flag:                      # '' from an empty GDC_FILTER cell
-                    flag_census[flag] = flag_census.get(flag, 0) + 1
-        flag_census = dict(sorted(flag_census.items(), key=lambda kv: -kv[1]))
-        unhandled = sorted(set(flag_census) - set(GERMLINE_FLAGS))
-        if unhandled:
-            print(
-                f"INFO [fm_mutations]: GDC_FILTER flags present but not filtered "
-                f"on: {', '.join(f'{f}={flag_census[f]:,}' for f in unhandled)}. "
-                f"Filtered flags: {', '.join(GERMLINE_FLAGS)}.  Full census in "
-                f"{output.drop_counts}.",
-                file=sys.stderr,
-            )
-
-        germline_reason = flags.apply(
-            lambda s: next((f for f in GERMLINE_FLAGS if f in s), None)
+        prepare_maf(
+            MafPrepSpec(STUDY_REGISTRY["FM"], data_type="Aggregated Somatic Mutation", prefix_contigs=False),
+            metadata=input.metadata,
+            data_dir=FM_DATA_DIR,
+            mutations=output.tsv,
+            drop_counts=output.drop_counts,
+            min_tumor_ad=params.min_tumor_ad,
         )
-        n_gdc_pon = int((germline_reason == "gdc_pon").sum())
-        n_common_in_gnomad = int((germline_reason == "common_in_gnomAD").sum())
-        df = df[germline_reason.isna()]
-
-        df = df.rename(columns={
-            "Chromosome": "contig",
-            "Start_Position": "start",
-            "Reference_Allele": "ref",
-            "Tumor_Seq_Allele2": "alt",
-            "t_alt_count": "alt_depth",
-            "t_depth": "total_depth",
-        })[["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"]]
-
-        # Atlas-wide low-confidence-call floor (germline_filter.min_tumor_ad),
-        # the same threshold REBC applies at VCF parsing and the GDC masked-MAF
-        # studies apply to theirs.  Applied after FM's own germline flags above,
-        # so a row that is both flagged and shallow is charged to the flag.
-        keep = min_alt_depth_mask(df["alt_depth"], params.min_tumor_ad)
-        n_low_depth = int((~keep).sum())
-        df = df[keep]
-
-        # Safety net: a single MAF shouldn't list a variant twice, but dedup
-        # (contig, start, ref, alt, sample) in case it does.
-        n_before_dedup = len(df)
-        df = df.drop_duplicates(subset=["contig", "start", "ref", "alt", "sample"])
-        n_dedup = n_before_dedup - len(df)
-
-        df.to_csv(output.tsv, sep="\t", index=False)
-
-        drop_counts = {
-            "files_missing": n_missing,
-            "files_error": n_error,
-            "files_no_variant_rows": n_no_variant_rows,
-            "variants_total_raw": n_total_raw,
-            # Every GDC_FILTER flag seen and how many rows carried it, whether
-            # or not fm_mutations filters on it -- the audit trail for the
-            # GERMLINE_FLAGS choice.  Rows with multiple flags count once per flag.
-            "gdc_filter_flag_census": flag_census,
-            "gdc_filter_flags_filtered_on": GERMLINE_FLAGS,
-            "fm_flagged_gdc_pon": n_gdc_pon,
-            "fm_flagged_common_in_gnomad": n_common_in_gnomad,
-            "dropped_low_depth": n_low_depth,
-            "variants_before_dedup": n_before_dedup,
-            "variants_deduped": n_dedup,
-            "variants_output": len(df),
-        }
-        Path(output.drop_counts).write_text(json.dumps(drop_counts, indent=2) + "\n")
 
 
 rule fm_validate_refs:
