@@ -187,6 +187,21 @@ def _cmd_report(args: argparse.Namespace) -> None:
         else None
     )
     prep_stats = [read_prep_stats(p) for p in (args.prep_stats or [])]
+    hotspot_qc = None
+    artifact_rescued = None
+    hotspot_inputs = [args.hotspot_audit, args.hotspot_atlas, args.hotspot_unfiltered,
+                      args.hotspot_coverage, args.hotspot_oncotree]
+    if any(hotspot_inputs):
+        if not all(hotspot_inputs):
+            raise ValueError("Hotspot QC requires audit, atlas, unfiltered atlas, coverage, and OncoTree")
+        from cancer_mutation_atlas.hotspot_qc import evaluate_hotspots
+
+        hotspot_qc = evaluate_hotspots(*hotspot_inputs)
+    if args.hotspot_artifact_stats:
+        import json
+
+        artifact_rescued = sum(json.loads(p.read_text())["rows_rescued_hotspot"]
+                               for p in args.hotspot_artifact_stats)
     generate_report(
         dropout_stats,
         atlas_stats,
@@ -195,6 +210,8 @@ def _cmd_report(args: argparse.Namespace) -> None:
         ref_validation_stats=ref_val,
         germline_filter_stats=gf_stats,
         prep_stats=prep_stats,
+        hotspot_qc=hotspot_qc,
+        hotspot_artifact_rescued=artifact_rescued,
     )
     logger.info("Wrote QC report to %s", args.output)
 
@@ -520,6 +537,11 @@ def main(argv: list[str] | None = None) -> None:
         dest="prep_stats",
         help="Path to a prep_stats.json for a study prep stage (may be repeated).",
     )
+    for flag in ("audit", "atlas", "unfiltered", "coverage", "oncotree"):
+        p_report.add_argument(f"--hotspot-{flag}", type=Path, default=None,
+                              help=f"Hotspot QC {flag} input (provide all five QC inputs).")
+    p_report.add_argument("--hotspot-artifact-stats", type=Path, action="append", default=None,
+                          help="Artifact-filter stats JSON with hotspot-rescued record count.")
     p_report.set_defaults(func=_cmd_report)
 
     # validate-refs subcommand

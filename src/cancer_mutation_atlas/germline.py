@@ -122,6 +122,12 @@ def load_cancer_hotspots(path: Path) -> frozenset[VariantKey]:
     keys: set[VariantKey] = set()
     with open(path, newline="") as fh:
         reader = csv.DictReader(fh, delimiter="\t")
+        required = {"Chromosome", "Start_Position", "Reference_Allele", "Variant_Allele"}
+        if not required.issubset(reader.fieldnames or []):
+            raise ValueError(
+                "Hotspots require a converted GRCh38 allele TSV; the raw Cancer "
+                "Hotspots workbook must pass through germline_cancer_hotspots first"
+            )
         for row in reader:
             chrom = row.get("Chromosome", "")
             if not chrom.startswith("chr"):

@@ -649,7 +649,43 @@ will catch as common variants in cancer-tumour-derived sequencing.
 The pre-filter outputs (`atlas.germline_unfiltered.*`) are retained for
 inspection — the filter is non-destructive on the upstream atlas.
 
-**Rule chain**: `germline_cancer_hotspots` (loads the XLS), `germline_gatk_pon`
+**Hotspot conversion and QC:** `germline_cancer_hotspots` reads both sheets of
+the GRCh37 Cancer Hotspots workbook. Each row names a protein change and supplies
+DNA codon changes and genomic positions observed at that protein position. The
+converter selects the codon changes that produce the named amino acid. For
+example, EGFR T790M selects ACG → ATG (threonine → methionine); ACG → ACA leaves
+threonine unchanged and belongs to the separate T790T entry.
+
+The workbook does not explicitly pair each codon change with its genomic
+position. The converter therefore tests the listed positions on both DNA strands,
+lifts the reference codon to hg38, and checks its sequence against `hg38.fa`.
+Only a unique matching placement is accepted as a genomic allele. The intended
+result for T790M is `chr7:55181378 C>T`.
+
+Deletion support is limited to entries where the DNA change can be uniquely
+associated with the protein change and translation confirms the stated deletion.
+Accepted deletions are normalized to CMA's nucleotide representation. Entries
+that cannot be resolved, including unsupported complex changes and ambiguous
+mappings, remain in `resources/cancer_hotspots.audit.json` and appear in QC.
+Unresolved alleles are not used to rescue variants from filtering.
+
+The **Cancer Hotspots** section of `qc_report.html` checks every distinct
+gene/protein-change entry from both sheets. It reports found, not-found, and
+conversion-issue counts, lists every entry and every reconstructed allele, and
+distinguishes absence before germline filtering from removal during filtering.
+The scatter compares each allele's CMA-wide frequency with its highest frequency
+over all OncoTree nodes with **more than 50 covered patient units**. Numerators
+and site-specific coverage denominators are rolled up together to every ancestor;
+types without carriers still contribute to coverage. Zero-frequency alleles remain
+on linear axes and in the tables. Missing coverage and unresolved conversions are
+reported as unavailable, not zero frequency. Germline hotspot rescues count distinct
+variants; REBC artifact rescues count mutation records and are shown separately.
+
+After updating, regenerate `germline_cancer_hotspots` and its downstream targets
+before interpreting the report; old directly exported TSV files are rejected by
+the loader. The conversion audit is a new required workflow output.
+
+**Rule chain**: `germline_cancer_hotspots` (converts and lifts the XLS), `germline_gatk_pon`
 (downloads GATK PoN), `germline_download_gdc_pon` (optional GDC PoN),
 `germline_oc_input` → `germline_opencravat` (annotates AFs), `germline_filter`
 (applies the partition).

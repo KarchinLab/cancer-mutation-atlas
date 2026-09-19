@@ -1082,6 +1082,13 @@ def _write_germline_resources(out_dir: Path) -> None:
         "Reference_Allele\tVariant_Allele\n"
     )
     print(f"  Hotspots stub   → {hotspots_path}")
+    import json
+
+    (resources_dir / "cancer_hotspots.audit.json").write_text(json.dumps([{
+        "gene": "SYNTHETIC_UNRESOLVED", "position": "1", "change": "M",
+        "sheet": "SNV-hotspots", "source_positions": "", "alleles": [],
+        "issues": ["Synthetic fixture intentionally supplies no rescue alleles"],
+    }], indent=2) + "\n")
 
     # gatk_pon.vcf.gz — minimal valid VCF, no variant rows
     pon_path = resources_dir / "gatk_pon.vcf.gz"
