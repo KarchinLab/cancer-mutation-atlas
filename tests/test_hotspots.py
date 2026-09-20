@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from cancer_mutation_atlas.germline import classify_variants, load_cancer_hotspots
+from cancer_mutation_atlas.germline import VariantKey, classify_variants, load_cancer_hotspots
 from cancer_mutation_atlas.hotspot_qc import evaluate_hotspots, hotspot_section
 from cancer_mutation_atlas.hotspots import (
     coding_span,
@@ -89,7 +89,9 @@ def test_site_rescue_ignores_alternate_protein_and_preserves_alleles(resources):
         OutputRow("chr7", p, "C", "T", ["A"], [1], [100], ["s"], [1], [100])
         for p in (100, 101, 102, 103)
     ]
-    afs = {("chr7", p, "C", "T"): {"gnomad4": 0.1} for p in (100, 101, 102, 103)}
+    afs: dict[VariantKey, dict[str, float | None]] = {
+        ("chr7", p, "C", "T"): {"gnomad4": 0.1} for p in (100, 101, 102, 103)
+    }
     kept, stats = classify_variants(
         rows, afs, keys, frozenset(), frozenset({("chr7", 102, "C", "T")})
     )
