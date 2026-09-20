@@ -63,10 +63,9 @@ rule cptac_open_mutations:
     A case (submitter_id) may have several aliquot MAFs -- e.g. AML primary +
     relapse timepoints, or a solid tumor's primary + metastatic samples
     (173/1967 cases have >1 file, up to 13) -- and every one of them is
-    combined into one mutation set under the case-level submitter_id, rather
-    than picking a single "best" sample.  A variant called in more than one
-    of a case's MAFs is deduped to one row (contig, start, ref, alt, sample)
-    below so it isn't double-counted.
+    retained under their tumour sample IDs, rather than picking a single
+    "best" sample. Replicate calls within a sample are deduplicated here;
+    collation unions distinct samples under the case-level patient ID.
 
     Unlike tcga_mutations, this isn't gated on a prior samples.tsv filter --
     there is no capture-kit-based dropout for CPTAC_open (single coverage
@@ -80,125 +79,16 @@ rule cptac_open_mutations:
     params:
         min_tumor_ad=_MIN_TUMOR_AD,
     run:
-        import json
-        import sys
+        from cancer_mutation_atlas.study_prep import MafPrepSpec, prepare_maf
 
-        from cancer_mutation_atlas.artifact_filter import (
-            dedupe_case_variants,
-            gdc_sample_ids,
-            min_alt_depth_mask,
+        prepare_maf(
+            MafPrepSpec(STUDY_REGISTRY["CPTAC_open"], sort_files=True, file_counts="cases"),
+            metadata=input.metadata,
+            data_dir=CPTAC_OPEN_DATA_DIR,
+            mutations=output.tsv,
+            drop_counts=output.drop_counts,
+            min_tumor_ad=params.min_tumor_ad,
         )
-
-        df_meta = pd.read_csv(input.metadata)
-        # The tumour sample the file came from, not the case -- see gdc_sample_ids.
-        df_meta["cma_sample"], _n_fallback = gdc_sample_ids(df_meta)
-
-        n_files = len(df_meta)
-        n_cases = df_meta["submitter_id"].nunique()
-        n_multi_maf_cases = int((df_meta["submitter_id"].value_counts() > 1).sum())
-        if n_multi_maf_cases:
-            print(f"INFO [cptac_open_mutations]: combining MAFs for "
-                  f"{n_multi_maf_cases} case(s) with >1 aliquot file", file=sys.stderr)
-
-        MAF_COLS = [
-            "Chromosome", "Start_Position", "Reference_Allele",
-            "Tumor_Seq_Allele2", "t_alt_count", "t_depth",
-        ]
-
-        chunks = []
-        n_missing = 0
-        n_error = 0
-        n_no_variant_rows = 0
-        n_total_raw = 0
-        n_low_depth = 0
-
-        # Deterministic read order so that if the same variant is called in
-        # more than one of a case's MAFs, the depth values kept by the dedup
-        # below are reproducible rather than filesystem-order-dependent.
-        df_meta = df_meta.sort_values(["submitter_id", "tumor_sample_barcode", "file_id"])
-
-        for row in df_meta.itertuples():
-            path = Path(f"{CPTAC_OPEN_DATA_DIR}/{row.file_id}/{row.file_name}")
-            if not path.exists():
-                print(f"WARNING [cptac_open_mutations]: missing {path}", file=sys.stderr)
-                n_missing += 1
-                continue
-            try:
-                chunk = pd.read_csv(
-                    path, sep="\t", comment="#", compression="gzip",
-                    usecols=MAF_COLS, dtype=str, low_memory=False,
-                )
-            except Exception as e:
-                print(f"WARNING [cptac_open_mutations]: error reading {path}: {e}", file=sys.stderr)
-                n_error += 1
-                continue
-            # Header present, zero variant rows -- a real no-calls result.  A
-            # file that is empty or headerless raises EmptyDataError and is
-            # counted as files_error instead; see alchemist_mutations.
-            if chunk.empty:
-                n_no_variant_rows += 1
-                continue
-            chunk["sample"] = row.cma_sample
-
-            # Atlas-wide low-confidence-call floor (germline_filter.min_tumor_ad),
-            # applied per aliquot BEFORE a case's MAFs are merged below -- same
-            # ordering as alchemist_mutations, so a shallow call in one aliquot
-            # can't be rescued by deduplicating against a passing call in another.
-            n_total_raw += len(chunk)
-            keep = min_alt_depth_mask(chunk["t_alt_count"], params.min_tumor_ad)
-            n_low_depth += int((~keep).sum())
-            chunk = chunk[keep]
-
-            chunks.append(chunk)
-
-        if not chunks:
-            raise ValueError(
-                "No CPTAC_open MAF files could be read — check that files are downloaded"
-                f" into {CPTAC_OPEN_DATA_DIR}/<file_id>/<file_name>"
-            )
-
-        df = pd.concat(chunks, ignore_index=True)
-
-        # GDC MAF chromosomes lack the chr prefix; add it for CMA consistency.
-        df["Chromosome"] = df["Chromosome"].apply(
-            lambda c: c if str(c).startswith("chr") else f"chr{c}"
-        )
-
-        df = df.rename(columns={
-            "Chromosome": "contig",
-            "Start_Position": "start",
-            "Reference_Allele": "ref",
-            "Tumor_Seq_Allele2": "alt",
-            "t_alt_count": "alt_depth",
-            "t_depth": "total_depth",
-        })[["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"]]
-
-        # A variant called in more than one of a case's combined MAFs (e.g. the
-        # same founder mutation detected at both primary and relapse) would
-        # otherwise be double-counted; dedup to one row per
-        # (contig, start, ref, alt, sample).  The tie-break lives in
-        # artifact_filter so TCGA, ALCHEMIST and CPTAC_open resolve a repeated
-        # variant identically, and the same way collation later resolves one
-        # repeated across a patient's samples.
-        n_before_dedup = len(df)
-        df, n_dedup = dedupe_case_variants(df)
-
-        df.to_csv(output.tsv, sep="\t", index=False)
-
-        drop_counts = {
-            "input_files": n_files,
-            "input_cases": n_cases,
-            "cases_with_multiple_maf_combined": n_multi_maf_cases,
-            "files_missing": n_missing,
-            "files_error": n_error,
-            "files_no_variant_rows": n_no_variant_rows,
-            "variants_total_raw": n_total_raw,
-            "dropped_low_depth": n_low_depth,
-            "variants_before_dedup": n_before_dedup,
-            "variants_deduped": n_dedup,
-            "variants_output": len(df),
-        }
-        Path(output.drop_counts).write_text(json.dumps(drop_counts, indent=2) + "\n")
 
 
 rule cptac_open_validate_refs:

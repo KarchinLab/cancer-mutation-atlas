@@ -80,129 +80,17 @@ rule tcga_mutations:
     params:
         min_tumor_ad=_MIN_TUMOR_AD,
     run:
-        import json
-        import sys
+        from cancer_mutation_atlas.study_prep import MafPrepSpec, prepare_maf
 
-        from cancer_mutation_atlas.artifact_filter import (
-            dedupe_case_variants,
-            gdc_sample_ids,
-            min_alt_depth_mask,
+        prepare_maf(
+            MafPrepSpec(STUDY_REGISTRY["TCGA"], unique_files=True, nullable_depths=True, file_counts="replicates"),
+            metadata=input.metadata,
+            data_dir=TCGA_DATA_DIR,
+            mutations=output.tsv,
+            drop_counts=output.drop_counts,
+            min_tumor_ad=params.min_tumor_ad,
+            samples=input.samples,
         )
-
-        df_meta = pd.read_csv(input.metadata)
-        # The tumour sample the file came from, not the case -- see tcga_samples.
-        df_meta["cma_sample"], _n_fallback = gdc_sample_ids(df_meta)
-
-        # Keep only files for samples that survived the capture-kit filter.
-        kept_samples = set(pd.read_csv(input.samples, sep="\t")["sample"])
-        df_meta = df_meta[df_meta["cma_sample"].isin(kept_samples)]
-
-        # Read every aliquot MAF a case has; the sample-level merge happens below.
-        df_meta = df_meta.drop_duplicates(subset="file_id")
-        n_files = len(df_meta)
-        n_samples = df_meta["cma_sample"].nunique()
-        n_extra_alia = n_files - n_samples
-        if n_extra_alia:
-            print(f"INFO [tcga_mutations]: {n_files} MAF(s) for {n_samples} tumour "
-                  f"sample(s) in {df_meta['submitter_id'].nunique()} case(s) -- merging "
-                  f"{n_extra_alia} replicate aliquot MAF(s)", file=sys.stderr)
-
-        MAF_COLS = [
-            "Chromosome", "Start_Position", "Reference_Allele",
-            "Tumor_Seq_Allele2", "t_alt_count", "t_depth",
-        ]
-
-        chunks = []
-        n_missing = 0
-        n_error = 0
-        n_no_variant_rows = 0
-        n_total_raw = 0
-        n_low_depth = 0
-
-        for row in df_meta.itertuples():
-            path = Path(f"{TCGA_DATA_DIR}/{row.file_id}/{row.file_name}")
-            if not path.exists():
-                print(f"WARNING [tcga_mutations]: missing {path}", file=sys.stderr)
-                n_missing += 1
-                continue
-            try:
-                chunk = pd.read_csv(
-                    path, sep="\t", comment="#", compression="gzip",
-                    usecols=MAF_COLS, dtype=str, low_memory=False,
-                )
-            except Exception as e:
-                print(f"WARNING [tcga_mutations]: error reading {path}: {e}", file=sys.stderr)
-                n_error += 1
-                continue
-            # Header present, zero variant rows -- a real no-calls result.  A
-            # file that is empty or headerless raises EmptyDataError and is
-            # counted as files_error instead; see alchemist_mutations.
-            if chunk.empty:
-                n_no_variant_rows += 1
-                continue
-
-            chunk = chunk.rename(columns={
-                "Chromosome": "contig",
-                "Start_Position": "start",
-                "Reference_Allele": "ref",
-                "Tumor_Seq_Allele2": "alt",
-                "t_alt_count": "alt_depth",
-                "t_depth": "total_depth",
-            })
-            chunk["alt_depth"] = pd.to_numeric(chunk["alt_depth"], errors="coerce")
-            chunk["total_depth"] = pd.to_numeric(chunk["total_depth"], errors="coerce")
-            chunk["sample"] = row.cma_sample
-
-            n_total_raw += len(chunk)
-            # Pass 1: per-aliquot depth filter (germline_filter.min_tumor_ad, the
-            # same threshold REBC applies at VCF parsing), applied before the
-            # case's aliquots are merged below.
-            keep = min_alt_depth_mask(chunk["alt_depth"], params.min_tumor_ad)
-            n_low_depth += int((~keep).sum())
-            chunk = chunk[keep]
-
-            chunks.append(chunk)
-
-        if not chunks:
-            raise ValueError(
-                "No TCGA MAF files could be read — check that files are downloaded"
-                f" into {TCGA_DATA_DIR}/<file_id>/<file_name>"
-            )
-
-        df = pd.concat(chunks, ignore_index=True)
-
-        # GDC MAF chromosomes lack the chr prefix; add it for CMA consistency.
-        df["contig"] = df["contig"].apply(
-            lambda c: c if str(c).startswith("chr") else f"chr{c}"
-        )
-
-        # Pass 2: union a case's (now depth-filtered) aliquots and dedupe.  The
-        # tie-break lives in artifact_filter so TCGA, ALCHEMIST and CPTAC_open
-        # resolve a repeated variant identically, and the same way collation
-        # later resolves one repeated across a patient's samples.
-        n_before_dedup = len(df)
-        df, n_dedup = dedupe_case_variants(df)
-
-        # Nullable ints, so a column carrying any missing depth still writes
-        # "10" rather than float-formatted "10.0" (which read_mutations rejects).
-        df["alt_depth"] = df["alt_depth"].astype("Int64")
-        df["total_depth"] = df["total_depth"].astype("Int64")
-        df = df[["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"]]
-        df.to_csv(output.tsv, sep="\t", index=False)
-
-        drop_counts = {
-            "files_read": n_files,
-            "extra_aliquot_mafs_merged": n_extra_alia,
-            "files_missing": n_missing,
-            "files_error": n_error,
-            "files_no_variant_rows": n_no_variant_rows,
-            "variants_total_raw": n_total_raw,
-            "dropped_low_depth": n_low_depth,
-            "variants_before_dedup": n_before_dedup,
-            "variants_deduped": n_dedup,
-            "variants_output": len(df),
-        }
-        Path(output.drop_counts).write_text(json.dumps(drop_counts, indent=2) + "\n")
 
 
 rule tcga_validate_refs:

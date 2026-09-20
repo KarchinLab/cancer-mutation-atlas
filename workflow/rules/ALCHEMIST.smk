@@ -57,7 +57,7 @@ rule alchemist_metadata:
 
 rule alchemist_mutations:
     """Parse ALCHEMIST ensemble masked MAFs into CMA mutations.tsv, merging ALL
-    of a case's aliquot MAFs (unlike tcga_mutations, which keeps only one).
+    of a case's aliquot MAFs, as TCGA and CPTAC_open also do.
 
     Two independent passes, in this order:
       1. Depth filter -- each aliquot's rows are filtered on minimum tumor
@@ -66,14 +66,13 @@ rule alchemist_mutations:
          against a higher-depth duplicate call from a different aliquot.
       2. Union + dedupe -- a case's surviving rows across all its aliquots are
          concatenated and deduplicated on (contig, start, ref, alt, sample); if a
-         variant passed the filter in more than one aliquot, the highest
-         total_depth observation is kept in the output.
+         variant passed the filter in more than one aliquot, prefer the highest
+         alt depth, then total depth, matching patient collation.
 
-    Tradeoff vs. tcga_mutations: pooling a case's tumor aliquots (e.g. primary +
-    recurrent/metastatic) into one sample record maximizes per-patient sensitivity
-    but can inflate that case's apparent mutation burden relative to a
-    single-biopsy case, since variants from biologically distinct tumors are
-    combined under one sample id -- see workflow/README.md."""
+    Pooling primary and recurrent/metastatic tumours maximizes per-patient
+    sensitivity but includes more biological diversity than a single biopsy.
+    Tumour sample IDs remain distinct here; collation unions them per patient.
+    See the registry's StudyPolicy rationale and workflow/README.md."""
     group: "alchemist"
     input:
         metadata=f"{METADATA_DIR}/metadata.ALCHEMIST.txt",
@@ -83,116 +82,17 @@ rule alchemist_mutations:
     params:
         min_tumor_ad=_MIN_TUMOR_AD,
     run:
-        import json
-        import sys
+        from cancer_mutation_atlas.study_prep import MafPrepSpec, prepare_maf
 
-        from cancer_mutation_atlas.artifact_filter import (
-            dedupe_case_variants,
-            gdc_sample_ids,
-            min_alt_depth_mask,
+        prepare_maf(
+            MafPrepSpec(STUDY_REGISTRY["ALCHEMIST"], unique_files=True, nullable_depths=True,
+                dedup_count_key="variants_deduped_across_aliquots"),
+            metadata=input.metadata,
+            data_dir=ALCHEMIST_DATA_DIR,
+            mutations=output.tsv,
+            drop_counts=output.drop_counts,
+            min_tumor_ad=params.min_tumor_ad,
         )
-
-        df_meta = pd.read_csv(input.metadata).drop_duplicates(subset="file_id")
-        # The tumour sample the file came from, not the case -- see gdc_sample_ids.
-        df_meta["cma_sample"], _n_fallback = gdc_sample_ids(df_meta)
-
-        MAF_COLS = [
-            "Chromosome", "Start_Position", "Reference_Allele",
-            "Tumor_Seq_Allele2", "t_alt_count", "t_depth",
-        ]
-
-        n_missing = 0
-        n_error = 0
-        n_no_variant_rows = 0
-        n_total_raw = 0
-        n_low_depth = 0
-        chunks = []
-
-        for row in df_meta.itertuples():
-            path = Path(f"{ALCHEMIST_DATA_DIR}/{row.file_id}/{row.file_name}")
-            if not path.exists():
-                print(f"WARNING [alchemist_mutations]: missing {path}", file=sys.stderr)
-                n_missing += 1
-                continue
-            try:
-                chunk = pd.read_csv(
-                    path, sep="\t", comment="#", compression="gzip",
-                    usecols=MAF_COLS, dtype=str, low_memory=False,
-                )
-            except Exception as e:
-                print(f"WARNING [alchemist_mutations]: error reading {path}: {e}", file=sys.stderr)
-                n_error += 1
-                continue
-            # A file with a header and no variant rows -- the sample genuinely
-            # has no calls.  NOT the same as an empty file: a 0-byte file, an
-            # empty gzip stream, or one holding only "#" comment lines has no
-            # header for pandas to read, raises EmptyDataError, and is counted
-            # above as files_error.  That split is why files_error warns in the
-            # report while this counter does not (see alchemist_prep_stats).
-            if chunk.empty:
-                n_no_variant_rows += 1
-                continue
-
-            chunk = chunk.rename(columns={
-                "Chromosome": "contig",
-                "Start_Position": "start",
-                "Reference_Allele": "ref",
-                "Tumor_Seq_Allele2": "alt",
-                "t_alt_count": "alt_depth",
-                "t_depth": "total_depth",
-            })
-            chunk["alt_depth"] = pd.to_numeric(chunk["alt_depth"], errors="coerce")
-            chunk["total_depth"] = pd.to_numeric(chunk["total_depth"], errors="coerce")
-            chunk["sample"] = row.cma_sample
-
-            n_total_raw += len(chunk)
-            # Pass 1: per-aliquot depth filter, applied before any merging across
-            # a case's aliquots (a low-depth call in aliquot A must not survive by
-            # deduplicating against a passing call in aliquot B).
-            keep = min_alt_depth_mask(chunk["alt_depth"], params.min_tumor_ad)
-            n_low_depth += int((~keep).sum())
-            chunk = chunk[keep]
-
-            chunks.append(chunk)
-
-        if not chunks:
-            raise ValueError(
-                "No ALCHEMIST MAF files could be read -- check that files are downloaded"
-                f" into {ALCHEMIST_DATA_DIR}/<file_id>/<file_name>"
-            )
-
-        df = pd.concat(chunks, ignore_index=True)
-
-        # GDC MAF chromosomes lack the chr prefix; add it for CMA consistency.
-        df["contig"] = df["contig"].apply(
-            lambda c: c if str(c).startswith("chr") else f"chr{c}"
-        )
-
-        # Pass 2: union a case's (now depth-filtered) aliquots and dedupe.  The
-        # tie-break lives in artifact_filter so TCGA, ALCHEMIST and CPTAC_open
-        # resolve a repeated variant identically, and the same way collation
-        # later resolves one repeated across a patient's samples.
-        n_before_case_dedup = len(df)
-        df, n_case_dedup = dedupe_case_variants(df)
-
-        # Nullable ints, so a column carrying any missing depth still writes
-        # "10" rather than float-formatted "10.0" (which read_mutations rejects).
-        df["alt_depth"] = df["alt_depth"].astype("Int64")
-        df["total_depth"] = df["total_depth"].astype("Int64")
-        df = df[["contig", "start", "ref", "alt", "sample", "alt_depth", "total_depth"]]
-        df.to_csv(output.tsv, sep="\t", index=False)
-
-        drop_counts = {
-            "files_missing": n_missing,
-            "files_error": n_error,
-            "files_no_variant_rows": n_no_variant_rows,
-            "variants_total_raw": n_total_raw,
-            "dropped_low_depth": n_low_depth,
-            "variants_before_dedup": n_total_raw - n_low_depth,
-            "variants_deduped_across_aliquots": n_case_dedup,
-            "variants_output": len(df),
-        }
-        Path(output.drop_counts).write_text(json.dumps(drop_counts, indent=2) + "\n")
 
 
 rule alchemist_validate_refs:
