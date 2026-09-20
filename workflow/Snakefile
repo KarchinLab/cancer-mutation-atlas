@@ -121,7 +121,8 @@ _GDC_PON_URL  = GF.get("gdc_pon_url")
 # _GDC_PON_URL.  Path.__truediv__ leaves an absolute path unchanged.
 _GDC_PON_PATH = str(Path(BASE) / GF["gdc_pon_path"]) if GF.get("gdc_pon_path") else None
 _GATK_PON_URL = GF.get("gatk_pon_url", "https://storage.googleapis.com/gatk-best-practices/somatic-hg38/1000g_pon.hg38.vcf.gz")
-_HOTSPOTS_XLS = f"{BASE}/{GF.get('cancer_hotspots_xls', 'tools/hotspots_v2.xls')}"
+_HOTSPOTS_XLS = str(Path(BASE) / GF.get('cancer_hotspots_xls', 'tools/hotspots_v3.xls'))
+_ONCOKB_TRANSCRIPTS = str(Path(BASE) / GF.get('oncokb_transcripts', 'tools/oncokb_cancer_genes.tsv'))
 _AF_THRESHOLD  = GF.get("af_threshold", 0.0004)
 _MIN_TUMOR_AD  = GF.get("min_tumor_ad", 5)
 _OC_MODULES    = GF.get("oc_modules", {})
@@ -364,7 +365,6 @@ rule report_main:
         hotspot_unfiltered=f"{OUT}/atlas.germline_unfiltered.tsv",
         hotspot_coverage=f"{OUT}/opencravat_coverage.sqlite",
         hotspot_oncotree=f"{OUT}/oncotree.json",
-        hotspot_artifact_stats=[f"{OUT}/REBC/artifact_filter_stats.json"] if "REBC" in STUDIES else [],
         ref_val=_study_stat_inputs("ref_validation_stats.json", STUDIES),
         prep=_study_stat_inputs("prep_stats.json", STUDIES),
         liftover=_study_stat_inputs(
@@ -380,8 +380,6 @@ rule report_main:
             f"--prep-stats {p}" for p in input.prep),
         liftover_flags=lambda wildcards, input: " ".join(
             f"--liftover-stats {p}" for p in input.liftover),
-        hotspot_artifact_flags=lambda wildcards, input: " ".join(
-            f"--hotspot-artifact-stats {p}" for p in input.hotspot_artifact_stats),
     shell:
         "cma report"
         " --dropout-stats {input.dropout_stats}"
@@ -394,7 +392,6 @@ rule report_main:
         " --hotspot-unfiltered {input.hotspot_unfiltered:q}"
         " --hotspot-coverage {input.hotspot_coverage:q}"
         " --hotspot-oncotree {input.hotspot_oncotree:q}"
-        " {params.hotspot_artifact_flags}"
         " {params.prep_flags}"
         " --output {output}"
 
@@ -404,20 +401,21 @@ rule report_main:
 # ===========================================================================
 
 rule germline_cancer_hotspots:
-    """Reconstruct, lift, and reference-validate Cancer Hotspots v2 alleles."""
+    """Match observed coding intervals to Hotspots v3 sites on selected transcripts."""
     group: "germline"
     input:
         xls=_HOTSPOTS_XLS,
-        chain=LIFTOVER_CHAIN,
-        fasta=REFERENCE_FASTA,
+        oncokb=_ONCOKB_TRANSCRIPTS,
+        splice_sites=workflow.source_path("../src/cancer_mutation_atlas/data/hotspot_splice_sites.json"),
+        oc=f"{OUT}/oc_output/oc_input.tsv.sqlite",
     output:
         tsv=f"{OUT}/resources/cancer_hotspots.tsv",
         audit=f"{OUT}/resources/cancer_hotspots.audit.json",
     run:
         from cancer_mutation_atlas.hotspots import prepare_hotspots
 
-        prepare_hotspots(Path(input.xls), Path(input.chain), Path(LIFTOVER_BIN),
-                         Path(input.fasta), Path(output.tsv), Path(output.audit))
+        prepare_hotspots(Path(input.xls), Path(input.oncokb), Path(input.oc),
+                         Path(output.tsv), Path(output.audit), Path(input.splice_sites))
 
 
 rule germline_gatk_pon:

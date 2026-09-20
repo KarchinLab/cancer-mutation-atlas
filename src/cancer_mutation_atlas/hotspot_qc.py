@@ -30,7 +30,8 @@ def evaluate_hotspots(
     coverage: Path,
     oncotree: Path,
 ) -> dict:
-    entries = json.loads(audit.read_text())
+    payload = json.loads(audit.read_text())
+    entries = payload["entries"] if isinstance(payload, dict) else payload
     if not entries:
         raise ValueError("Empty hotspot audit: cannot assess hotspot completeness")
     keys = {(a[0], int(a[1]), a[2], a[3]) for e in entries for a in e["alleles"]}
@@ -89,7 +90,8 @@ def evaluate_hotspots(
             )
     found_keys = {tuple(r["key"]) for r in rows if r["carriers"] > 0}
     found_entries = sum(any(tuple(a) in found_keys for a in e["alleles"]) for e in entries)
-    unresolved = sum(bool(e["issues"]) or not e["alleles"] for e in entries)
+    unresolved = sum(bool(e["issues"]) for e in entries)
+    unannotated = payload.get("variants_without_mappings", 0) if isinstance(payload, dict) else 0
     return {
         "entries": entries,
         "alleles": rows,
@@ -97,7 +99,8 @@ def evaluate_hotspots(
         "found": found_entries,
         "unresolved": unresolved,
         "missing": len(entries) - found_entries,
-        "all_found": found_entries == len(entries) and unresolved == 0,
+        "unannotated": unannotated,
+        "all_found": found_entries == len(entries) and unresolved == 0 and unannotated == 0,
     }
 
 
@@ -113,10 +116,11 @@ def hotspot_section(qc: dict, rescued: int | None, artifact_rescued: int | None 
     labels: dict[tuple, set[str]] = {}
     for e in entries:
         for a in e["alleles"]:
-            labels.setdefault(tuple(a), set()).add(f"{e['gene']} {e['position']} {e['change']}")
+            labels.setdefault(tuple(a), set()).add(f"{e['gene']} {e['change']}")
     cards = '<div class="cards">' + _card(f"{qc['found']:,} / {qc['total']:,}", "Hotspots found")
     cards += _card(str(qc["missing"]), "Hotspots not found")
-    cards += _card(str(qc["unresolved"]), "Hotspots with conversion issues")
+    cards += _card(str(qc["unresolved"]), "Hotspots with annotation issues")
+    cards += _card(str(qc.get("unannotated", 0)), "Input variants without transcript mappings")
     cards += _card(
         str(rescued) if rescued is not None else "N/A", "Distinct variants rescued — germline"
     )
@@ -124,16 +128,20 @@ def hotspot_section(qc: dict, rescued: int | None, artifact_rescued: int | None 
         cards += _card(str(artifact_rescued), "Mutation records rescued — REBC artifacts")
     cards += "</div>"
     verdict = (
-        "PASS: every hotspot found and fully resolved."
+        "PASS: every hotspot found; no annotation issues detected."
         if qc["all_found"]
-        else ("CHECK: some hotspots are missing or incompletely resolved. See the audit below.")
+        else ("CHECK: missing hotspots or annotation issues. See the audit below.")
     )
     body = f"<p><strong>{verdict}</strong></p>" + cards
     body += (
-        '<p class="desc">Presence is assessed per distinct gene / protein-change entry across '
-        "both workbook sheets; duplicate source rows are merged. An entry is found if at least "
-        "one validated allele has a carrier in the final atlas. All reconstructed alleles are "
-        "listed below. Conversion issues remain visible even for partly recovered entries. "
+        '<p class="desc">Presence is assessed per distinct gene / hotspot interval across '
+        "both workbook sheets; substitutions at the same site are merged. A site is found if at least "
+        "one observed variant overlaps it on the selected GRCh38 transcript and "
+        "has a carrier in the final atlas, regardless of alternate protein change. All matching variants are "
+        "listed below. Missing transcripts and ambiguous consequences remain visible. "
+        "Splice targets include the associated essential donor/acceptor bases and the eight "
+        "explicitly listed exceptional positions. RBM10 uses ENST00000345781 to preserve "
+        "the source numbering of X91 and R153; other genes use OncoKB-selected transcripts. "
         "Rescues count variants that exceeded the population-frequency threshold but survived "
         "because of hotspot membership; PoN exclusions cannot be rescued. REBC rescues, when "
         "shown, count input mutation records and must not be added to distinct-variant rescues.</p>"
@@ -215,7 +223,10 @@ def hotspot_section(qc: dict, rescued: int | None, artifact_rescued: int | None 
                 "Found" if found else "Not found",
                 str(len(e["alleles"])),
                 "; ".join(e["issues"]),
-                e["source_positions"],
+                e.get("transcript", ""),
+                ", ".join(e.get("transcripts_used", [])),
+                ", ".join(e.get("source_genes", [e["gene"]])),
+                ", ".join(e.get("source_changes", [])),
             ]
         )
     audit_rows.sort(key=lambda r: (r[4] == "Found", not bool(r[6]), r[0], r[1]))
@@ -223,12 +234,15 @@ def hotspot_section(qc: dict, rescued: int | None, artifact_rescued: int | None 
         [
             "Gene",
             "Protein position",
-            "Change",
+            "Hotspot site",
             "Sheet",
             "Presence",
-            "Mapped alleles",
-            "Conversion issues",
-            "GRCh37 source positions",
+            "Matching variants",
+            "Annotation issues",
+            "Selected transcript",
+            "OpenCRAVAT transcript versions",
+            "Workbook gene names",
+            "Source protein changes",
         ],
         audit_rows,
     )
@@ -248,7 +262,7 @@ def hotspot_section(qc: dict, rescued: int | None, artifact_rescued: int | None 
         )
     return (
         body
-        + "<h3>Every reconstructed allele</h3>"
+        + "<h3>Every matching nucleotide variant</h3>"
         + table(
             [
                 "Hotspot",

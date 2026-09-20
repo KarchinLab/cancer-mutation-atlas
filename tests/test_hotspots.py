@@ -1,4 +1,4 @@
-"""Regression tests for real workbook syntax, liftover, and hotspot reporting."""
+"""Regression tests for hotspot-site overlap, transcript selection, and QC."""
 
 import json
 import sqlite3
@@ -7,104 +7,226 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from cancer_mutation_atlas.germline import load_cancer_hotspots
+from cancer_mutation_atlas.germline import classify_variants, load_cancer_hotspots
 from cancer_mutation_atlas.hotspot_qc import evaluate_hotspots, hotspot_section
-from cancer_mutation_atlas.hotspots import _matches_deletion, candidates, prepare_hotspots
+from cancer_mutation_atlas.hotspots import (
+    coding_span,
+    load_oncokb_transcripts,
+    overlaps_site,
+    prepare_hotspots,
+)
 from cancer_mutation_atlas.io import write_output
 from cancer_mutation_atlas.model import OutputRow
 
 
-def egfr(change="M:59"):
-    return {
-        "Hugo_Symbol": "EGFR",
-        "Amino_Acid_Position": "790",
-        "Variant_Amino_Acid": change,
-        "Codon_Change": "aCg/aTg:59|acG/acA:1",
-        "Genomic_Position": "7:55249071_59|7:55249072_1",
-    }
+@pytest.fixture
+def resources(tmp_path):
+    book = tmp_path / "hotspots.xls"
+    cols = [
+        "Hugo_Symbol",
+        "Codon_Position",
+        "Reference_Amino_Acid",
+        "Variant_Amino_Acid",
+        "Hotspot_Version",
+    ]
+    with pd.ExcelWriter(book, engine="openpyxl") as writer:
+        pd.DataFrame(
+            [
+                ["EGFR", "790", "T", "M", "v2"],
+                ["EGFR", "790", "T", "T", "v3"],
+                ["EGFR", "1", "M", "V", "v2"],
+                ["TP53", "187", "X", "sp", "v2"],
+                ["TP53", "261", "X", "sp", "v2"],
+                ["RBM10", "91", "X", "sp", "v2"],
+                ["RBM10", "153", "R", "*", "v2"],
+                ["UNKNOWN", "2", "A", "V", "v3"],
+            ],
+            columns=cols,
+        ).to_excel(writer, sheet_name="SNV_Variants", index=False)
+        pd.DataFrame([["EGFR", "746", "E", "E746_A750del", "v2"]], columns=cols).to_excel(
+            writer, sheet_name="INDEL_Variants", index=False
+        )
+    oncokb = tmp_path / "oncokb.tsv"
+    oncokb.write_text(
+        "Hugo Symbol\tGRCh38 Isoform\tGene Aliases\n"
+        "EGFR\tENST1\tOLD_EGFR\nTP53\tENST00000269305\t\nRBM10\tENST00000377604\t\n"
+    )
+    db = tmp_path / "oc.sqlite"
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "CREATE TABLE variant(original_input__chrom, original_input__pos, original_input__ref_base, original_input__alt_base, base__all_mappings)"
+        )
+    return book, oncokb, db, tmp_path / "matches.tsv", tmp_path / "audit.json"
 
 
-def test_egfr_separates_missense_and_synonymous():
-    missense, issues = candidates(egfr(), "SNV-hotspots")
-    synonymous, _ = candidates(egfr("T:1"), "SNV-hotspots")
-    assert not issues
-    assert set(missense) == {"aCg/aTg:59"}
-    assert set(synonymous) == {"acG/acA:1"}
-    assert any(
-        c.start == 55249069 and c.ref == "ACG" and c.alt == "ATG" for c in missense["aCg/aTg:59"]
+def insert(
+    db, pos, coding, gene="EGFR", transcript="ENST1.7", protein="p.?", so="MIS", ref="C", alt="T"
+):
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO variant VALUES ('chr7',?,?,?,?)",
+            (pos, ref, alt, json.dumps({gene: [["P", protein, so, transcript, coding]]})),
+        )
+
+
+def test_site_rescue_ignores_alternate_protein_and_preserves_alleles(resources):
+    db = resources[2]
+    insert(db, 100, "c.2369C>T", protein="p.Thr790Met")
+    insert(db, 101, "c.2370G>A", protein="p.Thr790=")
+    insert(db, 102, "c.2369C>G", protein="p.Thr790Arg")
+    insert(db, 103, "c.2371A>T")  # adjacent codon
+    insert(db, 104, "c.1A>T", protein="p.Met1?")
+    insert(db, 105, "c.2360_2380del", ref="A" * 21, alt="A")
+    entries = prepare_hotspots(*resources)
+    site = next(e for e in entries if e["gene"] == "EGFR" and e["start_codon"] == 790)
+    assert {a[1] for a in site["alleles"]} == {100, 101, 102, 105}
+    assert site["source_changes"] == ["T790M", "T790T"]
+    assert site["versions"] == ["v2", "v3"]
+    keys = load_cancer_hotspots(resources[3])
+    assert ("chr7", 105, "A" * 21, "A") in keys
+    assert ("chr7", 104, "C", "T") in keys
+    rows = [
+        OutputRow("chr7", p, "C", "T", ["A"], [1], [100], ["s"], [1], [100])
+        for p in (100, 101, 102, 103)
+    ]
+    afs = {("chr7", p, "C", "T"): {"gnomad4": 0.1} for p in (100, 101, 102, 103)}
+    kept, stats = classify_variants(
+        rows, afs, keys, frozenset(), frozenset({("chr7", 102, "C", "T")})
+    )
+    assert [r.start for r in kept] == [100, 101]
+    assert stats.rescued_hotspot == 2 and stats.removed_pon_gatk == 1
+
+
+@pytest.mark.parametrize(
+    "hgvs,expected",
+    [
+        ("c.2368A>G", True),
+        ("c.2370G>A", True),
+        ("c.2371A>G", False),
+        ("c.2368+1G>A", False),
+        ("c.2369-1G>A", False),
+        ("c.2368+1_2369-1del", False),
+        ("c.2368+1_2370del", True),
+        ("c.2360_2380del", True),
+        ("c.2368_2369insA", True),
+        ("c.2367_2368insA", False),
+        ("c.2368+1_2368+2insA", False),
+        ("c.*1A>G", False),
+    ],
+)
+def test_coding_overlap_preserves_intron_boundaries(hgvs, expected):
+    span = coding_span(hgvs)
+    assert span is not None
+    assert (
+        overlaps_site({"kind": "protein", "start_codon": 790, "end_codon": 790}, span) == expected
     )
 
 
-@pytest.mark.parametrize("reverse", [False, True])
-def test_workbook_conversion_and_reverse_chain(tmp_path, monkeypatch, reverse):
-    class Book:
-        def __init__(self, path):
-            pass
+def test_indel_interval_and_wrong_transcripts(resources):
+    db = resources[2]
+    insert(db, 100, "c.2230_2255del", protein="p.?")
+    insert(db, 101, "c.2240A>G", protein="p.Glu747Gly")
+    insert(db, 102, "c.2251A>G")
+    insert(db, 103, "c.2240A>G", transcript="ENST9.1")
+    entries = prepare_hotspots(*resources)
+    site = next(e for e in entries if e["start_codon"] == 746)
+    assert {a[1] for a in site["alleles"]} == {100, 101}
+    assert any("Selected transcript absent" in s for s in site["issues"])
 
-        def __enter__(self):
-            return self
 
-        def __exit__(self, *args):
-            pass
+def test_splice_targets_include_exceptions_without_broad_window(resources):
+    db = resources[2]
+    for pos, hgvs in enumerate(
+        [
+            "c.559+1G>A",
+            "c.560-2A>G",
+            "c.560G>A",
+            "c.559+3G>A",
+            "c.560-3A>G",
+            "c.558_561del",
+            "c.782+3G>A",
+            "c.782+4G>A",
+        ],
+        100,
+    ):
+        insert(db, pos, hgvs, gene="TP53", transcript="ENST00000269305.9", so="SYN")
+    entries = prepare_hotspots(*resources)
+    sites = {e["start_codon"]: e for e in entries if e["gene"] == "TP53"}
+    assert {a[1] for a in sites[187]["alleles"]} == {100, 101, 102, 105}
+    assert {a[1] for a in sites[261]["alleles"]} == {106}
 
-        def parse(self, sheet):
-            if sheet == "SNV-hotspots":
-                return pd.DataFrame([egfr(), egfr(), egfr("T:1")])
-            return pd.DataFrame(
-                [
+
+def test_rbm10_override_applies_to_both_sites(resources):
+    db = resources[2]
+    insert(db, 100, "c.272-1G>A", gene="RBM10", transcript="ENST00000345781.6")
+    insert(db, 101, "c.457C>T", gene="RBM10", transcript="ENST00000345781.6")
+    insert(db, 102, "c.457C>T", gene="RBM10", transcript="ENST00000377604.3")
+    entries = prepare_hotspots(*resources)
+    sites = {e["start_codon"]: e for e in entries if e["gene"] == "RBM10"}
+    assert {a[1] for a in sites[91]["alleles"]} == {100}
+    assert {a[1] for a in sites[153]["alleles"]} == {101}
+    assert sites[91]["transcript_override"]
+
+
+def test_aliases_and_missing_annotations_are_audited(resources):
+    insert(resources[2], 100, "c.2369C>T", gene="OLD_EGFR")
+    insert(resources[2], 101, "c.?")
+    entries = prepare_hotspots(*resources)
+    e = next(e for e in entries if e["start_codon"] == 790)
+    assert len(e["alleles"]) == 1
+    assert any("coding HGVS" in issue for issue in e["issues"])
+    assert next(e for e in entries if e["gene"] == "UNKNOWN")["issues"]
+    payload = json.loads(resources[4].read_text())
+    assert payload["matching_policy"] == "site_overlap"
+    assert "splice_sites" in payload["provenance"]
+
+
+def test_conflicting_selected_transcript_intervals_do_not_rescue(resources):
+    with sqlite3.connect(resources[2]) as conn:
+        conn.execute(
+            "INSERT INTO variant VALUES ('chr7',100,'C','T',?)",
+            (
+                json.dumps(
                     {
-                        "Hugo_Symbol": "TEST",
-                        "Amino_Acid_Position": "1",
-                        "Variant_Amino_Acid": "K1del:2",
-                        "Codon_Change": "AAA/-:2|AAG/-:2",
-                        "Genomic_Position": "7:55249071_2",
+                        "EGFR": [
+                            ["P", "", "MIS", "ENST1.1", "c.2369C>T"],
+                            ["P", "", "MIS", "ENST1.2", "c.2400C>T"],
+                        ]
                     }
-                ]
-            )
+                ),
+            ),
+        )
+    entries = prepare_hotspots(*resources)
+    e = next(e for e in entries if e["start_codon"] == 790)
+    assert not e["alleles"] and any("conflicting" in s for s in e["issues"])
 
-    def lift(args, check):
-        # Model a chain displacement, optionally reversing the destination.
-        lines = []
-        for line in Path(args[2]).read_text().splitlines():
-            chrom, start, _end, index, score, strand = line.split("\t")
-            if int(start) == 55249069:
-                strand = "-" if reverse else "+"
-                lines.append(f"{chrom}\t100\t103\t{index}\t{score}\t{strand}")
-        Path(args[4]).write_text("\n".join(lines) + "\n")
-        Path(args[5]).write_text("")
 
-    monkeypatch.setattr(pd, "ExcelFile", Book)
-    monkeypatch.setattr("cancer_mutation_atlas.hotspots.subprocess.run", lift)
-    fasta = tmp_path / "hg38.fa"
-    fasta.write_text(">chr7\n" + "N" * 100 + ("CGT" if reverse else "ACG") + "N" * 10 + "\n")
-    output, audit = tmp_path / "hotspots.tsv", tmp_path / "audit.json"
-    result = prepare_hotspots(
-        Path("book.xls"), Path("chain"), Path("liftOver"), fasta, output, audit
+def test_empty_annotation_is_error(resources):
+    with sqlite3.connect(resources[2]) as conn:
+        conn.execute("INSERT INTO variant VALUES ('chr7',1,'C','T','{}')")
+    with pytest.raises(ValueError, match="empty for every variant"):
+        prepare_hotspots(*resources)
+
+
+def test_ambiguous_aliases_and_official_symbol_precedence(tmp_path):
+    path = tmp_path / "oncokb.tsv"
+    path.write_text(
+        "Hugo Symbol\tGRCh38 Isoform\tGene Aliases\nA\tENST1\tOLD, SHARED, B\nB\tENST2\tSHARED\n"
     )
-    assert len(result) == 3  # duplicate EGFR source row merged, unresolved retained
-    expected = (
-        [("chr7", 102, "G", "A"), ("chr7", 101, "C", "T")]
-        if reverse
-        else [("chr7", 102, "C", "T"), ("chr7", 103, "G", "A")]
-    )
-    assert result[0].alleles == [expected[0]]
-    assert result[1].alleles == [expected[1]]
-    assert result[2].issues and not result[2].alleles
-    assert load_cancer_hotspots(output) == set(expected)
-    assert len(json.loads(audit.read_text())) == 3
+    transcripts, aliases = load_oncokb_transcripts(path)
+    assert transcripts == {"A": "ENST1", "B": "ENST2"}
+    assert aliases == {"OLD": "A"}
 
 
-def test_raw_resource_rejected(tmp_path):
-    path = tmp_path / "raw.tsv"
-    path.write_text("Hugo_Symbol\tGenomic_Position\nEGFR\t7:55249071_59\n")
-    with pytest.raises(ValueError, match="converted GRCh38"):
-        load_cancer_hotspots(path)
-
-
-def test_indel_protein_identity_not_just_matching_counts():
-    assert _matches_deletion("CAGAAG", "CAG", "K546del")
-    assert not _matches_deletion("CAGAAG", "CAG", "Q546del")
-    assert not _matches_deletion("CAGAAG", "CAG", "K546_R547del")
+def test_audited_splice_resource():
+    path = Path(__file__).parents[1] / "src/cancer_mutation_atlas/data/hotspot_splice_sites.json"
+    sites = json.loads(path.read_text())["sites"]
+    assert len(sites) == 86
+    assert sum(len(s["source_positions"]) for s in sites) == 214
+    st = next(s for s in sites if s["gene"] == "STK11" and s["codon"] == 97)
+    assert [289, 0] in st["targets"]
+    rb = next(s for s in sites if s["gene"] == "RBM10")
+    assert rb["targets"] == [[271, 1], [271, 2], [272, -2], [272, -1]]
 
 
 def test_qc_rollup_missing_and_unresolved(tmp_path):
@@ -180,3 +302,34 @@ def test_qc_rollup_missing_and_unresolved(tmp_path):
         )
     qc = evaluate_hotspots(audit, atlas, before, coverage, tree)
     assert qc["alleles"][0]["best_node"] == "C"
+
+
+def test_ccnq_splice_source_label_maps_to_current_donor(resources):
+    book, oncokb, db, _, _ = resources
+    with pd.ExcelWriter(book, engine="openpyxl", mode="a", if_sheet_exists="replace") as writer:
+        pd.DataFrame(
+            [
+                {
+                    "Hugo_Symbol": "FAM58A",
+                    "Codon_Position": "141",
+                    "Reference_Amino_Acid": "X",
+                    "Variant_Amino_Acid": "sp",
+                    "Hotspot_Version": "v2",
+                }
+            ]
+        ).to_excel(writer, sheet_name="SNV_Variants", index=False)
+    oncokb.write_text("Hugo Symbol\tGRCh38 Isoform\tGene Aliases\nCCNQ\tENST00000576892\tFAM58A\n")
+    for pos, change in enumerate(
+        ["c.423+1G>A", "c.429+1G>A", "c.429+2T>C", "c.429+3A>G", "c.428_429+2del"],
+        start=100,
+    ):
+        insert(db, pos, change, gene="CCNQ", transcript="ENST00000576892.8")
+    entry = prepare_hotspots(*resources)[0]
+    assert entry["gene"] == "CCNQ"
+    assert entry["start_codon"] == 141
+    assert entry["targets"] == [[429, 1], [429, 2]]
+    assert entry["source_targets"] == [[423, 1], [423, 2]]
+    assert "ENST00000406277.2" in entry["coordinate_correction"]
+    assert {allele[1] for allele in entry["alleles"]} == {101, 102, 104}
+    assert not entry["issues"]
+    assert not entry["transcript_override"]

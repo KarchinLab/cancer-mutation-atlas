@@ -6,9 +6,9 @@ Pipeline:
      database is held to the same threshold.  For databases that report
      per-ancestry frequencies the highest ancestry group is used, not a
      pooled total — see AF_COLUMNS.
-  2. Cancer Hotspots rescue (allele-level): if the exact (chrom, pos, ref, alt)
-     appears in the Cancer Hotspots database the variant is retained even if it
-     would otherwise be flagged as a germline candidate.
+  2. Cancer Hotspots rescue: observed alleles overlapping the workbook's hotspot
+     sites on selected transcripts are retained even if they would
+     otherwise be flagged as germline candidates.
   3. Panel of Normals filter: variants in GDC or GATK PoN are removed with no
      rescue.
 
@@ -111,21 +111,14 @@ def load_oc_gene_annotations(oc_sqlite_path: Path) -> dict[VariantKey, tuple[str
 # ---------------------------------------------------------------------------
 
 def load_cancer_hotspots(path: Path) -> frozenset[VariantKey]:
-    """Load Cancer Hotspots TSV (cancerhotspots.org v2 format) into a key set.
-
-    Expected columns (tab-separated, with header): Hugo_Symbol, Reference_Amino_Acid,
-    Amino_Acid_Position, Variant_Amino_Acid, Tumor_Count, Tumor_Type_Composition,
-    Chromosome, Start_Position, End_Position, Reference_Allele, Variant_Allele, ...
-
-    Positions are 1-based GRCh38.
-    """
+    """Load observed hotspot-matching DNA alleles, with 1-based GRCh38 positions."""
     keys: set[VariantKey] = set()
     with open(path, newline="") as fh:
         reader = csv.DictReader(fh, delimiter="\t")
         required = {"Chromosome", "Start_Position", "Reference_Allele", "Variant_Allele"}
         if not required.issubset(reader.fieldnames or []):
             raise ValueError(
-                "Hotspots require a converted GRCh38 allele TSV; the raw Cancer "
+                "Hotspots require a matched GRCh38 allele TSV; the raw Cancer "
                 "Hotspots workbook must pass through germline_cancer_hotspots first"
             )
         for row in reader:
@@ -389,7 +382,7 @@ def classify_variants(
     Args:
         rows: OutputRows from the collated atlas.
         oc_data: Per-variant AF data from :func:`parse_oc_output`.
-        hotspots: Allele-level Cancer Hotspot keys (rescue set).
+        hotspots: Observed alleles matched to protein hotspots (rescue set).
         pon_gdc: Variant keys from the GDC Panel of Normals.
         pon_gatk: Variant keys from the GATK best-practices Panel of Normals.
         af_threshold: Population AF above which a variant is a germline

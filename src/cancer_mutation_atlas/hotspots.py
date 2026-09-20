@@ -1,262 +1,351 @@
-"""Convert Cancer Hotspots protein entries into validated hg38 DNA alleles.
+"""Match observed DNA variants to Hotspots v3 on OncoKB's GRCh38 transcripts.
 
-Each entry includes DNA codon changes and possible hg19 genomic positions.
-Select codon changes that produce the entry's stated amino-acid change,
-then test their possible genomic placements on both strands. Lift each
-reference sequence to hg38 and check it against the reference genome.
-Accept an allele only when its placement is unambiguous.
-
-For example, EGFR T790M selects ACG -> ATG and resolves to
-chr7:55181378 C>T. Entries that cannot be resolved remain in the QC audit.
+OpenCRAVAT supplies the protein consequence of each observed variant. A variant
+matches when its affected coding interval overlaps a listed hotspot site on the
+selected transcript. Alternate protein identity does not restrict rescue.
 """
 
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import re
-import subprocess
-import tempfile
-from collections import defaultdict
-from dataclasses import asdict, dataclass
-from itertools import product
+import sqlite3
+from collections import Counter, defaultdict
+from contextlib import closing
 from pathlib import Path
 
-from cancer_mutation_atlas.germline import VariantKey
+from cancer_mutation_atlas.opencravat import normalize_protein_change
 
-_CODE = dict(
-    zip(
-        ("".join(c) for c in product("TCAG", repeat=3)),
-        "FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG",
+
+def protein_key(value: str) -> str:
+    """Unify one/three-letter HGVS and synonymous notation, preserving positions."""
+    value = value.rsplit(":", 1)[-1].removeprefix("p.").strip("()")
+    # Only convert three-letter notation when the leading residue uses it.
+    # In one-letter delins, an inserted sequence such as MET means three residues.
+    key = (
+        (normalize_protein_change(value) or "")
+        if re.match(r"[A-Za-z]{3}\d", value)
+        else value.upper()
     )
-)
-_COMP = str.maketrans("ACGT", "TGCA")
+    key = re.sub(r"^([A-Z*])(\d+)=$", r"\1\2\1", key)
+    # The workbook identifies a stop-loss by the replacement residue; HGVS
+    # additionally describes the extension to the next stop.
+    return re.sub(r"^(\*\d+[A-Z])EXT\*(?:\d+|\?)$", r"\1", key)
 
 
-def _rc(seq: str) -> str:
-    return seq.translate(_COMP)[::-1]
+def load_protein_hotspots(workbook: Path) -> list[dict]:
+    import pandas as pd
+
+    entries: dict[tuple, dict] = {}
+    # The v3 download has an .xls suffix but contains an XLSX workbook.
+    with pd.ExcelFile(workbook, engine="openpyxl") as book:
+        for sheet in ("SNV_Variants", "INDEL_Variants"):
+            frame = book.parse(sheet, dtype=str)
+            assert isinstance(frame, pd.DataFrame)
+            frame = frame.fillna("")
+            required = {
+                "Hugo_Symbol",
+                "Codon_Position",
+                "Reference_Amino_Acid",
+                "Variant_Amino_Acid",
+                "Hotspot_Version",
+            }
+            if not required <= set(frame.columns):
+                raise ValueError(f"{sheet}: missing columns {required - set(frame.columns)}")
+            for row in frame.to_dict("records"):
+                gene = row["Hugo_Symbol"].strip()
+                position = row["Codon_Position"].strip()
+                change = row["Variant_Amino_Acid"].strip()
+                kind = "splice" if change == "sp" else "protein"
+                if sheet == "SNV_Variants":
+                    change = (
+                        f"X{position}_splice"
+                        if kind == "splice"
+                        else row["Reference_Amino_Acid"].strip() + position + change
+                    )
+                change = protein_key(change)
+                if not gene or not change or not re.search(r"\d", change):
+                    raise ValueError(f"Invalid hotspot in {sheet}: {row}")
+                bounds = re.match(r"^[A-Z*](\d+)(?:_[A-Z*](\d+))?", change)
+                if not bounds:
+                    raise ValueError(f"Cannot identify hotspot interval: {gene} {change}")
+                start, end = int(bounds[1]), int(bounds[2] or bounds[1])
+                label = (
+                    f"splice {start}"
+                    if kind == "splice"
+                    else f"codon {start}"
+                    if start == end
+                    else f"codons {start}–{end}"
+                )
+                entry = entries.setdefault(
+                    (gene, kind, start, end),
+                    {
+                        "gene": gene,
+                        "position": position,
+                        "change": label,
+                        "source_changes": [],
+                        "start_codon": start,
+                        "end_codon": end,
+                        "sheet": sheet,
+                        "kind": kind,
+                        "versions": [],
+                        "alleles": [],
+                        "issues": [],
+                        "transcript": "",
+                        "transcripts_used": [],
+                    },
+                )
+                if change not in entry["source_changes"]:
+                    entry["source_changes"].append(change)
+                version = row["Hotspot_Version"]
+                if version not in entry["versions"]:
+                    entry["versions"].append(version)
+    if not entries:
+        raise ValueError("Hotspots workbook contains no variant entries")
+    return list(entries.values())
 
 
-def _matches_deletion(ref: str, alt: str, target: str) -> bool:
-    """Verify an indel's protein identity; marginal counts alone are insufficient."""
-    match = re.fullmatch(r"([A-Z*])(\d+)(?:_([A-Z*])(\d+))?del", target)
-    if not match or len(ref) % 3 or len(alt) % 3:
-        return False
-    before = "".join(_CODE[ref[i : i + 3]] for i in range(0, len(ref), 3))
-    after = "".join(_CODE[alt[i : i + 3]] for i in range(0, len(alt), 3))
-    while before and after and before[0] == after[0]:
-        before, after = before[1:], after[1:]
-    while before and after and before[-1] == after[-1]:
-        before, after = before[:-1], after[:-1]
-    first, start, last, end = match.groups()
-    length = int(end) - int(start) + 1 if end else 1
-    return (
-        not after
-        and len(before) == length
-        and before.startswith(first)
-        and before.endswith(last or first)
+def load_oncokb_transcripts(path: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """Read a saved OncoKB Cancer Gene List, requiring its GRCh38 ENST column."""
+    selected: dict[str, str] = {}
+    candidates: dict[str, set[str]] = defaultdict(set)
+    symbols = set()
+    with path.open() as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        if not {"Hugo Symbol", "GRCh38 Isoform"} <= set(reader.fieldnames or []):
+            raise ValueError("Expected OncoKB Cancer Gene List with GRCh38 Isoform column")
+        for row in reader:
+            gene, transcript = row["Hugo Symbol"].strip(), row["GRCh38 Isoform"].strip()
+            symbols.add(gene)
+            for alias in row.get("Gene Aliases", "").split(","):
+                if alias.strip():
+                    candidates[alias.strip()].add(gene)
+            if not re.fullmatch(r"ENST\d+(?:\.\d+)?", transcript):
+                continue
+            if gene in selected and selected[gene] != transcript:
+                raise ValueError(f"Conflicting OncoKB transcripts for {gene}")
+            selected[gene] = transcript
+    if not selected:
+        raise ValueError("OncoKB file contains no GRCh38 ENST transcripts")
+    # Official symbols take precedence; an alias shared by genes is not resolved.
+    aliases = {
+        alias: next(iter(genes))
+        for alias, genes in candidates.items()
+        if len(genes) == 1 and alias not in symbols
+    }
+    return selected, aliases
+
+
+def transcript_matches(selected: str, observed: str) -> bool:
+    return selected == (observed if "." in selected else observed.split(".")[0])
+
+
+def coding_span(value: str) -> tuple[tuple[int, int], tuple[int, int], bool] | None:
+    """Read the affected transcript interval; intronic offsets remain intronic."""
+    point = r"(-?\d+|\*\d+)([+-]\d+)?"
+    match = re.fullmatch(
+        r"c\."
+        + point
+        + r"(?:_"
+        + point
+        + r")?(delins[ACGTN]+|del[ACGTN]*|dup[ACGTN]*|ins[ACGTN]+|[ACGTN]+>[ACGTN]+)",
+        value,
     )
+    if not match:
+        return None
+
+    def parse(base: str, offset: str | None) -> tuple[int, int]:
+        return (10**12 + int(base[1:]) if base.startswith("*") else int(base), int(offset or 0))
+
+    start = parse(match[1], match[2])
+    end = parse(match[3], match[4]) if match[3] else start
+    if end < start:
+        return None
+    return start, end, match[5].startswith("ins")
 
 
-@dataclass
-class Hotspot:
-    gene: str
-    position: str
-    change: str
-    sheet: str
-    source_positions: str
-    alleles: list[VariantKey]
-    issues: list[str]
-
-    @property
-    def label(self) -> str:
-        return f"{self.gene} {self.position} {self.change}"
-
-
-@dataclass(frozen=True)
-class Candidate:
-    chrom: str
-    start: int  # BED start of full reference context
-    ref: str
-    alt: str
-
-
-def candidates(row: dict[str, str], sheet: str) -> tuple[dict[str, set[Candidate]], list[str]]:
-    """Resolve possible genomic placements for each codon change independently."""
-    changes: dict[str, set[Candidate]] = {}
-    issues = []
-    target, _, target_count = row["Variant_Amino_Acid"].rpartition(":")
-    positions = re.findall(r"(?:chr)?([\w]+):(\d+)_\d+", row["Genomic_Position"])
-    raw_changes = row["Codon_Change"].split("|")
-    # Indel protein strings cannot in general be uniquely linked to codon strings
-    # using this aggregate workbook. Only a unique count match is usable.
-    if sheet == "INDEL-hotspots":
-        raw_changes = [c for c in raw_changes if c.rpartition(":")[2] == target_count]
-        if len(raw_changes) != 1:
-            return {}, ["Ambiguous indel protein-to-codon association"]
-    for raw in raw_changes:
-        pair = raw.rpartition(":")[0].upper().split("/")
-        if len(pair) != 2:
-            issues.append("Unsupported codon syntax")
-            continue
-        ref, alt = (p.replace("-", "") for p in pair)
-        if not ref or any(b not in "ACGT" for b in ref + alt):
-            issues.append("Missing or non-DNA reference context")
-            continue
-        if sheet == "SNV-hotspots":
-            if len(ref) != 3 or len(alt) != 3:
-                issues.append("Complex codon change requires individual source alleles")
-                continue
-            if _CODE[alt] != target:
-                continue
-        elif not _matches_deletion(ref, alt, target):
-            issues.append("Indel protein identity cannot be resolved from aggregate codon data")
-            continue
-        if ref == alt:
-            continue
-        placements: set[Candidate] = set()
-        for chrom, position in positions:
-            for r, a in ((ref, alt), (_rc(ref), _rc(alt))):
-                prefix = 0
-                while prefix < min(len(r), len(a)) and r[prefix] == a[prefix]:
-                    prefix += 1
-                # The source position is the first changed/deleted base; for
-                # insertions it is the base preceding the insertion (MAF).
-                insertion = len(a) > len(r)
-                start = int(position) - 1 - prefix + int(insertion)
-                if start >= 0:
-                    placements.add(Candidate(f"chr{chrom}", start, r, a))
-        if placements:
-            changes[raw] = placements
-    if not changes:
-        issues.append("No reconstructable allele")
-    return changes, sorted(set(issues))
+def overlaps_site(entry: dict, span: tuple[tuple[int, int], tuple[int, int], bool]) -> bool:
+    start, end, insertion = span
+    if entry["kind"] == "splice":
+        targets = {tuple(p) for p in entry["targets"]}
+        if insertion:
+            return start in targets and end in targets
+        return any(start <= point <= end for point in targets)
+    lo, hi = entry["start_codon"] * 3 - 2, entry["end_codon"] * 3
+    if insertion:
+        return start[1] == end[1] == 0 and (lo, 0) <= start < end <= (hi, 0)
+    # Exclude purely intronic changes, even when a codon is split by that intron.
+    first_coding = start[0] + (start[1] > 0)
+    last_coding = end[0] - (end[1] < 0)
+    return max(lo, first_coding) <= min(hi, last_coding)
 
 
 def prepare_hotspots(
     workbook: Path,
-    chain: Path,
-    liftover: Path,
-    fasta_path: Path,
+    oncokb: Path,
+    oc_database: Path,
     output: Path,
     audit: Path,
-) -> list[Hotspot]:
-    """Lift complete allele contexts with BED6, validate, normalize, and audit."""
-    import pandas as pd
-    import pyfaidx
-
-    from cancer_mutation_atlas.ref_validation import left_normalize
-
-    entries: dict[tuple[str, str, str, str], tuple[Hotspot, dict[str, set[Candidate]]]] = {}
-    with pd.ExcelFile(workbook) as book:
-        for sheet in ("SNV-hotspots", "INDEL-hotspots"):
-            parsed = book.parse(sheet)
-            if not isinstance(parsed, pd.DataFrame):
-                raise TypeError(f"Expected a single worksheet: {sheet}")
-            df = parsed.fillna("").astype(str)
-            required = {
-                "Hugo_Symbol",
-                "Amino_Acid_Position",
-                "Variant_Amino_Acid",
-                "Codon_Change",
-                "Genomic_Position",
-            }
-            if not required.issubset(df.columns):
-                raise ValueError(f"{sheet}: missing columns {required - set(df.columns)}")
-            for row in df.to_dict("records"):
-                gene, position = row["Hugo_Symbol"], row["Amino_Acid_Position"]
-                change = row["Variant_Amino_Acid"].rpartition(":")[0]
-                key = (sheet, gene, position, change)
-                groups, issues = candidates(row, sheet)
-                if key not in entries:
-                    entries[key] = (
-                        Hotspot(gene, position, change, sheet, row["Genomic_Position"], [], issues),
-                        groups,
-                    )
-                else:
-                    entry, previous = entries[key]
-                    entry.issues = sorted(set(entry.issues + issues))
-                    for raw, placements in groups.items():
-                        previous.setdefault(raw, set()).update(placements)
-    all_candidates = sorted(
-        {c for _, groups in entries.values() for cs in groups.values() for c in cs},
-        key=lambda c: (c.chrom, c.start, c.ref, c.alt),
-    )
-    validated: dict[Candidate, VariantKey] = {}
-    with tempfile.TemporaryDirectory(prefix="cma-hotspots-") as temp:
-        source, mapped, unmapped = (
-            Path(temp) / name for name in ("in.bed", "out.bed", "unmapped.bed")
-        )
-        with source.open("w") as handle:
-            for i, c in enumerate(all_candidates):
-                handle.write(f"{c.chrom}\t{c.start}\t{c.start + len(c.ref)}\t{i}\t0\t+\n")
-        subprocess.run(
-            [str(liftover), "-minMatch=1.0", str(source), str(chain), str(mapped), str(unmapped)],
-            check=True,
-        )
-        with pyfaidx.Fasta(str(fasta_path)) as fasta:
-            mapped_rows: dict[int, list[list[str]]] = defaultdict(list)
-            for line in mapped.read_text().splitlines():
-                fields = line.split("\t")
-                mapped_rows[int(fields[3])].append(fields)
-            for index, mappings in mapped_rows.items():
-                if len(mappings) != 1:
+    splice_reference: Path | None = None,
+) -> list[dict]:
+    entries = load_protein_hotspots(workbook)
+    transcripts, aliases = load_oncokb_transcripts(oncokb)
+    # Both X91 and R153 agree with this exon-4-skipping isoform.
+    # See notes/2026-09-19-hotspot-splice-site-distribution.md.
+    transcripts["RBM10"] = "ENST00000345781"
+    splice_path = splice_reference or Path(__file__).parent / "data" / "hotspot_splice_sites.json"
+    splice_sites = {
+        (r["gene"], r["codon"]): r for r in json.loads(splice_path.read_text())["sites"]
+    }
+    merged = {}
+    for entry in entries:
+        source_gene = entry["gene"]
+        entry["gene"] = aliases.get(source_gene, source_gene)
+        entry["source_genes"] = [source_gene]
+        key = (entry["gene"], entry["kind"], entry["start_codon"], entry["end_codon"])
+        if key in merged:
+            existing = merged[key]
+            for field in ("source_genes", "versions", "source_changes"):
+                existing[field] = sorted(set(existing[field] + entry[field]))
+        else:
+            merged[key] = entry
+        if entry["kind"] == "splice":
+            source = splice_sites.get((source_gene, entry["start_codon"]))
+            entry["targets"] = source["targets"] if source else []
+            if source and source.get("coordinate_correction"):
+                entry["coordinate_correction"] = source["coordinate_correction"]
+                entry["source_targets"] = source["source_targets"]
+            if not source:
+                entry["issues"].append("No audited splice targets for this source entry")
+            elif not transcript_matches(source["transcript"], transcripts.get(str(entry["gene"]), "")):
+                entry["issues"].append("Splice targets were validated on a different transcript")
+                entry["targets"] = []
+            elif source.get("issue"):
+                entry["issues"].append(source["issue"])
+                entry["targets"] = []
+    entries = list(merged.values())
+    by_gene: dict[str, list[int]] = defaultdict(list)
+    for index, entry in enumerate(entries):
+        by_gene[entry["gene"]].append(index)
+    alleles: dict[int, set] = defaultdict(set)
+    used: dict[str, set[str]] = defaultdict(set)
+    missing_transcript: Counter[str] = Counter()
+    unparsed: Counter[str] = Counter()
+    conflicts: Counter[str] = Counter()
+    total = empty = 0
+    columns = [
+        "original_input__chrom",
+        "original_input__pos",
+        "original_input__ref_base",
+        "original_input__alt_base",
+        "base__all_mappings",
+    ]
+    with closing(sqlite3.connect(oc_database.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+        available = {r[1] for r in conn.execute("PRAGMA table_info(variant)")}
+        if not set(columns) <= available:
+            raise ValueError(f"OpenCRAVAT variant table missing {set(columns) - available}")
+        for chrom, pos, ref, alt, raw in conn.execute(
+            "SELECT " + ",".join(columns) + " FROM variant"
+        ):
+            total += 1
+            mappings = json.loads(raw) if raw else {}
+            if not isinstance(mappings, dict):
+                raise TypeError("Invalid OpenCRAVAT all_mappings: expected gene mapping object")
+            if not mappings:
+                empty += 1
+            key = (chrom if chrom.startswith("chr") else "chr" + chrom, int(pos), ref, alt)
+            canonical_mappings: dict[str, list] = defaultdict(list)
+            for source_gene, values in mappings.items():
+                if not isinstance(source_gene, str) or not isinstance(values, list):
+                    raise TypeError("OpenCRAVAT gene mappings must be lists keyed by gene symbol")
+                canonical_mappings[aliases.get(source_gene, source_gene)].extend(values)
+            for gene in by_gene.keys() & canonical_mappings.keys():
+                selected = transcripts.get(gene)
+                if not selected:
                     continue
-                chrom, start, end, _, _, strand = mappings[0]
-                c = all_candidates[index]
-                ref, alt = (c.ref, c.alt) if strand == "+" else (_rc(c.ref), _rc(c.alt))
-                pos = int(start) + 1
-                if int(end) - int(start) != len(ref):
+                spans = set()
+                has_selected = False
+                for mapping in canonical_mappings[gene]:
+                    if not isinstance(mapping, list) or len(mapping) < 5:
+                        raise ValueError(f"Invalid OpenCRAVAT mapping for {gene}: {mapping}")
+                    observed = str(mapping[3])
+                    if transcript_matches(selected, observed):
+                        has_selected = True
+                        used[gene].add(observed)
+                        spans.add(coding_span(mapping[4] or ""))
+                if not has_selected:
+                    missing_transcript[gene] += 1
                     continue
-                try:
-                    actual = str(fasta[chrom][int(start) : int(end)]).upper()
-                except KeyError:
+                if len(spans) > 1:
+                    conflicts[gene] += 1
                     continue
-                if actual != ref:
+                span = next(iter(spans))
+                if span is None:
+                    unparsed[gene] += 1
                     continue
-                # Minimal VCF representation; retain an anchor for indels.
-                while ref and alt and ref[-1] == alt[-1]:
-                    ref, alt = ref[:-1], alt[:-1]
-                while ref and alt and ref[0] == alt[0]:
-                    pos, ref, alt = pos + 1, ref[1:], alt[1:]
-                if not ref or not alt:
-                    if pos <= 1:
-                        continue
-                    anchor = str(fasta[chrom][pos - 2 : pos - 1]).upper()
-                    pos, ref, alt = pos - 1, anchor + ref, anchor + alt
-                pos, ref, alt = left_normalize(chrom, pos, ref, alt, fasta)
-                validated[c] = (chrom, pos, ref, alt)
-    for entry, groups in entries.values():
-        alleles = set()
-        for placements in groups.values():
-            matches = {validated[c] for c in placements if c in validated}
-            if len(matches) == 1:
-                alleles.update(matches)
-            elif matches:
-                entry.issues.append("Ambiguous reference-matching placements")
-            else:
-                entry.issues.append("Unmapped or reference context mismatch")
-        entry.alleles = sorted(alleles)
-        entry.issues = sorted(set(entry.issues))
-    result = [e for e, _ in entries.values()]
-    if not any(e.alleles for e in result):
-        raise ValueError("Hotspot conversion produced zero validated GRCh38 alleles")
+                for index in by_gene[gene]:
+                    if overlaps_site(entries[index], span):
+                        alleles[index].add(key)
+    if total and total == empty:
+        raise ValueError("OpenCRAVAT all_mappings is empty for every variant")
+    for index, entry in enumerate(entries):
+        gene = entry["gene"]
+        entry["transcript"] = transcripts.get(gene, "")
+        entry["transcript_override"] = gene == "RBM10"
+        entry["transcripts_used"] = sorted(used[gene])
+        entry["alleles"] = sorted(alleles[index])
+        if gene not in transcripts:
+            entry["issues"].append("No OncoKB GRCh38 ENST transcript")
+        if missing_transcript[gene]:
+            entry["issues"].append(
+                f"Selected transcript absent for {missing_transcript[gene]} variants annotated to this gene"
+            )
+        if unparsed[gene]:
+            entry["issues"].append(f"{unparsed[gene]} variants lack a usable coding HGVS interval")
+        if conflicts[gene]:
+            entry["issues"].append(
+                f"{conflicts[gene]} variants have conflicting selected-transcript coding intervals"
+            )
     output.parent.mkdir(parents=True, exist_ok=True)
-    with output.open("w", newline="") as handle:
-        writer = csv.writer(handle, delimiter="\t")
+    with output.open("w") as handle:
+        writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
         writer.writerow(
             [
                 "Hugo_Symbol",
-                "Amino_Acid_Position",
-                "Variant_Amino_Acid",
+                "Hotspot_Site",
                 "Chromosome",
                 "Start_Position",
                 "Reference_Allele",
                 "Variant_Allele",
             ]
         )
-        for entry in result:
-            for chrom, pos, ref, alt in entry.alleles:
-                writer.writerow([entry.gene, entry.position, entry.change, chrom, pos, ref, alt])
-    audit.write_text(json.dumps([asdict(e) for e in result], indent=2) + "\n")
-    return result
+        for entry in entries:
+            for allele in entry["alleles"]:
+                writer.writerow([entry["gene"], entry["change"], *allele])
+    provenance = {
+        name: {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+        for name, path in (
+            ("workbook", workbook),
+            ("oncokb", oncokb),
+            ("splice_sites", splice_path),
+        )
+    }
+    audit.parent.mkdir(parents=True, exist_ok=True)
+    audit.write_text(
+        json.dumps(
+            {
+                "schema_version": 3,
+                "matching_policy": "site_overlap",
+                "entries": entries,
+                "provenance": provenance,
+                "oc_database": str(oc_database),
+                "variants_scanned": total,
+                "variants_without_mappings": empty,
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    return entries

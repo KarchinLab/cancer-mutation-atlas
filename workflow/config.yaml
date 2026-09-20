@@ -153,9 +153,8 @@ gdc_wgs_artifact_filter:
     clonal_vaf:          0.20   # a carrier is "clonal" at VAF >= 0.20
     min_carriers:        10     # need this many depth-bearing carriers to judge
 
-  # Hotspot rescue (override, applied last): the exact (chrom, pos, ref, alt) is
-  # kept regardless of the filters.  Reuses the germline filter's Cancer Hotspots
-  # resource (germline_filter.cancer_hotspots_xls); no separate path needed.
+  # No hotspot rescue at this stage; protein matching follows collation and
+  # OpenCRAVAT annotation and rescues only the final population-AF filter.
 
 
 # ---------------------------------------------------------------------------
@@ -185,9 +184,10 @@ germline_filter:
   # t_alt_count completeness/depth distribution has been characterised.
   min_tumor_ad: 5
 
-  # Cancer Hotspots allele-level rescue.
-  # Path to hotspots_v2.xls, relative to base_dir.
-  cancer_hotspots_xls: "tools/hotspots_v2.xls"
+  # Cancer Hotspots v3 site overlap on selected GRCh38 transcripts (RBM10 exception).
+  # Resource paths are relative to base_dir (absolute paths also accepted).
+  cancer_hotspots_xls: "tools/hotspots_v3.xls"
+  oncokb_transcripts: "tools/oncokb_cancer_genes.tsv"
 
   # GATK best-practices Panel of Normals (hg38, publicly accessible via HTTPS).
   gatk_pon_url: "https://storage.googleapis.com/gatk-best-practices/somatic-hg38/1000g_pon.hg38.vcf.gz"
