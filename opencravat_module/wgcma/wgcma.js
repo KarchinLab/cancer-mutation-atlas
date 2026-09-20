@@ -138,14 +138,14 @@
       mode: 'tree',
       sortBy: 'est',
       sortDir: 'desc',
-      onlyData: true,
+      onlyVariant: false,
       minN: 50,
       log: false,
       selected: 'LUAD',
       open: new Set()
     };
 
-    const passes = n => !state.onlyData || n.cr > 0;
+    const passes = n => n.cr > 0 && (!state.onlyVariant || n.vr > 0);
 
     function matches(n, q) {
       return n.n.toLowerCase().includes(q) || n.c.toLowerCase().includes(q) || (n.m || '').toLowerCase().includes(q);
@@ -301,7 +301,7 @@
             </select>
           </span>
 
-          <label class="toggle"><input type="checkbox" class="chk-data" checked> Only cancer types sequenced at this site</label>
+          <label class="toggle"><input type="checkbox" class="chk-variant"${state.onlyVariant ? ' checked' : ''}> Only cancer types with variant</label>
           <label class="toggle"><input type="checkbox" class="chk-log"> Log CI axis</label>
         </div>
 
@@ -492,8 +492,8 @@
       render();
     });
 
-    rootEl.querySelector('.chk-data').addEventListener('change', e => {
-      state.onlyData = e.target.checked;
+    rootEl.querySelector('.chk-variant').addEventListener('change', e => {
+      state.onlyVariant = e.target.checked;
       render();
     });
 

@@ -725,7 +725,7 @@ function createCmaLocusWidget(container, options) {
     mode: 'tree',
     sortBy: 'est',
     sortDir: 'desc',
-    onlyData: true,
+    onlyVariant: false,
     minN: 50,
     log: false,
     selected: 'LUAD',
@@ -734,12 +734,12 @@ function createCmaLocusWidget(container, options) {
   // restore shared view state over the defaults (deep link, or carried over
   // from the previous widget instance when switching variants)
   if (initialState) {
-    for (const k of ['q', 'mode', 'sortBy', 'sortDir', 'onlyData', 'minN', 'log', 'selected']) {
+    for (const k of ['q', 'mode', 'sortBy', 'sortDir', 'onlyVariant', 'minN', 'log', 'selected']) {
       if (initialState[k] !== undefined && initialState[k] !== null) state[k] = initialState[k];
     }
   }
 
-  const passes = n => !state.onlyData || n.cr > 0;
+  const passes = n => n.cr > 0 && (!state.onlyVariant || n.vr > 0);
 
   function matches(n, q) {
     return n.n.toLowerCase().includes(q) || n.c.toLowerCase().includes(q) || (n.m || '').toLowerCase().includes(q);
@@ -894,7 +894,7 @@ function createCmaLocusWidget(container, options) {
           </select>
         </span>
 
-        <label class="toggle"><input type="checkbox" class="chk-data" checked> Only cancer types sequenced at this site</label>
+        <label class="toggle"><input type="checkbox" class="chk-variant"${state.onlyVariant ? ' checked' : ''}> Only cancer types with variant</label>
         <label class="toggle"><input type="checkbox" class="chk-log"> Log CI axis</label>
       </div>
 
@@ -1015,7 +1015,7 @@ function createCmaLocusWidget(container, options) {
   function snapshot() {
     return {
       q: state.q, mode: state.mode, sortBy: state.sortBy, sortDir: state.sortDir,
-      onlyData: state.onlyData, minN: state.minN, log: state.log, selected: state.selected
+      onlyVariant: state.onlyVariant, minN: state.minN, log: state.log, selected: state.selected
     };
   }
 
@@ -1093,8 +1093,8 @@ function createCmaLocusWidget(container, options) {
     render();
   });
 
-  rootEl.querySelector('.chk-data').addEventListener('change', e => {
-    state.onlyData = e.target.checked;
+  rootEl.querySelector('.chk-variant').addEventListener('change', e => {
+    state.onlyVariant = e.target.checked;
     render();
   });
 
@@ -1153,14 +1153,14 @@ let currentWidget = null;
 // pasted, and so the state is visible to server logs and to a future
 // server-side renderer:
 //
-//   ?locus=BRAF&v=gene:1&mode=flat&sort=name&dir=asc&q=lung&min=10&data=0&log=1&sel=LUAD
+//   ?locus=BRAF&v=gene:1&mode=flat&sort=name&dir=asc&q=lung&min=10&variant=1&log=1&sel=LUAD
 //
 //   locus  search-box text — re-run at boot (coordinate or gene symbol)
 //   v      variant-dropdown selection: top:<i> / pos:<i> / gene:<i> / demo key
 //   mode   tree (default, omitted) | flat
 //   sort   header sort key (default 'est', omitted)   dir=asc overrides 'desc'
 //   q      OncoTree filter text      min=  tested-patient threshold (default 50)
-//   data=0 disables 'only sequenced at this site'    log=1  log CI axis
+//   variant=1 shows only cancer types with variant    log=1  log CI axis
 //   sel    selected OncoTree code (default 'LUAD', omitted)
 //
 // Only non-default values are written. The version is part of the path
@@ -1175,7 +1175,7 @@ let WIDGET_STATE = {
   sortDir: URL_PARAMS.get('dir') || undefined,
   q: URL_PARAMS.has('q') ? URL_PARAMS.get('q') : undefined,
   minN: URL_PARAMS.has('min') ? +URL_PARAMS.get('min') : undefined,
-  onlyData: URL_PARAMS.has('data') ? URL_PARAMS.get('data') !== '0' : undefined,
+  onlyVariant: URL_PARAMS.has('variant') ? URL_PARAMS.get('variant') === '1' : undefined,
   log: URL_PARAMS.has('log') ? URL_PARAMS.get('log') === '1' : undefined,
   selected: URL_PARAMS.get('sel') || undefined
 };
@@ -1194,7 +1194,7 @@ function syncUrl() {
   if (w.sortDir && w.sortDir !== 'desc') p.set('dir', 'asc');
   if (w.q) p.set('q', w.q);
   if (w.minN != null && w.minN !== 50) p.set('min', String(w.minN));
-  if (w.onlyData === false) p.set('data', '0');
+  if (w.onlyVariant) p.set('variant', '1');
   if (w.log) p.set('log', '1');
   if (w.selected && w.selected !== 'LUAD') p.set('sel', w.selected);
   const sel = document.getElementById('variant-select');
