@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 
-function widget(counts, implementation, parents = {}) {
+function widget(counts, implementation, parents = {}, options = {}) {
   // Expose the closure only inside this VM; exercise the production renderer.
   const web = fs.readFileSync(path.join(__dirname, '../../../web/locus_browser.html'), 'utf8');
   const source = (implementation === 'web'
@@ -18,7 +18,8 @@ function widget(counts, implementation, parents = {}) {
   const element = selector => {
     if (!elements.has(selector)) elements.set(selector, {
       innerHTML: '', textContent: '', style: { setProperty() {} },
-      querySelector: element, addEventListener() {}, setAttribute() {}
+      querySelector: element, listeners: {},
+      addEventListener(type, listener) { this.listeners[type] = listener; }, setAttribute() {}
     });
     return elements.get(selector);
   };
@@ -26,13 +27,73 @@ function widget(counts, implementation, parents = {}) {
   vm.runInNewContext(source, context);
   context.window.createWidget(element('container'), {
     baseNodes: Object.keys(counts).map(c => ({ c, n: c, p: parents[c] || 'TISSUE', l: parents[c] ? 2 : 1 })),
-    directCounts: counts
+    directCounts: counts,
+    ...options
   });
   return { ...context.window.inspect, elements };
 }
 
+test('web: shared links restore the toggle and carry it to the next variant', () => {
+  const web = fs.readFileSync(path.join(__dirname, '../../../web/locus_browser.html'), 'utf8');
+  const source = web.slice(web.indexOf('const URL_PARAMS ='), web.indexOf('function applyUrlVariant'));
+  for (const search of ['?variant=1', '?variant=0', '?data=0', '']) {
+    let url;
+    const context = {
+      URLSearchParams,
+      location: { search, hash: '', pathname: '/locus_browser.html' },
+      history: { replaceState(_state, _title, value) { url = value; } },
+      document: { getElementById: id => ({ value: id === 'variant-select' ? 'KRAS_G12C' : '' }) }
+    };
+    vm.runInNewContext(source + '\nthis.restored = WIDGET_STATE;', context);
+    const expected = search === '?variant=1';
+    let saved;
+    const counts = { CARRIER: [1, 100], ZERO: [0, 100], UNTESTED: [0, 0] };
+    const w = widget(counts, 'web', {}, {
+      initialState: context.restored, onState: s => { saved = s; }
+    });
+    assert.equal(w.state.onlyVariant, expected);
+    assert.equal(/class="chk-variant" checked/.test(w.elements.get('container').innerHTML), expected);
+    assert.doesNotMatch(w.elements.get('.rows-el').innerHTML, /data-code="UNTESTED"/);
+    w.elements.get('.chk-variant').listeners.change({ target: { checked: true } });
+    context.saved = saved;
+    vm.runInNewContext('WIDGET_STATE = saved; syncUrl();', context);
+    assert.equal(url, '/locus_browser.html?variant=1');
+    const next = widget(counts, 'web', {}, { initialState: saved });
+    assert.equal(next.state.onlyVariant, true);
+    assert.doesNotMatch(next.elements.get('.rows-el').innerHTML, /data-code="ZERO"/);
+    w.elements.get('.chk-variant').listeners.change({ target: { checked: false } });
+    context.saved = saved;
+    vm.runInNewContext('WIDGET_STATE = saved; syncUrl();', context);
+    assert.equal(url, '/locus_browser.html');
+  }
+});
+
 for (const implementation of ['opencravat', 'web']) {
   const makeWidget = (counts, parents) => widget(counts, implementation, parents);
+
+  test(implementation + ': variant toggle filters rolled-up counts in both layouts and search', () => {
+    const w = makeWidget({ PARENT: [0, 0], CARRIER: [1, 10], ZERO: [0, 100], UNTESTED: [0, 0] },
+      { CARRIER: 'PARENT', ZERO: 'PARENT', UNTESTED: 'PARENT' });
+    const rows = () => w.elements.get('.rows-el').innerHTML;
+    const toggle = checked => w.elements.get('.chk-variant').listeners.change({ target: { checked } });
+    w.state.open.add('PARENT');
+    for (const mode of ['tree', 'flat']) {
+      w.state.mode = mode;
+      w.state.q = '';
+      toggle(false);
+      assert.match(rows(), /data-code="ZERO"/);
+      assert.doesNotMatch(rows(), /data-code="UNTESTED"/);
+      toggle(true);
+      assert.match(rows(), /data-code="PARENT"/);
+      assert.match(rows(), /data-code="CARRIER"/);
+      assert.doesNotMatch(rows(), /data-code="ZERO"|data-code="UNTESTED"/);
+      w.state.q = 'zero';
+      w.render();
+      assert.match(rows(), /No matching OncoTree/);
+      toggle(false);
+      assert.match(rows(), /data-code="ZERO"/);
+    }
+  });
 
   test(implementation + ': low-count outliers do not set the domain; clipping is explicit and contained', () => {
     const w = makeWidget({ GOOD: [5, 1000], ZERO: [0, 1], ONE: [1, 1] });
