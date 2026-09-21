@@ -8,7 +8,11 @@ import pandas as pd
 import pytest
 
 from cancer_mutation_atlas.germline import VariantKey, classify_variants, load_cancer_hotspots
-from cancer_mutation_atlas.hotspot_qc import evaluate_hotspots, hotspot_section
+from cancer_mutation_atlas.hotspot_qc import (
+    evaluate_hotspots,
+    hotspot_section,
+    write_hotspot_supplements,
+)
 from cancer_mutation_atlas.hotspots import (
     coding_span,
     load_oncokb_transcripts,
@@ -92,9 +96,20 @@ def test_site_rescue_ignores_alternate_protein_and_preserves_alleles(resources):
     afs: dict[VariantKey, dict[str, float | None]] = {
         ("chr7", p, "C", "T"): {"gnomad4": 0.1} for p in (100, 101, 102, 103)
     }
+    outcomes: dict[VariantKey, str] = {}
     kept, stats = classify_variants(
-        rows, afs, keys, frozenset(), frozenset({("chr7", 102, "C", "T")})
+        rows,
+        afs,
+        keys,
+        frozenset(),
+        frozenset({("chr7", 102, "C", "T")}),
+        hotspot_outcomes=outcomes,
     )
+    assert outcomes == {
+        ("chr7", 100, "C", "T"): "Rescued",
+        ("chr7", 101, "C", "T"): "Rescued",
+        ("chr7", 102, "C", "T"): "PoN excluded",
+    }
     assert [r.start for r in kept] == [100, 101]
     assert stats.rescued_hotspot == 2 and stats.removed_pon_gatk == 1
 
@@ -275,27 +290,39 @@ def test_qc_rollup_missing_and_unresolved(tmp_path):
             ]
         )
     )
-    qc = evaluate_hotspots(audit, atlas, before, coverage, tree)
+    outcomes = tmp_path / "outcomes.tsv"
+    outcomes.write_text(
+        "contig\tstart\tref\talt\tstatus\nchr7\t100\tC\tT\tRescued\nchr7\t101\tC\tT\tPoN excluded\n"
+    )
+    qc = evaluate_hotspots(audit, atlas, before, coverage, tree, outcomes)
     first = qc["alleles"][0]
     assert first["frequency"] == pytest.approx(6 / 110)
     assert first["best_node"] == "P"
     assert first["best_frequency"] == 0.1
     assert [r["status"] for r in qc["alleles"]] == [
-        "Found",
-        "Removed by germline/PoN filter",
-        "Absent before germline filter",
-        "No coverage",
+        "Rescued",
+        "PoN excluded",
+        "Not found",
+        "Not found",
     ]
-    assert qc["found"] == 1 and qc["missing"] == 4 and qc["unresolved"] == 1
+    assert qc["found"] == 1 and qc["missing"] == 2 and qc["unresolved"] == 1
     html = hotspot_section(qc, rescued=12, artifact_rescued=34)
-    assert "CHECK:" in html and "UNRESOLVED" in html
-    assert "Distinct variants rescued" in html and "REBC artifacts" in html
-    assert "12" in html and "34" in html
+    assert "CHECK:" in html and "UNRESOLVED" not in html
+    assert "Distinct variants rescued" in html and "REBC artifacts" not in html
+    assert "Every source hotspot" not in html
+    assert "Every matching nucleotide variant" not in html
+    assert "hotspot_sites.tsv" in html and "hotspot_variants.tsv" in html
+    assert qc["alleles"][1]["frequency"] == pytest.approx(1 / 110)
+    write_hotspot_supplements(qc, tmp_path)
+    assert "UNRESOLVED" in (tmp_path / "hotspot_sites.tsv").read_text()
+    assert "PoN excluded" in (tmp_path / "hotspot_variants.tsv").read_text()
+    assert qc["summary"]["SNV-hotspots"]["Rescued"] == 1
     # Exactly 50 does not qualify, even when that node has the highest frequency.
     row.oncotree_types.append("C")
     row.oncotree_variant_counts.append(40)
     row.oncotree_patient_counts.append(50)
     write_output(atlas, [row])
+    write_output(before, [row, removed])
     qc = evaluate_hotspots(audit, atlas, before, coverage, tree)
     assert qc["alleles"][0]["best_node"] == "TISSUE"
     with sqlite3.connect(coverage) as conn:
@@ -335,3 +362,65 @@ def test_ccnq_splice_source_label_maps_to_current_donor(resources):
     assert {allele[1] for allele in entry["alleles"]} == {101, 102, 104}
     assert not entry["issues"]
     assert not entry["transcript_override"]
+
+
+def test_site_outcome_precedence_and_gene_wide_annotation_warning(tmp_path):
+    from collections import Counter
+
+    audit, atlas, before, coverage, tree, outcomes = (
+        tmp_path / n
+        for n in (
+            "audit.json",
+            "atlas.tsv",
+            "before.tsv",
+            "coverage.sqlite",
+            "tree.json",
+            "outcomes.tsv",
+        )
+    )
+
+    def entry(gene, positions, issues=None, sheet="SNV_Variants"):
+        return {
+            "gene": gene,
+            "change": "codon 1",
+            "sheet": sheet,
+            "alleles": [["chr7", p, "C", "T"] for p in positions],
+            "issues": issues or [],
+        }
+
+    entries = [
+        entry("MIXED", [1, 2, 3], sheet="INDEL_Variants + SNV_Variants"),
+        entry("RETAINED", [2, 3]),
+        entry("PON", [3]),
+        entry("ABSENT", [], ["Selected transcript absent for 43 variants annotated to this gene"]),
+        entry("UNASSESSED", [], ["No OncoKB GRCh38 ENST transcript"]),
+    ]
+    audit.write_text(json.dumps({"entries": entries, "variants_without_mappings": 43}))
+    rows = [OutputRow("chr7", p, "C", "T", ["A"], [p], [100], ["s"], [p], [100]) for p in (1, 2, 3)]
+    write_output(before, rows)
+    write_output(atlas, rows[:2])
+    outcomes.write_text(
+        "contig\tstart\tref\talt\tstatus\n"
+        "chr7\t1\tC\tT\tRescued\n"
+        "chr7\t2\tC\tT\tFound / retained\n"
+        "chr7\t3\tC\tT\tPoN excluded\n"
+    )
+    with sqlite3.connect(coverage) as conn:
+        conn.executescript(
+            "CREATE TABLE coverage(chromosome, start, end, counts_id);"
+            "CREATE TABLE coverage_counts(counts_id, direct_counts);"
+            "INSERT INTO coverage VALUES ('chr7', 0, 10, 1);"
+            """INSERT INTO coverage_counts VALUES (1, '{"A":100}');"""
+        )
+    tree.write_text(json.dumps([{"code": "A", "parent": None, "level": 0}]))
+    qc = evaluate_hotspots(audit, atlas, before, coverage, tree, outcomes)
+    assert [e["status"] for e in qc["entries"]] == [
+        "Rescued",
+        "Found / retained",
+        "PoN excluded",
+        "Not found",
+        "Unassessed",
+    ]
+    assert sum(sum(c.values()) for c in qc["summary"].values()) == 5
+    assert qc["summary"]["INDEL_Variants + SNV_Variants"] == Counter({"Rescued": 1})
+    assert qc["alleles"][2]["frequency"] == 0.03

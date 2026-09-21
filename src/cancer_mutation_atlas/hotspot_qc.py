@@ -29,6 +29,7 @@ def evaluate_hotspots(
     unfiltered: Path,
     coverage: Path,
     oncotree: Path,
+    outcomes: Path | None = None,
 ) -> dict:
     payload = json.loads(audit.read_text())
     entries = payload["entries"] if isinstance(payload, dict) else payload
@@ -36,6 +37,7 @@ def evaluate_hotspots(
         raise ValueError("Empty hotspot audit: cannot assess hotspot completeness")
     keys = {(a[0], int(a[1]), a[2], a[3]) for e in entries for a in e["alleles"]}
     final, before = _selected_rows(atlas, keys), _selected_rows(unfiltered, keys)
+    decisions = _selected_rows(outcomes, keys) if outcomes else {}
     tree = OncoTree.from_path(oncotree)
     rows = []
     cache = {}
@@ -47,8 +49,8 @@ def evaluate_hotspots(
                 cache[chrom, pos] = _coverage_at(conn, chrom, pos)
             direct_den = cache[chrom, pos]
             direct_num = {}
-            if key in final:
-                record = final[key]
+            if key in before:
+                record = before[key]
                 direct_num = dict(
                     zip(
                         record["oncotree_types"].split(","),
@@ -66,15 +68,13 @@ def evaluate_hotspots(
                 (numerators[c] / d, c, numerators[c], d) for c, d in denominators.items() if d > 50
             ]
             best = max(eligible, default=None)
-            status = (
-                "Found"
-                if k
-                else "Removed by germline/PoN filter"
-                if key in before
-                else "Absent before germline filter"
-                if n
-                else "No coverage"
-            )
+            status = decisions.get(key, {}).get("status", "Unassessed")
+            if key not in before:
+                status = "Not found"
+            if status in {"Found / retained", "Rescued"} and key not in final:
+                raise ValueError(f"Hotspot outcome disagrees with final atlas: {key}")
+            if status == "PoN excluded" and key in final:
+                raise ValueError(f"PoN-excluded hotspot present in final atlas: {key}")
             rows.append(
                 {
                     "key": list(key),
@@ -88,24 +88,72 @@ def evaluate_hotspots(
                     "best_covered": best[3] if best else None,
                 }
             )
-    found_keys = {tuple(r["key"]) for r in rows if r["carriers"] > 0}
-    found_entries = sum(any(tuple(a) in found_keys for a in e["alleles"]) for e in entries)
-    unresolved = sum(bool(e["issues"]) for e in entries)
-    unannotated = payload.get("variants_without_mappings", 0) if isinstance(payload, dict) else 0
+    lookup = {tuple(r["key"]): r for r in rows}
+    for row in rows:
+        row["hotspot_sites"] = []
+    for entry in entries:
+        for allele in entry["alleles"]:
+            lookup[tuple(allele)]["hotspot_sites"].append(f"{entry['gene']} {entry['change']}")
+    summary: dict[str, Counter[str]] = {}
+    for entry in entries:
+        states = {lookup[tuple(a)]["status"] for a in entry["alleles"]}
+        # Gene-wide annotation counts do not show that a protected site was missed.
+        site_issues = [
+            i
+            for i in entry["issues"]
+            if not (
+                i.startswith("Selected transcript absent for ")
+                or "variants lack a usable coding HGVS interval" in i
+                or "variants have conflicting selected-transcript coding intervals" in i
+            )
+        ]
+        status = next((v for v in ("Rescued", "Found / retained") if v in states), None)
+        if status is None:
+            status = (
+                "Unassessed"
+                if site_issues or "Unassessed" in states
+                else "PoN excluded"
+                if "PoN excluded" in states
+                else "Not found"
+            )
+        entry["status"] = status
+        summary.setdefault(entry["sheet"], Counter())[status] += 1
+    found_entries = sum(e["status"] in {"Rescued", "Found / retained"} for e in entries)
+    unresolved = sum(e["status"] == "Unassessed" for e in entries)
     return {
         "entries": entries,
         "alleles": rows,
+        "summary": summary,
         "total": len(entries),
         "found": found_entries,
         "unresolved": unresolved,
-        "missing": len(entries) - found_entries,
-        "unannotated": unannotated,
-        "all_found": found_entries == len(entries) and unresolved == 0 and unannotated == 0,
+        "missing": sum(e["status"] == "Not found" for e in entries),
+        "all_found": found_entries == len(entries),
     }
 
 
+OUTCOMES = ("Found / retained", "Rescued", "PoN excluded", "Not found", "Unassessed")
+
+
+def write_hotspot_supplements(qc: dict, directory: Path) -> None:
+    """Write one row per site and one row per distinct nucleotide variant."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for filename, records in (
+        ("hotspot_sites.tsv", qc["entries"]),
+        ("hotspot_variants.tsv", qc["alleles"]),
+    ):
+        fields = list(dict.fromkeys(k for row in records for k in row))
+        with (directory / filename).open("w") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fields, delimiter="\t")
+            writer.writeheader()
+            for row in records:
+                writer.writerow(
+                    {k: json.dumps(v) if isinstance(v, (list, dict)) else v for k, v in row.items()}
+                )
+
+
 def hotspot_section(qc: dict, rescued: int | None, artifact_rescued: int | None = None) -> str:
-    """Render completeness first, then an allele scatter and full audit tables."""
+    """Render site outcomes by sheet and pre-filter variant frequencies."""
     from html import escape
 
     import plotly.graph_objects as go
@@ -117,34 +165,62 @@ def hotspot_section(qc: dict, rescued: int | None, artifact_rescued: int | None 
     for e in entries:
         for a in e["alleles"]:
             labels.setdefault(tuple(a), set()).add(f"{e['gene']} {e['change']}")
-    cards = '<div class="cards">' + _card(f"{qc['found']:,} / {qc['total']:,}", "Hotspots found")
-    cards += _card(str(qc["missing"]), "Hotspots not found")
-    cards += _card(str(qc["unresolved"]), "Hotspots with annotation issues")
-    cards += _card(str(qc.get("unannotated", 0)), "Input variants without transcript mappings")
-    cards += _card(
-        str(rescued) if rescued is not None else "N/A", "Distinct variants rescued — germline"
+    cards = (
+        '<div class="cards">'
+        + _card(f"{qc['found']:,} / {qc['total']:,}", "Hotspot sites present in final atlas")
+        + _card(str(rescued) if rescued is not None else "N/A", "Distinct variants rescued")
+        + "</div>"
     )
-    if artifact_rescued is not None:
-        cards += _card(str(artifact_rescued), "Mutation records rescued — REBC artifacts")
-    cards += "</div>"
     verdict = (
-        "PASS: every hotspot found; no annotation issues detected."
+        "PASS: every hotspot site is present."
         if qc["all_found"]
-        else ("CHECK: missing hotspots or annotation issues. See the audit below.")
+        else "CHECK: some hotspot sites are absent or unassessed."
     )
     body = f"<p><strong>{verdict}</strong></p>" + cards
     body += (
-        '<p class="desc">Presence is assessed per distinct gene / hotspot interval across '
-        "both workbook sheets; substitutions at the same site are merged. A site is found if at least "
-        "one observed variant overlaps it on the selected GRCh38 transcript and "
-        "has a carrier in the final atlas, regardless of alternate protein change. All matching variants are "
-        "listed below. Missing transcripts and ambiguous consequences remain visible. "
-        "Splice targets include the associated essential donor/acceptor bases and the eight "
-        "explicitly listed exceptional positions. RBM10 uses ENST00000345781 to preserve "
-        "the source numbering of X91 and R153; other genes use OncoKB-selected transcripts. "
-        "Rescues count variants that exceeded the population-frequency threshold but survived "
-        "because of hotspot membership; PoN exclusions cannot be rescued. REBC rescues, when "
-        "shown, count input mutation records and must not be added to distinct-variant rescues.</p>"
+        '<p class="desc">This table counts <b>hotspot sites</b>, not nucleotide variants. '
+        "A site is a generalized codon: one coding codon, a listed indel interval, or the "
+        "protected splice positions associated with a splice-codon label. Multiple source "
+        "protein changes at the same site are merged. Each site can overlap several distinct "
+        "nucleotide variants with different filter outcomes.</p>"
+        '<p class="desc">Each site is counted once: <b>Rescued</b> if any overlapping variant '
+        "exceeded the population-frequency threshold and was retained by hotspot rescue; "
+        "otherwise <b>Found / retained</b> if any variant passed without rescue; otherwise "
+        "<b>PoN excluded</b> if matching variants were present but excluded by a Panel of Normals; "
+        "otherwise <b>Not found</b> if no matching variant was identified in the input atlas. "
+        "<b>Unassessed</b> denotes an unresolved site definition or unavailable filter outcome. "
+        "A missing annotation on another transcript elsewhere in the gene does not make a site "
+        "unassessed. Not found does not prove biological absence: annotation limitations can "
+        "prevent identification. Study-preparation exclusions precede this assessment.</p>"
+    )
+    body += (
+        "<table><thead><tr><th>Sheet</th>"
+        + "".join(f"<th>{escape(v)}</th>" for v in (*OUTCOMES, "Total"))
+        + "</tr></thead><tbody>"
+    )
+    totals: Counter[str] = Counter()
+    for sheet, counts in sorted(qc["summary"].items()):
+        totals.update(counts)
+        body += (
+            "<tr><td>"
+            + escape(sheet)
+            + "</td>"
+            + "".join(f"<td>{counts.get(v, 0):,}</td>" for v in OUTCOMES)
+            + f"<td>{sum(counts.values()):,}</td></tr>"
+        )
+    body += "<tr><th>Total</th>" + "".join(f"<td>{totals[v]:,}</td>" for v in OUTCOMES)
+    body += f"<td>{sum(totals.values()):,}</td></tr></tbody></table>"
+    body += (
+        '<p class="desc">Sites represented in both sheets occupy a combined sheet row, '
+        "so totals do not double-count them. Download the "
+        '<a href="hotspot_sites.tsv">site outcomes and annotation details (TSV)</a> or '
+        '<a href="hotspot_variants.tsv">matching nucleotide variants and frequencies (TSV)</a>.</p>'
+        "<h3>Hotspot variant frequencies before germline filtering</h3>"
+        '<p class="desc">Each point is one nucleotide variant. The plot compares its prevalence '
+        "across CMA with its highest prevalence in an OncoTree subset, showing how strongly "
+        "it is concentrated in particular cancer types. Colors show the actual filter outcome. "
+        "Both axes use pre-filter counts, so PoN-excluded variants retain their observed frequencies. "
+        "Sites with no observed variant have no point.</p>"
     )
     fig = go.Figure()
     for status in sorted({r["status"] for r in alleles}):
@@ -152,6 +228,7 @@ def hotspot_section(qc: dict, rescued: int | None, artifact_rescued: int | None 
             r
             for r in alleles
             if r["status"] == status
+            and r["carriers"] > 0
             and r["best_frequency"] is not None
             and r["frequency"] is not None
         ]
@@ -175,7 +252,16 @@ def hotspot_section(qc: dict, rescued: int | None, artifact_rescued: int | None 
                 hovertemplate="%{text}<br>CMA %{x:.3%}<br>Peak %{y:.3%}<extra></extra>",
             )
         )
-    maximum = max((r["best_frequency"] or 0 for r in alleles), default=0) or 1
+    # Limit the equality line to plotted x values so it cannot expand the
+    # CMA-wide axis to the much larger peak OncoTree frequency.
+    maximum = max(
+        (
+            r["frequency"]
+            for r in alleles
+            if r["frequency"] is not None and r["best_frequency"] is not None
+        ),
+        default=0,
+    )
     fig.add_shape(
         type="line", x0=0, y0=0, x1=maximum, y1=maximum, line={"color": "#94a3b8", "dash": "dot"}
     )
@@ -192,88 +278,12 @@ def hotspot_section(qc: dict, rescued: int | None, artifact_rescued: int | None 
     body += (
         '<p class="desc">Each point is a unique GRCh38 allele. Both carrier and site-specific '
         "coverage counts are summed from direct OncoTree assignments into every ancestor, "
-        "including the root. The dotted line is equal global and peak frequency. Linear axes "
-        "retain zero-frequency alleles (which overlap at the origin); counts and tables expose "
-        "every missing entry. Alleles with no eligible node or no coverage remain in the table. "
+        "including the root. The axes scale independently; the dotted line marks equal global "
+        "and peak frequency over the observed CMA-wide range. Linear axes "
+        "use pre-filter carrier counts. Variants with no eligible node or no coverage "
+        "remain in the supplemental TSV. "
         "Counts use CMA patient units, not raw samples; frequencies across overlapping ancestor "
         "nodes are never added together.</p>"
     )
 
-    def table(headers: list[str], records: list[list[str]]) -> str:
-        return (
-            '<div style="overflow:auto;max-height:500px"><table><thead><tr>'
-            + "".join(f"<th>{escape(h)}</th>" for h in headers)
-            + "</tr></thead><tbody>"
-            + "".join(
-                "<tr>" + "".join(f"<td>{escape(v)}</td>" for v in row) + "</tr>" for row in records
-            )
-            + "</tbody></table></div>"
-        )
-
-    lookup = {tuple(r["key"]): r for r in alleles}
-    audit_rows = []
-    for e in entries:
-        found = any(lookup[tuple(a)]["carriers"] > 0 for a in e["alleles"])
-        audit_rows.append(
-            [
-                e["gene"],
-                e["position"],
-                e["change"],
-                e["sheet"],
-                "Found" if found else "Not found",
-                str(len(e["alleles"])),
-                "; ".join(e["issues"]),
-                e.get("transcript", ""),
-                ", ".join(e.get("transcripts_used", [])),
-                ", ".join(e.get("source_genes", [e["gene"]])),
-                ", ".join(e.get("source_changes", [])),
-            ]
-        )
-    audit_rows.sort(key=lambda r: (r[4] == "Found", not bool(r[6]), r[0], r[1]))
-    body += "<h3>Every source hotspot</h3>" + table(
-        [
-            "Gene",
-            "Protein position",
-            "Hotspot site",
-            "Sheet",
-            "Presence",
-            "Matching variants",
-            "Annotation issues",
-            "Selected transcript",
-            "OpenCRAVAT transcript versions",
-            "Workbook gene names",
-            "Source protein changes",
-        ],
-        audit_rows,
-    )
-    allele_rows = []
-    for r in sorted(alleles, key=lambda r: (r["status"] == "Found", r["key"])):
-        allele_rows.append(
-            [
-                "; ".join(sorted(labels[tuple(r["key"])])),
-                str(r["key"]),
-                r["status"],
-                f"{r['carriers']}/{r['covered']}",
-                f"{r['frequency']:.4%}" if r["frequency"] is not None else "N/A",
-                r["best_node"] or "No eligible node",
-                f"{r['best_carriers']}/{r['best_covered']}" if r["best_node"] else "N/A",
-                f"{r['best_frequency']:.4%}" if r["best_frequency"] is not None else "N/A",
-            ]
-        )
-    return (
-        body
-        + "<h3>Every matching nucleotide variant</h3>"
-        + table(
-            [
-                "Hotspot",
-                "GRCh38 allele",
-                "Status",
-                "CMA carriers/covered",
-                "CMA frequency",
-                "Peak node",
-                "Peak carriers/covered",
-                "Peak frequency",
-            ],
-            allele_rows,
-        )
-    )
+    return body

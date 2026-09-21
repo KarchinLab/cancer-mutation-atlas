@@ -715,18 +715,40 @@ and are reported. Original input nucleotide representations are retained so
 OpenCRAVAT's indel normalization does not break the final filter's allele keys.
 REBC artifact exclusions remain excluded upstream.
 
-The **Cancer Hotspots** section of `qc_report.html` reports found/missing
-**sites**, rather than requiring each source alternate protein change to be found.
-A site is found when at least one matching nucleotide variant has carriers in
-the final atlas. The completeness check passes only when every site is found,
-no site has annotation issues, and no input variant lacks transcript mappings.
-It also reports distinct variants actually rescued by the final germline filter,
-not the number of matching sites or the number of patients carrying them.
-The scatter compares each matching nucleotide variant's CMA-wide frequency with
-its highest frequency over all OncoTree nodes having **more than 50 site-covered
+The **Cancer Hotspots** section of `qc_report.html` contains a compact sheet ×
+outcome table. Its counting unit is a **hotspot site**: a coding codon, indel
+interval, or protected splice positions associated with a splice-codon label.
+Multiple alternate protein changes at the same site are merged. A site may
+overlap several nucleotide variants; their individual outcomes can differ.
+Each site is counted once, with this precedence:
+
+1. **Rescued:** any matching variant exceeded the population AF threshold and
+   was retained by hotspot rescue.
+2. **Found / retained:** otherwise, any matching variant passed without rescue.
+3. **PoN excluded:** otherwise, matching variants were present but excluded by PoN.
+4. **Not found:** no matching variant was identified in the input atlas.
+
+**Unassessed** is used when the site definition cannot be resolved or a matching
+variant's filter outcome is unavailable. Gene-wide missing-transcript counts do
+not establish a site-specific problem and do not trigger this category. Not found
+means no identified match, not proof of biological absence. Sites represented
+in both sheets occupy a combined sheet row, avoiding double counting.
+The completeness check asks whether every site has a surviving variant.
+The separate rescue count counts distinct nucleotide variants, not sites or patients.
+
+The filter writes actual variant outcomes to
+`prepared/resources/cancer_hotspots.outcomes.tsv`. Detailed site and nucleotide
+variant tables are exported as `prepared/hotspot_sites.tsv` and
+`prepared/hotspot_variants.tsv`, linked from the HTML rather than embedded in it.
+The site TSV retains annotation details, including gene-wide diagnostic counts.
+
+The scatter uses **pre-filter** carrier counts for all matching nucleotide
+variants, colored by actual filter outcome. It compares CMA-wide frequency with
+the highest frequency among OncoTree nodes having **more than 50 site-covered
 patient units**, rolling carrier and coverage counts into every ancestor.
-Frequencies remain per nucleotide variant; they are not summed across variants
-at a hotspot. Sites with no observed match remain in the missing table.
+The axes scale independently. PoN-excluded variants retain their measured
+pre-filter prevalence; sites with no observed variant have no point.
+Frequencies are per nucleotide variant and are not summed across a hotspot.
 
 Regenerate `germline_cancer_hotspots` and downstream outputs after this update.
 The rule now follows `germline_oc_input` → `germline_opencravat` and precedes

@@ -376,6 +376,7 @@ def classify_variants(
     pon_gdc: frozenset[VariantKey],
     pon_gatk: frozenset[VariantKey],
     af_threshold: float = 0.0004,
+    hotspot_outcomes: dict[VariantKey, str] | None = None,
 ) -> tuple[list[OutputRow], GermlineFilterStats]:
     """Partition atlas rows into retained and germline-removed sets.
 
@@ -385,6 +386,8 @@ def classify_variants(
         hotspots: Observed alleles matched to protein hotspots (rescue set).
         pon_gdc: Variant keys from the GDC Panel of Normals.
         pon_gatk: Variant keys from the GATK best-practices Panel of Normals.
+        hotspot_outcomes: Optional output dictionary recording the actual decision
+            for each hotspot-matching allele (retained, rescued, or PoN excluded).
         af_threshold: Population AF above which a variant is a germline
             candidate.  Applied uniformly to every database, 1000 Genomes
             included — 1000 Genomes was previously removed on any non-zero AF,
@@ -399,11 +402,18 @@ def classify_variants(
     for row in rows:
         key: VariantKey = (row.contig, row.start, row.ref, row.alt)
 
+        if hotspot_outcomes is not None and key in hotspots:
+            hotspot_outcomes[key] = "Found / retained"
+
         # --- PoN filter (no rescue) ---
         if key in pon_gdc:
+            if hotspot_outcomes is not None and key in hotspots:
+                hotspot_outcomes[key] = "PoN excluded"
             counters.removed_pon_gdc += 1
             continue
         if key in pon_gatk:
+            if hotspot_outcomes is not None and key in hotspots:
+                hotspot_outcomes[key] = "PoN excluded"
             counters.removed_pon_gatk += 1
             continue
 
@@ -430,6 +440,8 @@ def classify_variants(
 
         # --- Cancer Hotspots rescue (allele-level) ---
         if key in hotspots:
+            if hotspot_outcomes is not None:
+                hotspot_outcomes[key] = "Rescued"
             counters.rescued_hotspot += 1
             retained.append(row)
             continue

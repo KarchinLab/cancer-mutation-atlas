@@ -89,6 +89,7 @@ def load_protein_hotspots(workbook: Path) -> list[dict]:
                         "start_codon": start,
                         "end_codon": end,
                         "sheet": sheet,
+                        "sheets": [],
                         "kind": kind,
                         "versions": [],
                         "alleles": [],
@@ -97,6 +98,9 @@ def load_protein_hotspots(workbook: Path) -> list[dict]:
                         "transcripts_used": [],
                     },
                 )
+                if sheet not in entry["sheets"]:
+                    entry["sheets"].append(sheet)
+                entry["sheet"] = " + ".join(sorted(entry["sheets"]))
                 if change not in entry["source_changes"]:
                     entry["source_changes"].append(change)
                 version = row["Hotspot_Version"]
@@ -207,8 +211,9 @@ def prepare_hotspots(
         key = (entry["gene"], entry["kind"], entry["start_codon"], entry["end_codon"])
         if key in merged:
             existing = merged[key]
-            for field in ("source_genes", "versions", "source_changes"):
+            for field in ("source_genes", "versions", "source_changes", "sheets"):
                 existing[field] = sorted(set(existing[field] + entry[field]))
+            existing["sheet"] = " + ".join(existing["sheets"])
         else:
             merged[key] = entry
         if entry["kind"] == "splice":

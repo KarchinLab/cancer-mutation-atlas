@@ -196,7 +196,10 @@ def _cmd_report(args: argparse.Namespace) -> None:
             raise ValueError("Hotspot QC requires audit, atlas, unfiltered atlas, coverage, and OncoTree")
         from cancer_mutation_atlas.hotspot_qc import evaluate_hotspots
 
-        hotspot_qc = evaluate_hotspots(*hotspot_inputs)
+        hotspot_qc = evaluate_hotspots(*hotspot_inputs, outcomes=args.hotspot_outcomes)
+        from cancer_mutation_atlas.hotspot_qc import write_hotspot_supplements
+
+        write_hotspot_supplements(hotspot_qc, args.output.parent)
     if args.hotspot_artifact_stats:
         import json
 
@@ -231,6 +234,7 @@ def _cmd_validate_refs(args: argparse.Namespace) -> None:
 
 def _cmd_germline_filter(args: argparse.Namespace) -> None:
     from cancer_mutation_atlas.germline import (
+        VariantKey,
         classify_variants,
         load_cancer_hotspots,
         load_pon_vcf,
@@ -253,6 +257,7 @@ def _cmd_germline_filter(args: argparse.Namespace) -> None:
         else:
             pon_gatk = pon_gatk | load_pon_vcf(pon_path)
 
+    outcomes: dict[VariantKey, str] = {}
     retained, stats = classify_variants(
         rows,
         oc_data,
@@ -260,7 +265,17 @@ def _cmd_germline_filter(args: argparse.Namespace) -> None:
         pon_gdc=pon_gdc,
         pon_gatk=pon_gatk,
         af_threshold=args.af_threshold,
+        hotspot_outcomes=outcomes,
     )
+
+    if args.hotspot_outcomes:
+        import csv
+
+        args.hotspot_outcomes.parent.mkdir(parents=True, exist_ok=True)
+        with args.hotspot_outcomes.open("w") as handle:
+            writer = csv.writer(handle, delimiter="\t")
+            writer.writerow(["contig", "start", "ref", "alt", "status"])
+            writer.writerows((*key, status) for key, status in sorted(outcomes.items()))
 
     write_output(args.output, retained)
     logger.info("Wrote %d retained variants to %s", len(retained), args.output)
@@ -540,6 +555,7 @@ def main(argv: list[str] | None = None) -> None:
     for flag in ("audit", "atlas", "unfiltered", "coverage", "oncotree"):
         p_report.add_argument(f"--hotspot-{flag}", type=Path, default=None,
                               help=f"Hotspot QC {flag} input (provide all five QC inputs).")
+    p_report.add_argument("--hotspot-outcomes", type=Path, default=None)
     p_report.add_argument("--hotspot-artifact-stats", type=Path, action="append", default=None,
                           help="Artifact-filter stats JSON with hotspot-rescued record count.")
     p_report.set_defaults(func=_cmd_report)
@@ -626,6 +642,8 @@ def main(argv: list[str] | None = None) -> None:
     p_gf.add_argument(
         "--stats", type=Path, default=None, help="Optional JSON file of germline filter statistics."
     )
+    p_gf.add_argument("--hotspot-outcomes", type=Path, default=None,
+                      help="TSV of actual filter outcomes for hotspot-matching variants.")
     p_gf.set_defaults(func=_cmd_germline_filter)
 
     # atlas-to-oc-input subcommand

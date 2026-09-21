@@ -361,6 +361,7 @@ rule report_main:
         atlas_stats=f"{OUT}/atlas_stats.json",
         germline_stats=f"{OUT}/germline_filter_stats.json",
         hotspot_audit=f"{OUT}/resources/cancer_hotspots.audit.json",
+        hotspot_outcomes=f"{OUT}/resources/cancer_hotspots.outcomes.tsv",
         hotspot_atlas=f"{OUT}/atlas.tsv",
         hotspot_unfiltered=f"{OUT}/atlas.germline_unfiltered.tsv",
         hotspot_coverage=f"{OUT}/opencravat_coverage.sqlite",
@@ -372,7 +373,9 @@ rule report_main:
             [s for s in STUDIES if STUDY_REGISTRY[s].has_liftover],
         ),
     output:
-        f"{OUT}/qc_report.html",
+        html=f"{OUT}/qc_report.html",
+        sites=f"{OUT}/hotspot_sites.tsv",
+        variants=f"{OUT}/hotspot_variants.tsv",
     params:
         ref_val_flags=lambda wildcards, input: " ".join(
             f"--ref-validation-stats {p}" for p in input.ref_val),
@@ -388,12 +391,13 @@ rule report_main:
         " {params.ref_val_flags}"
         " --germline-filter-stats {input.germline_stats}"
         " --hotspot-audit {input.hotspot_audit:q}"
+        " --hotspot-outcomes {input.hotspot_outcomes:q}"
         " --hotspot-atlas {input.hotspot_atlas:q}"
         " --hotspot-unfiltered {input.hotspot_unfiltered:q}"
         " --hotspot-coverage {input.hotspot_coverage:q}"
         " --hotspot-oncotree {input.hotspot_oncotree:q}"
         " {params.prep_flags}"
-        " --output {output}"
+        " --output {output.html}"
 
 
 # ===========================================================================
@@ -504,6 +508,7 @@ rule germline_filter:
         parquet_study=f"{OUT}/atlas.study.parquet",
         parquet_per_patient=f"{OUT}/atlas.per_patient.parquet",
         stats=f"{OUT}/germline_filter_stats.json",
+        outcomes=f"{OUT}/resources/cancer_hotspots.outcomes.tsv",
     params:
         af_threshold=_AF_THRESHOLD,
         pon_args=lambda wildcards, input: " ".join(f"--pon {p}" for p in input.pons),
@@ -520,6 +525,7 @@ rule germline_filter:
         " --parquet-per-patient-in {input.parquet_per_patient}"
         " --parquet-per-patient {output.parquet_per_patient}"
         " --stats {output.stats}"
+        " --hotspot-outcomes {output.outcomes:q}"
 
 
 rule cma_opencravat_database:

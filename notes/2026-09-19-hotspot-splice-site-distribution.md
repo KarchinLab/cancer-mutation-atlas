@@ -248,3 +248,21 @@ checks matching at c.429+1 and c.429+2 and a spanning deletion, exclusion of
 c.423+1 and c.429+3, retention of the X141 source label, and recording of the
 coordinate correction. This verifies local matching behavior; rescue counts
 and hotspot frequencies still require running the updated pipeline on the atlas.
+
+
+### 2026-09-20: QC summary by hotspot site
+
+The HTML report now counts generalized hotspot sites (coding codons, indel
+intervals, or protected splice positions associated with a splice-codon label),
+not each workbook protein change or each overlapping nucleotide variant.
+A sheet-by-outcome table counts each site once: rescued takes precedence over
+retained without rescue, followed by PoN excluded, then not found. Unresolved
+site definitions or unavailable filter outcomes are unassessed. Sites shared
+between sheets appear in a combined sheet row to avoid double counting.
+
+The germline filter records actual outcomes for matching nucleotide variants.
+Gene-wide missing-transcript counts do not establish that a hotspot site was
+missed and no longer cause that site to fail QC. Detailed site and variant
+records are linked TSV supplements rather than exhaustive HTML tables.
+The scatter uses pre-filter carrier counts for all plotted variants, including
+PoN exclusions, with independent axes and colors for actual filter outcomes.

@@ -67,14 +67,16 @@ def test_generate_report_includes_unresolved_hotspots(tmp_path: Path) -> None:
                      "alleles": [], "issues": ["Unmapped"]}],
         "alleles": [], "total": 1, "found": 0, "missing": 1,
         "unresolved": 1, "all_found": False,
+        "summary": {"SNV-hotspots": {"Unassessed": 1}},
     }
     out = tmp_path / "report.html"
     generate_report(*_make_stats(), out, hotspot_qc=qc, hotspot_artifact_rescued=7)
     html = out.read_text()
     assert 'href="#hotspots"' in html
     assert 'id="hotspots"' in html
-    assert "Unmapped" in html and "CHECK:" in html
-    assert "REBC artifacts" in html
+    assert "Unmapped" not in html and "CHECK:" in html
+    assert "Unassessed" in html and "hotspot_sites.tsv" in html
+    assert "REBC artifacts" not in html
 
 
 def test_generate_report_is_valid_html(tmp_path: Path) -> None:
