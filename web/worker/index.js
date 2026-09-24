@@ -134,6 +134,15 @@ export default {
       return serveObject(request, env, ctx, pathname.slice(1), url,
                          "public, max-age=86400");
     }
+    
+    if (pathname === "/studies.html") {
+      return serveObject(request, env, ctx, "studies.html", url, LANDING_CACHE);
+    }
+
+    if (pathname.startsWith("/images/")) {
+      return serveObject(request, env, ctx, pathname.slice(1), url,
+                         "public, max-age=86400");
+    }
 
     // bare /version/<id> or /version/<id>/ → that version's page
     const dir = pathname.match(/^\/version\/([^/]+)\/?$/);
