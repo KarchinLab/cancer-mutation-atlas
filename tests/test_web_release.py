@@ -104,8 +104,18 @@ def test_finalize_failure_preserves_manifest_and_export(tmp_path, monkeypatch):
     assert (site / "images/opencravat-cma-selection.png").read_bytes() == (
         REPO / "web/images/opencravat-cma-selection.png"
     ).read_bytes()
+    logo = (REPO / "web/images/cma-logo-v1.png").read_bytes()
+    assert (site / "images/cma-logo-v1.png").read_bytes() == logo
+    version_logo = site / "version/2026.09.09/images/cma-logo-v1.png"
+    assert version_logo.read_bytes() == logo
+    assert not version_logo.samefile(REPO / "web/images/cma-logo-v1.png")
+    assert (site / "favicon.ico").read_bytes() == (REPO / "web/favicon.ico").read_bytes()
     assert meta.stat().st_ino == original_inode
     assert meta.read_text() == '{"format":2}'
+
+    # a permanent image whose bytes no longer match its pin blocks the release
+    monkeypatch.setitem(module.PERMANENT_IMAGES, "images/cma-logo-v1.png", "0" * 64)
+    assert module.main(command) == 1
 
 
 def test_export_without_datetime_utc(tmp_path, monkeypatch):

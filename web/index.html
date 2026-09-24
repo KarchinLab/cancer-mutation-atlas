@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="The Cancer Mutation Atlas from the Karchin Lab at Johns Hopkins University: patient-level somatic mutation prevalence, study methods, and ways to use the data.">
   <title>Cancer Mutation Atlas</title>
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="images/cma-logo-v1.png">
   <style>
     @font-face { font-family: 'Fira Sans'; src: url('fonts/fira-sans-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: swap; }
     @font-face { font-family: Inter; src: url('fonts/inter-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
@@ -32,7 +34,8 @@
     .skip:focus { top: 1rem; }
     .masthead { border-top: 5px solid var(--red); border-bottom: 1px solid var(--line); }
     .masthead .wrap { display: flex; justify-content: space-between; align-items: center; gap: 1.5rem; padding-block: 1.1rem; }
-    .brand { font: 700 1.1rem/1.4 var(--heading); color: var(--ink); text-decoration: none; }
+    .brand { display: inline-flex; align-items: center; font: 700 1.1rem/1.4 var(--heading); color: var(--ink); text-decoration: none; }
+    .brand-logo { width: 40px; height: 40px; margin-right: .65rem; flex: none; }
     .brand span { display: inline-block; border-left: 1px solid var(--line); margin-left: .65rem; padding-left: .75rem; font: 700 .875rem var(--ui); color: var(--body); }
     .top-nav { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; font: 700 .875rem/1.7 var(--ui); }
     .top-nav a { padding-block: .35rem; text-decoration: none; }
@@ -116,7 +119,7 @@
   <a class="skip" href="#main">Skip to content</a>
   <header class="masthead">
     <div class="wrap">
-      <a class="brand" href="#introduction">Cancer Mutation Atlas <span>CMA</span></a>
+      <a class="brand" href="#introduction"><img class="brand-logo" src="images/cma-logo-v1.png" width="40" height="40" alt="">Cancer Mutation Atlas <span>CMA</span></a>
       <nav class="top-nav" aria-label="Main navigation">
         <a href="#atlas-information">Atlas information</a>
         <a href="studies.html">Studies</a>

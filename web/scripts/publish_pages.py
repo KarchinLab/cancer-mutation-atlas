@@ -29,6 +29,12 @@ HEADERS = """/
 /fonts/*
   Cache-Control: public, max-age=86400
 
+/images/*
+  Cache-Control: public, max-age=86400
+
+/favicon.ico
+  Cache-Control: public, max-age=86400
+
 /versions.json
   Cache-Control: public, max-age=300
 
@@ -47,6 +53,16 @@ VERSION_EXTRAS = (
     "atlas.oncotree.parquet",
     "atlas.study.parquet",
 )
+
+
+# Shared images that must never change once published: pages from older
+# releases keep pointing at them. A new design gets a new name (-v2, ...)
+# and a new entry here; never edit or remove an existing one.
+PERMANENT_IMAGES = {
+    "images/cma-logo-v1.png": "97257ad00413d497dbb3bbc69d3f77d2036b8c9a3ebba31c9e4cdc73599a6901",
+}
+# Copied into each version so its page renders the logo it shipped with.
+VERSION_LOGO = "images/cma-logo-v1.png"
 
 
 def link_tree(src: Path, dst: Path) -> int:
@@ -124,14 +140,24 @@ def main(argv: list[str] | None = None) -> int:
     required_files = [version_dir / "data/meta.json", args.source_db,
                       web_dir / "locus_browser.html", web_dir / "index.html",
                       web_dir / "studies.html",
-                      web_dir / "images/opencravat-cma-selection.png"]
+                      web_dir / "images/opencravat-cma-selection.png",
+                      web_dir / "favicon.ico"]
+    required_files.extend(web_dir / name for name in PERMANENT_IMAGES)
     required_files.extend(args.prepared_dir / name for name in VERSION_EXTRAS)
     for required in required_files:
         if not required.is_file():
             print(f"error: {required} missing", file=sys.stderr)
             return 1
+    for name, expected in PERMANENT_IMAGES.items():
+        actual = hashlib.sha256((web_dir / name).read_bytes()).hexdigest()
+        if actual != expected:
+            print(f"error: {web_dir / name} changed (sha256 {actual}); permanent images "
+                  "must not change -- publish a new name instead", file=sys.stderr)
+            return 1
 
     shutil.copyfile(web_dir / "locus_browser.html", version_dir / "locus_browser.html")
+    (version_dir / VERSION_LOGO).parent.mkdir(exist_ok=True)
+    shutil.copyfile(web_dir / VERSION_LOGO, version_dir / VERSION_LOGO)
     for name in VERSION_EXTRAS:
         shutil.copyfile(args.prepared_dir / name, version_dir / name)
     prov = make_provenance(version_dir, args.version, args.source_db)
@@ -162,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
     if index_src.is_file():
         (args.pages_dir / "index.html").write_bytes(index_src.read_bytes())
         shutil.copyfile(web_dir / "studies.html", args.pages_dir / "studies.html")
+        shutil.copyfile(web_dir / "favicon.ico", args.pages_dir / "favicon.ico")
         fonts_src = web_dir / "fonts"
         if fonts_src.is_dir():
             n = link_tree(fonts_src, args.pages_dir / "fonts")
