@@ -1,6 +1,8 @@
-# Cancer Mutation Atlas
+<p align="center">
+  <img src="web/images/cma-logo-v1.png" alt="Cancer Mutation Atlas logo" width="180">
+</p>
 
-<img src="web/images/cma-logo-v1.png" alt="Cancer Mutation Atlas logo" width="120" align="right">
+# Cancer Mutation Atlas
 
 The Cancer Mutation Atlas collects somatic cancer sequencing mutations
 from several studies and aggregates prevalence of individual
