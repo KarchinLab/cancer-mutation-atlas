@@ -63,9 +63,6 @@
     li { padding-left: .25rem; margin-bottom: .75rem; }
     li::marker { color: var(--link); }
     .note { font-size: .875rem; }
-    sup a { text-decoration: none; }
-    .citations { list-style: decimal; font-size: .875rem; padding-left: 1.5rem; }
-    .citations li { margin-bottom: .5rem; }
     .table-scroll { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: .9375rem; margin-block: .5rem 1rem; }
     caption { text-align: left; color: var(--ink); font-weight: 700; padding-bottom: .75rem; }
@@ -142,7 +139,6 @@
         <a href="#counting">Counting mechanics</a>
         <a href="#filtering">Filtering</a>
         <a href="#studies">Studies and counts</a>
-        <a href="#references">References</a>
         <a href="#version-history">Version history</a>
         <a href="#using-the-cma">Using the CMA</a>
       </nav>
@@ -177,29 +173,15 @@
               <caption>Study coverage in the CMA workflow</caption>
               <thead><tr><th scope="col">Studies</th><th scope="col">Focus</th></tr></thead>
               <tbody>
-                <tr><th scope="row">AACR Project GENIE<sup><a href="#ref-genie">1</a></sup>, TCGA<sup><a href="#ref-tcga">2</a></sup>, Foundation Medicine<sup><a href="#ref-fm">3</a></sup>, CPTAC<sup><a href="#ref-cptac">4</a></sup></th><td>Multiple cancer types, using clinical panels or exome sequencing</td></tr>
-                <tr><th scope="row">OrigiMed<sup><a href="#ref-origimed">5</a></sup></th><td>Pan-cancer targeted sequencing in a Chinese cohort</td></tr>
-                <tr><th scope="row">REBC<sup><a href="#ref-rebc">6</a></sup>, ALCHEMIST<sup><a href="#ref-alchemist">7</a></sup></th><td>Papillary thyroid cancer and lung cancer, respectively</td></tr>
-                <tr><th scope="row">Prostate 1000<sup><a href="#ref-p1000">8</a></sup>, METABRIC<sup><a href="#ref-metabric">9</a></sup></th><td>Prostate and breast cancer, respectively</td></tr>
-                <tr><th scope="row">IWG-MDS<sup><a href="#ref-mds">10</a></sup>, Broad CLL<sup><a href="#ref-cll">11</a></sup>, Duke DLBCL<sup><a href="#ref-dlbcl">12</a></sup></th><td>Myelodysplastic syndromes, chronic lymphocytic leukemia, and diffuse large B-cell lymphoma</td></tr>
+                <tr><th scope="row">AACR Project GENIE, TCGA, Foundation Medicine, CPTAC</th><td>Multiple cancer types, using clinical panels or exome sequencing</td></tr>
+                <tr><th scope="row">OrigiMed</th><td>Pan-cancer targeted sequencing in a Chinese cohort</td></tr>
+                <tr><th scope="row">REBC, ALCHEMIST</th><td>Papillary thyroid cancer and lung cancer, respectively</td></tr>
+                <tr><th scope="row">Prostate 1000, METABRIC</th><td>Prostate and breast cancer, respectively</td></tr>
+                <tr><th scope="row">IWG-MDS, Broad CLL, Duke DLBCL</th><td>Myelodysplastic syndromes, chronic lymphocytic leukemia, and diffuse large B-cell lymphoma</td></tr>
               </tbody>
             </table>
           </div>
-          <h3 id="references">References</h3>
-          <ol class="citations">
-            <li id="ref-genie">AACR Project GENIE Consortium. <a href="https://doi.org/10.1158/2159-8290.CD-17-0151">AACR Project GENIE: Powering Precision Medicine through an International Consortium</a>. Cancer Discov. 2017;7(8):818–831.</li>
-            <li id="ref-tcga">Ellrott K, Bailey MH, Saksena G, et al. (MC3 Working Group; Cancer Genome Atlas Research Network). <a href="https://doi.org/10.1016/j.cels.2018.03.002">Scalable Open Science Approach for Mutation Calling of Tumor Exomes Using Multiple Genomic Pipelines</a>. Cell Syst. 2018;6(3):271–281.e7.</li>
-            <li id="ref-fm">Hartmaier RJ, Albacker LA, Chmielecki J, et al. <a href="https://doi.org/10.1158/0008-5472.CAN-16-2479">High-Throughput Genomic Profiling of Adult Solid Tumors Reveals Novel Insights into Cancer Pathogenesis</a>. Cancer Res. 2017;77(9):2464–2475.</li>
-            <li id="ref-cptac">Li Y, Dou Y, Da Veiga Leprevost F, et al. (Clinical Proteomic Tumor Analysis Consortium). <a href="https://doi.org/10.1016/j.ccell.2023.06.009">Proteogenomic data and resources for pan-cancer analysis</a>. Cancer Cell. 2023;41(8):1397–1406.</li>
-            <li id="ref-origimed">Wu L, Yao H, Chen H, et al. <a href="https://doi.org/10.1038/s41467-022-31780-9">Landscape of somatic alterations in large-scale solid tumors from an Asian population</a>. Nat Commun. 2022;13:4264.</li>
-            <li id="ref-rebc">Morton LM, Karyadi DM, Hartley SW, et al. <a href="https://doi.org/10.1126/science.abg2538">Radiation-related genomic profile of papillary thyroid carcinoma after the Chernobyl accident</a>. Science. 2021;372(6543):eabg2538.</li>
-            <li id="ref-alchemist">Govindan R, Mandrekar SJ, Gerber DE, et al. <a href="https://doi.org/10.1158/1078-0432.CCR-15-0354">ALCHEMIST Trials: A Golden Opportunity to Transform Outcomes in Early-Stage Non–Small Cell Lung Cancer</a>. Clin Cancer Res. 2015;21(24):5439–5444. <span class="note">(Trial design paper; ALCHEMIST has no separate GDC dataset publication.)</span></li>
-            <li id="ref-p1000">Armenia J, Wankowicz SAM, Liu D, et al. <a href="https://doi.org/10.1038/s41588-018-0078-z">The long tail of oncogenic drivers in prostate cancer</a>. Nat Genet. 2018;50(5):645–651.</li>
-            <li id="ref-metabric">Curtis C, Shah SP, Chin SF, et al. <a href="https://doi.org/10.1038/nature10983">The genomic and transcriptomic architecture of 2,000 breast tumours reveals novel subgroups</a>. Nature. 2012;486(7403):346–352. Pereira B, Chin SF, Rueda OM, et al. <a href="https://doi.org/10.1038/ncomms11479">The somatic mutation profiles of 2,433 breast cancers refine their genomic and transcriptomic landscapes</a>. Nat Commun. 2016;7:11479. Rueda OM, Sammut SJ, Seoane JA, et al. <a href="https://doi.org/10.1038/s41586-019-1007-8">Dynamics of breast-cancer relapse reveal late-recurring ER-positive genomic subgroups</a>. Nature. 2019;567(7748):399–404.</li>
-            <li id="ref-mds">Bernard E, Tuechler H, Greenberg PL, et al. <a href="https://doi.org/10.1056/EVIDoa2200008">Molecular International Prognostic Scoring System for Myelodysplastic Syndromes</a>. NEJM Evid. 2022;1(7):EVIDoa2200008.</li>
-            <li id="ref-cll">Knisbacher BA, Lin Z, Hahn CK, et al. <a href="https://doi.org/10.1038/s41588-022-01140-w">Molecular map of chronic lymphocytic leukemia and its impact on outcome</a>. Nat Genet. 2022;54(11):1664–1674.</li>
-            <li id="ref-dlbcl">Reddy A, Zhang J, Davis NS, et al. <a href="https://doi.org/10.1016/j.cell.2017.09.027">Genetic and Functional Drivers of Diffuse Large B Cell Lymphoma</a>. Cell. 2017;171(2):481–494.e15.</li>
-          </ol>
+          <p><a href="studies.html">View study details and references</a></p>
           <!-- Release-relative links carry a data-versioned attribute naming the
                file inside /version/<id>/. Locally (no versions.json) they fall
                back to the repo-relative paths below; when deployed, the boot
