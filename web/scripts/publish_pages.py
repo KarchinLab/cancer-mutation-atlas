@@ -122,7 +122,8 @@ def main(argv: list[str] | None = None) -> int:
     version_dir = args.pages_dir / "version" / args.version
     web_dir = Path(__file__).resolve().parents[1]
     required_files = [version_dir / "data/meta.json", args.source_db,
-                      web_dir / "locus_browser.html", web_dir / "index.html"]
+                      web_dir / "locus_browser.html", web_dir / "index.html",
+                      web_dir / "studies.html"]
     required_files.extend(args.prepared_dir / name for name in VERSION_EXTRAS)
     for required in required_files:
         if not required.is_file():
@@ -159,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     index_src = web_dir / "index.html"
     if index_src.is_file():
         (args.pages_dir / "index.html").write_bytes(index_src.read_bytes())
+        shutil.copyfile(web_dir / "studies.html", args.pages_dir / "studies.html")
         fonts_src = web_dir / "fonts"
         if fonts_src.is_dir():
             n = link_tree(fonts_src, args.pages_dir / "fonts")

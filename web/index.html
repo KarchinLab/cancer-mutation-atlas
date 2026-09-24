@@ -80,9 +80,14 @@
     .usage h3 { margin-top: 0; }
     .download-links { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; list-style: none; padding: 0; }
     .download-links li { padding: 0; margin: 0; }
+    .annotator-cta { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 1.5rem 2rem; }
+    .annotator-cta .button { margin-top: .15rem; }
+    .annotator-steps { margin: 0; padding-left: 1.25rem; }
+    .annotator-steps li { margin-bottom: .4rem; }
     footer { background: var(--surface); border-top: 1px solid var(--line); padding-block: 2rem; font-size: .875rem; }
     footer .wrap { display: flex; justify-content: space-between; gap: 1rem 2rem; flex-wrap: wrap; }
     footer p { margin: 0; }
+    footer .acknowledgements { flex-basis: 100%; border-top: 1px solid var(--line); padding-top: 1rem; }
     @media (max-width: 760px) {
       .masthead .wrap { align-items: flex-start; flex-direction: column; gap: .75rem; }
       .intro { padding-block: 2.5rem; }
@@ -90,6 +95,8 @@
       .contents { position: static; display: flex; flex-wrap: wrap; gap: .35rem 1rem; }
       .contents p { width: 100%; margin-bottom: .25rem; }
       .contents a { border: 0; padding: .25rem 0; text-decoration: underline; }
+      .annotator-cta { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+      .annotator-cta .button { justify-self: start; }
       h2 { font-size: 1.875rem; }
       th, td { padding: .75rem .5rem; }
     }
@@ -111,6 +118,7 @@
       <a class="brand" href="#introduction">Cancer Mutation Atlas <span>CMA</span></a>
       <nav class="top-nav" aria-label="Main navigation">
         <a href="#atlas-information">Atlas information</a>
+        <a href="studies.html">Studies</a>
         <a href="#using-the-cma">Using the CMA</a>
         <a href="#version-history">beta1</a>
       </nav>
@@ -224,9 +232,16 @@
             <span class="usage-number" aria-hidden="true">02</span>
             <div>
               <h3>Annotate variants with OpenCRAVAT</h3>
-              <p>The CMA annotator adds mutation counts and tested-patient denominators by cancer type to a variant analysis. Its viewer widget presents prevalence across the OncoTree hierarchy.</p>
-              <p>Check the reported match type: an exact allele match, a nearby protein-change match, and a genomic-location match describe different sets of atlas observations.</p>
-              <p><a href="https://github.com/KarchinLab/cancer-mutation-atlas/tree/main/opencravat_module/cma">CMA annotator instructions</a></p>
+              <div class="annotator-cta">
+                <a class="button" href="https://run.opencravat.org/">Try the CMA Annotator</a>
+                <ol class="annotator-steps">
+                  <li>Choose <strong>Try as Guest</strong>.</li>
+                  <li>Use an example input or submit your own GRCh38 variants.</li>
+                  <li>Under <strong>Cancer</strong>, select <strong>Cancer Mutation Atlas</strong>.</li>
+                  <li>Select <strong>Annotate</strong>, then <strong>Open Result Viewer</strong> when the job finishes.</li>
+                  <li>Open the <strong>Variant</strong> tab and select a variant row to view its CMA prevalence by cancer type.</li>
+                </ol>
+              </div>
             </div>
           </div>
           <div class="usage">
@@ -246,6 +261,7 @@
     <div class="wrap">
       <p><strong>Cancer Mutation Atlas</strong><br>Karchin Lab · Johns Hopkins University</p>
       <p><a href="https://github.com/KarchinLab/cancer-mutation-atlas">Source code and documentation</a></p>
+      <p class="acknowledgements">Special thanks to AACR Project GENIE Consortium and support from AACR and the Consortium members for access to GENIE release 18.0.</p>
     </div>
   </footer>
   <script>

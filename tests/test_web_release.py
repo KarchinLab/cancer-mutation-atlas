@@ -100,6 +100,7 @@ def test_finalize_failure_preserves_manifest_and_export(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "link_tree", original_link_tree)
     assert module.main(command) == 0
     assert json.loads(manifest.read_text())["latest"] == "2026.09.09"
+    assert (site / "studies.html").read_bytes() == (REPO / "web/studies.html").read_bytes()
     assert meta.stat().st_ino == original_inode
     assert meta.read_text() == '{"format":2}'
 
@@ -163,6 +164,9 @@ def test_web_release_target(tmp_path):
         release = prepared / "website/version" / version
         assert (release / "locus_browser.html").read_bytes() == (
             REPO / "web/locus_browser.html"
+        ).read_bytes()
+        assert (prepared / "website/studies.html").read_bytes() == (
+            REPO / "web/studies.html"
         ).read_bytes()
         assert (release / "qc_report.html").read_text() == "fixture\n"
         assert (release / "data/chunks/chr7/00000.json").is_file()

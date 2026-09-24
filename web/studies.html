@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Studies included in the Cancer Mutation Atlas and the publications that describe their data.">
+  <title>Studies and references — Cancer Mutation Atlas</title>
+  <style>
+    @font-face { font-family: 'Fira Sans'; src: url('fonts/fira-sans-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+    @font-face { font-family: Inter; src: url('fonts/inter-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+    @font-face { font-family: Inter; src: url('fonts/inter-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+    @font-face { font-family: Montserrat; src: url('fonts/montserrat-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+    :root {
+      color-scheme: light;
+      --ink: #3c3950;
+      --body: #5f727f;
+      --link: #00616c;
+      --red: #d93a1d;
+      --line: #dfe5e8;
+      --surface: #f4f6f7;
+      --heading: 'Fira Sans', system-ui, sans-serif;
+      --ui: Montserrat, system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: white; color: var(--body); font: 1rem/1.7 Inter, system-ui, sans-serif; }
+    a { color: var(--link); text-underline-offset: .2em; text-decoration-thickness: 1px; }
+    a:hover { color: var(--ink); text-decoration-thickness: 2px; }
+    a:focus-visible { outline: 3px solid var(--link); outline-offset: 5px; border-radius: 2px; }
+    .wrap { width: min(100% - 3rem, 72rem); margin-inline: auto; }
+    .skip { position: absolute; top: -8rem; left: 1rem; z-index: 5; background: white; padding: .75rem 1rem; }
+    .skip:focus { top: 1rem; }
+    .masthead { border-top: 5px solid var(--red); border-bottom: 1px solid var(--line); }
+    .masthead .wrap { display: flex; justify-content: space-between; align-items: center; gap: 1.5rem; padding-block: 1.1rem; }
+    .brand { font: 700 1.1rem/1.4 var(--heading); color: var(--ink); text-decoration: none; }
+    .brand span { display: inline-block; border-left: 1px solid var(--line); margin-left: .65rem; padding-left: .75rem; font: 700 .875rem var(--ui); color: var(--body); }
+    .top-nav { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; font: 700 .875rem/1.7 var(--ui); }
+    .top-nav a { padding-block: .35rem; text-decoration: none; }
+    .intro { padding-block: 4rem 2.5rem; }
+    .eyebrow { color: var(--link); font: 700 .875rem/1.6 var(--ui); margin: 0 0 1rem; }
+    h1, h2 { color: var(--ink); font-family: var(--heading); line-height: 1.2; }
+    h1 { font-size: clamp(2.5rem, 5vw, 3.5rem); margin: 0 0 1.5rem; letter-spacing: -.025em; }
+    h2 { font-size: 2.25rem; margin: 0 0 1.5rem; }
+    p { margin: 0 0 1rem; }
+    .lead { max-width: 51rem; font-size: 1.25rem; line-height: 1.65; color: var(--ink); }
+    .content { border-top: 1px solid var(--line); padding-block: 3rem 4rem; }
+    .content section + section { border-top: 1px solid var(--line); padding-top: 2.5rem; margin-top: 3rem; }
+    .table-scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .9375rem; margin-block: .5rem 1rem; }
+    caption { text-align: left; color: var(--ink); font-weight: 700; padding-bottom: .75rem; }
+    th, td { text-align: left; vertical-align: top; padding: .85rem 1rem; border-bottom: 1px solid var(--line); }
+    thead th { background: var(--surface); color: var(--ink); font: 700 .875rem/1.6 var(--ui); }
+    tbody th { color: var(--ink); font-weight: 700; width: 35%; }
+    sup { font-size: .75em; line-height: 0; }
+    sup a { text-decoration: none; }
+    .references { padding-left: 1.8rem; margin: 0; }
+    .references li { padding-left: .25rem; margin-bottom: .75rem; }
+    .references li::marker { color: var(--link); }
+    .back-link { display: inline-block; margin-top: 1.5rem; font: 700 .875rem/1.6 var(--ui); }
+    footer { background: var(--surface); border-top: 1px solid var(--line); padding-block: 2rem; font-size: .875rem; }
+    footer .wrap { display: flex; justify-content: space-between; gap: 1rem 2rem; flex-wrap: wrap; }
+    footer p { margin: 0; }
+    @media (max-width: 760px) {
+      .masthead .wrap { align-items: flex-start; flex-direction: column; gap: .75rem; }
+      .intro { padding-block: 2.5rem; }
+      h2 { font-size: 1.875rem; }
+      th, td { padding: .75rem .5rem; }
+    }
+    @media (max-width: 520px) {
+      .wrap { width: calc(100% - 2rem); }
+      .brand span { display: none; }
+      table, thead, tbody, tr, th, td { display: block; }
+      thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+      tbody th { width: auto; border-bottom: 0; padding-bottom: .2rem; }
+      tbody td { padding-top: 0; }
+    }
+    @media print {
+      .masthead, .skip, .back-link { display: none; }
+      .wrap { width: 100%; }
+      .intro { padding: 0 0 1rem; }
+      .content { padding-top: 1rem; }
+      body { color: #222; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="wrap">
+      <a class="brand" href="index.html">Cancer Mutation Atlas <span>CMA</span></a>
+      <nav class="top-nav" aria-label="Main navigation">
+        <a href="index.html#atlas-information">Atlas information</a>
+        <a href="studies.html" aria-current="page">Studies</a>
+        <a href="index.html#using-the-cma">Using the CMA</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main" class="wrap">
+    <section class="intro" aria-labelledby="page-title">
+      <p class="eyebrow">Cancer Mutation Atlas</p>
+      <h1 id="page-title">Studies and references</h1>
+      <p class="lead">CMA brings together targeted panels, exomes, and whole genomes, spanning broad cancer cohorts and studies focused on particular diagnoses.</p>
+    </section>
+    <div class="content">
+      <section aria-labelledby="studies-title">
+        <h2 id="studies-title">Studies and counts</h2>
+        <div class="table-scroll">
+          <table>
+            <caption>Study coverage in the CMA workflow</caption>
+            <thead><tr><th scope="col">Studies</th><th scope="col">Focus</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">AACR Project GENIE<sup><a href="#ref-1" aria-label="reference 1">1</a></sup>, TCGA<sup><a href="#ref-2" aria-label="reference 2">2</a></sup>, Foundation Medicine<sup><a href="#ref-3" aria-label="reference 3">3</a></sup>, CPTAC<sup><a href="#ref-4" aria-label="reference 4">4</a></sup></th><td>Multiple cancer types, using clinical panels or exome sequencing</td></tr>
+              <tr><th scope="row">OrigiMed<sup><a href="#ref-5" aria-label="reference 5">5</a></sup></th><td>Pan-cancer targeted sequencing in a Chinese cohort</td></tr>
+              <tr><th scope="row">REBC<sup><a href="#ref-6" aria-label="reference 6">6</a></sup>, ALCHEMIST<sup><a href="#ref-7" aria-label="reference 7">7</a></sup></th><td>Papillary thyroid cancer and lung cancer, respectively</td></tr>
+              <tr><th scope="row">Prostate 1000<sup><a href="#ref-8" aria-label="reference 8">8</a></sup>, METABRIC<sup><a href="#ref-9" aria-label="reference 9">9</a></sup></th><td>Prostate and breast cancer, respectively</td></tr>
+              <tr><th scope="row">IWG-MDS<sup><a href="#ref-10" aria-label="reference 10">10</a></sup>, Broad CLL<sup><a href="#ref-11" aria-label="reference 11">11</a></sup>, Duke DLBCL<sup><a href="#ref-12" aria-label="reference 12">12</a></sup></th><td>Myelodysplastic syndromes, chronic lymphocytic leukemia, and diffuse large B-cell lymphoma</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      <section aria-labelledby="references-title">
+        <h2 id="references-title">References</h2>
+        <ol class="references">
+          <li id="ref-1">AACR Project GENIE Consortium. <a href="https://pubmed.ncbi.nlm.nih.gov/28572459/">AACR Project GENIE: Powering Precision Medicine through an International Consortium.</a> Cancer Discov. 2017;7(8):818–831.</li>
+          <li id="ref-2">Ellrott K, Bailey MH, Saksena G, et al. (MC3 Working Group; Cancer Genome Atlas Research Network). <a href="https://pubmed.ncbi.nlm.nih.gov/29596782/">Scalable Open Science Approach for Mutation Calling of Tumor Exomes Using Multiple Genomic Pipelines.</a> Cell Syst. 2018;6(3):271–281.e7.</li>
+          <li id="ref-3">Hartmaier RJ, Albacker LA, Chmielecki J, et al. <a href="https://pubmed.ncbi.nlm.nih.gov/28235761/">High-Throughput Genomic Profiling of Adult Solid Tumors Reveals Novel Insights into Cancer Pathogenesis.</a> Cancer Res. 2017;77(9):2464–2475.</li>
+          <li id="ref-4">Li Y, Dou Y, Da Veiga Leprevost F, et al. (Clinical Proteomic Tumor Analysis Consortium). <a href="https://pubmed.ncbi.nlm.nih.gov/37582339/">Proteogenomic data and resources for pan-cancer analysis.</a> Cancer Cell. 2023;41(8):1397–1406.</li>
+          <li id="ref-5">Wu L, Yao H, Chen H, et al. <a href="https://pubmed.ncbi.nlm.nih.gov/35871175/">Landscape of somatic alterations in large-scale solid tumors from an Asian population.</a> Nat Commun. 2022;13:4264.</li>
+          <li id="ref-6">Morton LM, Karyadi DM, Stewart C, et al. <a href="https://pubmed.ncbi.nlm.nih.gov/33888599/">Radiation-related genomic profile of papillary thyroid carcinoma after the Chernobyl accident.</a> Science. 2021;372(6543):eabg2538.</li>
+          <li id="ref-7">Govindan R, Mandrekar SJ, Gerber DE, et al. <a href="https://pubmed.ncbi.nlm.nih.gov/26672084/">ALCHEMIST Trials: A Golden Opportunity to Transform Outcomes in Early-Stage Non-Small Cell Lung Cancer.</a> Clin Cancer Res. 2015;21(24):5439–5444. (Trial design paper; ALCHEMIST has no separate GDC dataset publication.)</li>
+          <li id="ref-8">Armenia J, Wankowicz SAM, Liu D, et al. <a href="https://pubmed.ncbi.nlm.nih.gov/29610475/">The long tail of oncogenic drivers in prostate cancer.</a> Nat Genet. 2018;50(5):645–651.</li>
+          <li id="ref-9">Pereira B, Chin SF, Rueda OM, et al. <a href="https://pubmed.ncbi.nlm.nih.gov/27161491/">The somatic mutation profiles of 2,433 breast cancers refines their genomic and transcriptomic landscapes.</a> Nat Commun. 2016;7:11479.</li>
+          <li id="ref-10">Bernard E, Tuechler H, Greenberg PL, et al. <a href="https://pubmed.ncbi.nlm.nih.gov/38319256/">Molecular International Prognostic Scoring System for Myelodysplastic Syndromes.</a> NEJM Evid. 2022;1(7):EVIDoa2200008.</li>
+          <li id="ref-11">Knisbacher BA, Lin Z, Hahn CK, et al. <a href="https://pubmed.ncbi.nlm.nih.gov/35927489/">Molecular map of chronic lymphocytic leukemia and its impact on outcome.</a> Nat Genet. 2022;54(11):1664–1674.</li>
+          <li id="ref-12">Reddy A, Zhang J, Davis NS, et al. <a href="https://pubmed.ncbi.nlm.nih.gov/28985567/">Genetic and Functional Drivers of Diffuse Large B Cell Lymphoma.</a> Cell. 2017;171(2):481–494.e15.</li>
+        </ol>
+        <a class="back-link" href="index.html">← Back to the atlas overview</a>
+      </section>
+    </div>
+  </main>
+  <footer>
+    <div class="wrap">
+      <p><strong>Cancer Mutation Atlas</strong><br>Karchin Lab · Johns Hopkins University</p>
+      <p><a href="https://github.com/KarchinLab/cancer-mutation-atlas">Source code and documentation</a></p>
+    </div>
+  </footer>
+</body>
+</html>
