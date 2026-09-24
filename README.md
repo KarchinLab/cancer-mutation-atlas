@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="web/images/cma-logo-v1.png" alt="Cancer Mutation Atlas logo" width="180">
+</p>
+
 # Cancer Mutation Atlas
 
 The Cancer Mutation Atlas collects somatic cancer sequencing mutations

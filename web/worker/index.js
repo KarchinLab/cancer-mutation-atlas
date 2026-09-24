@@ -6,6 +6,8 @@
  *   GET /index.html           → the landing page (mutable, short cache)
  *   GET /                     → the landing page, same as /index.html
  *   GET /fonts/*              → landing-page fonts (day cache)
+ *   GET /images/*             → site images, incl. the logo (day cache)
+ *   GET /favicon.ico          → site favicon (day cache)
  *   GET /versions.json        → the manifest (short cache; the only mutable asset)
  *   GET /version/<id>/        → that version's locus_browser.html
  *   GET /version/<id>/<path>  → immutable versioned assets (data/, provenance.json)
@@ -137,6 +139,11 @@ export default {
     
     if (pathname === "/studies.html") {
       return serveObject(request, env, ctx, "studies.html", url, LANDING_CACHE);
+    }
+
+    if (pathname === "/favicon.ico") {
+      return serveObject(request, env, ctx, "favicon.ico", url,
+                         "public, max-age=86400");
     }
 
     if (pathname.startsWith("/images/")) {
