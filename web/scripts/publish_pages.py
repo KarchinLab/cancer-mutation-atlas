@@ -123,7 +123,8 @@ def main(argv: list[str] | None = None) -> int:
     web_dir = Path(__file__).resolve().parents[1]
     required_files = [version_dir / "data/meta.json", args.source_db,
                       web_dir / "locus_browser.html", web_dir / "index.html",
-                      web_dir / "studies.html"]
+                      web_dir / "studies.html",
+                      web_dir / "images/opencravat-cma-selection.png"]
     required_files.extend(args.prepared_dir / name for name in VERSION_EXTRAS)
     for required in required_files:
         if not required.is_file():
@@ -165,6 +166,10 @@ def main(argv: list[str] | None = None) -> int:
         if fonts_src.is_dir():
             n = link_tree(fonts_src, args.pages_dir / "fonts")
             print(f"linked {n} font files into {args.pages_dir / 'fonts'}")
+        images_src = web_dir / "images"
+        if images_src.is_dir():
+            n = link_tree(images_src, args.pages_dir / "images")
+            print(f"linked {n} image files into {args.pages_dir / 'images'}")
     else:
         print("warning: web/index.html missing; site root will 404", file=sys.stderr)
 

@@ -101,6 +101,9 @@ def test_finalize_failure_preserves_manifest_and_export(tmp_path, monkeypatch):
     assert module.main(command) == 0
     assert json.loads(manifest.read_text())["latest"] == "2026.09.09"
     assert (site / "studies.html").read_bytes() == (REPO / "web/studies.html").read_bytes()
+    assert (site / "images/opencravat-cma-selection.png").read_bytes() == (
+        REPO / "web/images/opencravat-cma-selection.png"
+    ).read_bytes()
     assert meta.stat().st_ino == original_inode
     assert meta.read_text() == '{"format":2}'
 

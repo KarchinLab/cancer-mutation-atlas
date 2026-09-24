@@ -77,10 +77,13 @@
     .usage h3 { margin-top: 0; }
     .download-links { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; list-style: none; padding: 0; }
     .download-links li { padding: 0; margin: 0; }
-    .annotator-cta { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 1.5rem 2rem; }
-    .annotator-cta .button { margin-top: .15rem; }
-    .annotator-steps { margin: 0; padding-left: 1.25rem; }
+    .annotator-cta { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: .65rem 1.25rem; }
+    .annotator-cta .button { justify-self: start; margin-top: .15rem; }
+    .annotator-steps { grid-column: 2; grid-row: 1 / span 2; margin: 0; padding-left: 1.25rem; }
     .annotator-steps li { margin-bottom: .4rem; }
+    .annotator-example { grid-column: 1; grid-row: 2; width: 12rem; margin: 0; }
+    .annotator-example img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 12px; }
+    .annotator-example figcaption { margin-top: .6rem; font-size: .875rem; line-height: 1.5; }
     footer { background: var(--surface); border-top: 1px solid var(--line); padding-block: 2rem; font-size: .875rem; }
     footer .wrap { display: flex; justify-content: space-between; gap: 1rem 2rem; flex-wrap: wrap; }
     footer p { margin: 0; }
@@ -94,6 +97,7 @@
       .contents a { border: 0; padding: .25rem 0; text-decoration: underline; }
       .annotator-cta { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
       .annotator-cta .button { justify-self: start; }
+      .annotator-steps, .annotator-example { grid-column: 1; grid-row: auto; }
       h2 { font-size: 1.875rem; }
       th, td { padding: .75rem .5rem; }
     }
@@ -216,10 +220,14 @@
               <h3>Annotate variants with OpenCRAVAT</h3>
               <div class="annotator-cta">
                 <a class="button" href="https://run.opencravat.org/">Try the CMA Annotator</a>
+                <figure class="annotator-example">
+                  <img src="images/opencravat-cma-selection.png" width="712" height="906" loading="lazy" decoding="async" alt="OpenCRAVAT Annotations panel with the Cancer category selected and Cancer Mutation Atlas checked">
+                  <figcaption>Select <strong>Cancer</strong> under Categories, then check <strong>Cancer Mutation Atlas</strong> in the annotator list.</figcaption>
+                </figure>
                 <ol class="annotator-steps">
                   <li>Choose <strong>Try as Guest</strong>.</li>
                   <li>Use an example input or submit your own GRCh38 variants.</li>
-                  <li>Under <strong>Cancer</strong>, select <strong>Cancer Mutation Atlas</strong>.</li>
+                  <li>In the Annotations panel, choose <strong>Cancer</strong>, then check <strong>Cancer Mutation Atlas</strong>.</li>
                   <li>Select <strong>Annotate</strong>, then <strong>Open Result Viewer</strong> when the job finishes.</li>
                   <li>Open the <strong>Variant</strong> tab and select a variant row to view its CMA prevalence by cancer type.</li>
                 </ol>
