@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The Cancer Mutation Atlas from the Karchin Lab at Johns Hopkins University: patient-level somatic mutation prevalence, study methods, and ways to use the data.">
+  <meta name="description" content="The Cancer Mutation Atlas from the Karchin Lab at Johns Hopkins University: somatic mutation prevalence aggregated by cancer types, study methods, and ways to use the data.">
   <title>Cancer Mutation Atlas</title>
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" type="image/png" href="images/cma-logo-v1.png">
@@ -132,7 +132,7 @@
     <section class="intro" id="introduction" aria-labelledby="page-title">
       <p class="eyebrow">Karchin Lab · Johns Hopkins University</p>
       <h1 id="page-title">Cancer Mutation Atlas</h1>
-      <p class="lead">How often is a mutation found in a particular cancer type? The Cancer Mutation Atlas brings together somatic cancer sequencing data from multiple studies to estimate mutation prevalence across patients and cancer types.</p>
+      <p class="lead">How often is a mutation found in a particular cancer type? The Cancer Mutation Atlas brings together somatic cancer sequencing data from multiple studies to estimate mutation prevalence in cancer types.</p>
       <p>Developed by the Karchin Lab at Johns Hopkins University, CMA helps researchers and clinicians put observed variants in context. Cancer diagnoses are organized with OncoTree, making it possible to explore a specific diagnosis or a broader group of related cancers.</p>
       <p>Use the atlas through open data downloads, the CMA annotator in OpenCRAVAT, or the web interface.</p>
       <div class="actions">
@@ -153,14 +153,14 @@
         <section class="article-section" id="atlas-information" aria-labelledby="atlas-title">
           <h2 id="atlas-title">Atlas information</h2>
           <h3 id="counting">Counting mechanics</h3>
-          <p><strong>Patients are the counting unit.</strong> Multiple samples from the same patient and diagnosis are combined. A mutation observed in any of those samples counts once, and the patient’s tested regions are the union of their samples’ sequencing panels.</p>
+          <p><strong>Patients are the counting unit.</strong> To derive the aggregate prevalances in the CMA, multiple samples from the same patient and diagnosis are combined into a single unit for the numerator and denominator. A mutation observed in any of those samples counts once, and the patient’s tested regions are the union of their samples’ sequencing panels. A patient with mulitple samples with differing OncoTree classifications are counted as distinct cancer cases, and each unique OncoTree code constitutes a different patient unit for counting.</p>
           <div class="formula">
             <span class="label">Prevalence at a genomic position</span>
             <p><strong>Patients carrying the variant ÷ patients tested at that position</strong></p>
           </div>
           <p>The denominator changes by position: a patient contributes only where their assay provides coverage. Coverage is based on sequencing designs, so it describes the regions assayed rather than guaranteeing a particular read depth in every patient.</p>
           <p><strong>Both tumor-only and matched tumor–normal studies contribute.</strong> Some studies compare a tumor with a normal sample from the same patient; others sequence the tumor alone. CMA applies study-specific quality checks and a shared germline filter to reduce inherited variants and technical artifacts.</p>
-          <p><strong>OncoTree connects specific diagnoses to broader cancer groups.</strong> Each patient is assigned a cancer code. The atlas stores counts at those assigned codes; the OpenCRAVAT annotator and web widget combine a group’s direct counts with its descendants. For example, lung adenocarcinoma contributes to non-small cell lung cancer and lung totals. Both carrier and tested-patient counts propagate upward, and prevalence is recalculated from those totals.</p>
+          <p><strong>OncoTree connects specific diagnoses to broader cancer groups.</strong> Each sample for a patient is assigned a cancer code. The atlas stores counts at those assigned codes; the OpenCRAVAT annotator and web widget combine a group’s direct counts with its descendants. For example, lung adenocarcinoma contributes to non-small cell lung cancer and lung totals. Both carrier and tested-patient counts propagate upward, and prevalence is recalculated from those totals.</p>
           <p class="note">The precise unit is patient × OncoTree diagnosis. A patient with two distinct diagnoses contributes to each; both units can contribute to a shared parent group. Broader totals therefore need not represent distinct biological patients.</p>
 
           <h3 id="filtering">Filtering</h3>
@@ -198,7 +198,7 @@
           <h3 id="version-history">Version history</h3>
           <div class="release">
             <h3>beta1 <span class="badge">Beta release</span></h3>
-            <p>Initial beta of the Cancer Mutation Atlas: patient-level somatic mutation counts on GRCh38, OncoTree cancer grouping, and germline-filtered data.</p>
+            <p>Initial beta of the Cancer Mutation Atlas: aggregate somatic mutation counts on GRCh38, OncoTree cancer grouping, and germline-filtered data.</p>
             <a href="../workflow/prepared/qc_report.html" data-versioned="qc_report.html">Read the beta1 QC report</a>
           </div>
         </section>
