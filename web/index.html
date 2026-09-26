@@ -6,14 +6,19 @@
   
   <!-- Browser tabs -->
   <title>Cancer Mutation Atlas</title>
-  <meta name="description" content="The Cancer Mutation Atlas from the Karchin Lab at Johns Hopkins University: somatic mutation prevalence aggregated by cancer types, study methods, and ways to use the data." />
+  <meta name="description" content="The Cancer Mutation Atlas from the Karchin Lab at Johns Hopkins University: somatic mutation prevalence aggregated by cancer type, study methods, and ways to use the data." />
 
   <!-- Social Share Preview -->
-  <meta property="og:title" content="Cancer Mutation Atlas: cancer type prevalances" />
+  <meta property="og:title" content="Cancer Mutation Atlas: cancer type prevalences" />
   <meta property="og:url" content="https://cancermutationatlas.org" />
-  <meta property="og:description" content="The Cancer Mutation Atlas from the Karchin Lab at Johns Hopkins University: somatic mutation prevalence aggregated by cancer types, study methods, and ways to use the data." />
+  <meta property="og:description" content="The Cancer Mutation Atlas from the Karchin Lab at Johns Hopkins University: somatic mutation prevalence aggregated by cancer type, study methods, and ways to use the data." />
   <meta property="og:type" content="website" />
   <meta property="og:image" content="https://cancermutationatlas.org/images/cma-social-share-v1.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:url" content="https://cancermutationatlas.org" />
+  <meta name="twitter:title" content="Cancer Mutation Atlas: cancer type prevalences">
+  <meta name="twitter:description" content="The Cancer Mutation Atlas from the Karchin Lab at Johns Hopkins University: somatic mutation prevalence aggregated by cancer type, study methods, and ways to use the data." />
+  <meta name="twitter:image" content="https://cancermutationatlas.org/images/cma-social-share-v1.png" />
 
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" type="image/png" href="images/cma-logo-v1.png">
@@ -163,7 +168,7 @@
         <section class="article-section" id="atlas-information" aria-labelledby="atlas-title">
           <h2 id="atlas-title">Atlas information</h2>
           <h3 id="counting">Counting mechanics</h3>
-          <p><strong>Patients are the counting unit.</strong> To derive the aggregate prevalances in the CMA, multiple samples from the same patient and diagnosis are combined into a single unit for the numerator and denominator. A mutation observed in any of those samples counts once, and the patient’s tested regions are the union of their samples’ sequencing panels. A patient with mulitple samples with differing OncoTree classifications are counted as distinct cancer cases, and each unique OncoTree code constitutes a different patient unit for counting.</p>
+          <p><strong>Patients are the counting unit.</strong> To derive the aggregate prevalences in the CMA, multiple samples from the same patient and diagnosis are combined into a single unit for the numerator and denominator. A mutation observed in any of those samples counts once, and the patient’s tested regions are the union of their samples’ sequencing panels. A patient whose samples have differing OncoTree classifications is counted as a distinct cancer case for each classification, and each unique OncoTree code constitutes a different patient unit for counting.</p>
           <div class="formula">
             <span class="label">Prevalence at a genomic position</span>
             <p><strong>Patients carrying the variant ÷ patients tested at that position</strong></p>
@@ -174,7 +179,7 @@
           <p class="note">The precise unit is patient × OncoTree diagnosis. A patient with two distinct diagnoses contributes to each; both units can contribute to a shared parent group. Broader totals therefore need not represent distinct biological patients.</p>
 
           <h3 id="filtering">Filtering</h3>
-          <p>Study preparation removes calls or samples that fail the source study’s quality criteria or CMA’s study-specific artifact checks. Variants are standardized to GRCh38 (hg38), checked against the reference genome, and restricted to the regions assayed. Read-support filters apply where supported by the study’s data and policy.</p>
+          <p>Study preparation removes calls or samples that fail the source study’s quality criteria or CMA’s study-specific artifact checks. Variants are standardized to GRCh38 (hg38), checked against the reference genome, and restricted to the regions assayed. Read-support filters apply where the study’s data and policy allow.</p>
           <p><strong>Germline filtering reduces inherited variation in the final atlas.</strong> After studies are combined, CMA applies three checks:</p>
           <ol>
             <li><strong>Population frequency.</strong> A variant is flagged if its allele frequency exceeds 0.04% in any of six population resources: gnomAD v4, ALFA, Regeneron, All of Us, ESP6500, or 1000 Genomes. These frequencies are annotated with OpenCRAVAT.</li>
@@ -253,7 +258,7 @@
               <h3>Explore on the web</h3>
               <p>Explore how mutation prevalence varies between cancer types using the CMA locus browser. Expand the cancer tree to compare related diagnoses and inspect carrier counts alongside the number of patients tested.</p>
               <p><a href="locus_browser.html" data-versioned="locus_browser.html">Open the locus browser</a></p>
-              <p class="note">From a published release this opens the atlas browser for the latest version; the copy bundled in the repo uses example variants and demonstration counts.</p>
+              <p class="note">From a published release, this opens the atlas browser for the latest version; the copy bundled in the repo uses example variants and demonstration counts.</p>
             </div>
           </div>
         </section>
@@ -264,7 +269,7 @@
     <div class="wrap">
       <p><strong>Cancer Mutation Atlas</strong><br>Karchin Lab · Johns Hopkins University</p>
       <p><a href="https://github.com/KarchinLab/cancer-mutation-atlas">Source code and documentation</a></p>
-      <p class="acknowledgements">Special thanks to AACR Project GENIE Consortium and support from AACR and the Consortium members for access to GENIE release 18.0.</p>
+      <p class="acknowledgements">Special thanks to the AACR Project GENIE Consortium and support from AACR and the Consortium members for access to GENIE release 18.0.</p>
     </div>
   </footer>
   <script>
