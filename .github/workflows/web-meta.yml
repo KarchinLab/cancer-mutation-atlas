@@ -1,0 +1,24 @@
+name: Web meta tags
+on:
+  push:
+    paths:
+      - "web/**/*.html"
+      - "web/images/**"
+      - "tests/test_web_meta.py"
+      - ".github/workflows/web-meta.yml"
+  pull_request:
+    paths:
+      - "web/**/*.html"
+      - "web/images/**"
+      - "tests/test_web_meta.py"
+      - ".github/workflows/web-meta.yml"
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --locked --extra test
+      # --no-cov: the repo-wide --cov addopt measures the package, not this test.
+      - run: uv run --no-sync pytest tests/test_web_meta.py --no-cov
