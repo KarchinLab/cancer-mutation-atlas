@@ -14,6 +14,10 @@ base_dir: "../../.."
 liftover_bin: "tools/liftOver"
 liftover_chain: "tools/hg19ToHg38.over.chain.gz"
 reference_fasta: "tools/hg38.fa"
+# hg19 FASTA (UCSC, chr-prefixed, samtools-faidx indexed).  Used only by
+# genie_panel_bad_data_stats to check GENIE ref alleles on their native build,
+# before liftover.  Relative to base_dir.
+reference_fasta_hg19: "tools/hg19.fa"
 
 # OpenCravat binary.  Relative to base_dir (or an absolute path).
 oc_bin: "OC/oc/bin/oc"
@@ -107,6 +111,11 @@ genie_artifact_filter:
     # 18,004, those patients remain represented through their sites' other
     # panels, and FM's coverage design is built from genomic_information.txt
     # rather than GENIE samples, so the reconstruction is unaffected.
+    #
+    # Panels excluded for broken submitter data (see
+    # panel_bad_data_stats.tsv: impossible read counts, hg19 ref mismatches)
+    # go here too; start the reason with "bad_data:" so they stand apart from
+    # the duplicate exclusions in panel_dropout_list.tsv.
     curated:
       DUKE-F1-T5A: "CMA-66 duplicate of FM-AD (~74% of samples)"
       VICC-01-T5A: "CMA-66 duplicate of FM-AD (~62% of samples)"
@@ -116,6 +125,15 @@ genie_artifact_filter:
   # likely platform artifact, and the call is removed from every panel
   # that lacks matched-normal sequencing.  See select_site_blacklist().
   site_blacklist_freq_threshold: 0.05
+
+  # Read-count checks in panel_bad_data_stats.tsv (report only; nothing is
+  # dropped automatically -- see panel_dropout.curated).
+  bad_data:
+    # Flag a MAF row when |t_alt_count + t_ref_count - t_depth| / t_depth
+    # exceeds this fraction.  Some gap is normal (sequencing errors put reads
+    # on a third allele; callers drop low-quality reads from allele counts but
+    # not depth), so this is set at the loose end of 5-10%.
+    max_depth_discrepancy: 0.10
 
 
 # ---------------------------------------------------------------------------

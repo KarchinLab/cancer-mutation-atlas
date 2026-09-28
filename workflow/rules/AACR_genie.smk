@@ -13,6 +13,9 @@ GENIE_PANEL_DROPOUT_MIN_SAMPLES = int(_GAF_PANEL_DROPOUT.get("min_samples", 50))
 GENIE_PANEL_DROPOUT_MAX_ARTIFACT_RATIO = float(_GAF_PANEL_DROPOUT.get("max_artifact_ratio", 0.01))
 GENIE_PANEL_DROPOUT_CURATED = dict(_GAF_PANEL_DROPOUT.get("curated", {}) or {})
 GENIE_SITE_BLACKLIST_FREQ_THRESHOLD = float(_GAF.get("site_blacklist_freq_threshold", 0.05))
+GENIE_MAX_DEPTH_DISCREPANCY = float(
+    (_GAF.get("bad_data", {}) or {}).get("max_depth_discrepancy", 0.10)
+)
 
 # --- Mutations: extract from MAF, liftover hg19 → hg38 --------------------
 
@@ -54,6 +57,56 @@ rule genie_panel_freq_stats:
         )
         summary.to_csv(output.summary, sep="\t", index=False)
         detail.to_csv(output.variants, sep="\t", index=False)
+
+
+rule genie_panel_bad_data_stats:
+    """Count bad read counts and hg19 ref mismatches per panel, for exclusion review.
+
+    Reads the raw hg19 MAF and checks each row's Reference_Allele against the
+    hg19 FASTA -- before liftover, so an hg19->hg38 base change isn't mistaken
+    for bad submitter data.  The summary (one row per SEQ_ASSAY_ID) is
+    aggregate-only and safe to carry out of the protected environment; the
+    flagged-rows file carries sample ids and is for spot-checking in place.
+    Not an input to panel dropout: offending panels are excluded by hand via
+    genie_artifact_filter.panel_dropout.curated."""
+    group: "genie"
+    input:
+        maf=f"{GENIE_DIR}/data_mutations_extended.txt",
+        clinical=f"{GENIE_DIR}/data_clinical_sample.txt",
+        fasta=REFERENCE_FASTA_HG19,
+    output:
+        summary=f"{OUT}/AACR_genie/panel_bad_data_stats.tsv",
+        rows=f"{OUT}/AACR_genie/panel_bad_data_rows.tsv",
+    run:
+        from cancer_mutation_atlas.artifact_filter import compute_panel_bad_data_stats
+
+        maf = pd.read_csv(input.maf, sep="\t", dtype=str)
+        clinical = pd.read_csv(input.clinical, sep="\t", comment="#")
+
+        sample_to_panel = clinical.set_index("SAMPLE_ID")["SEQ_ASSAY_ID"].to_dict()
+        maf["_panel"] = maf["Tumor_Sample_Barcode"].map(sample_to_panel)
+        # Same tolerance as genie_mutations_hg19: absent depth columns are
+        # missing counts, never bad ones.
+        for col in ("t_alt_count", "t_ref_count", "t_depth"):
+            if col not in maf.columns:
+                maf[col] = pd.NA
+
+        summary, rows = compute_panel_bad_data_stats(
+            maf,
+            contig_col="Chromosome",
+            pos_col="Start_Position",
+            ref_col="Reference_Allele",
+            alt_col="Tumor_Seq_Allele2",
+            sample_col="Tumor_Sample_Barcode",
+            panel_col="_panel",
+            alt_depth_col="t_alt_count",
+            ref_depth_col="t_ref_count",
+            total_depth_col="t_depth",
+            fasta_path=input.fasta,
+            max_depth_discrepancy=GENIE_MAX_DEPTH_DISCREPANCY,
+        )
+        summary.to_csv(output.summary, sep="\t", index=False)
+        rows.to_csv(output.rows, sep="\t", index=False)
 
 
 rule genie_panel_dropout_list:
@@ -132,8 +185,8 @@ rule genie_panel_blacklist_analysis:
 
     Renders both an executed .ipynb (kept for re-inspection) and an HTML report.
     cwd is set to the AACR_genie output directory so the notebook can reference
-    panel_freq_stats_summary.tsv, panel_dropout_list.tsv, and site_blacklist.tsv
-    by relative filename."""
+    panel_freq_stats_summary.tsv, panel_dropout_list.tsv, site_blacklist.tsv,
+    and panel_bad_data_stats.tsv by relative filename."""
     group: "genie"
     input:
         template=workflow.source_path("../notebooks/genie_panel_blacklist_analysis.ipynb"),
@@ -141,6 +194,7 @@ rule genie_panel_blacklist_analysis:
         variants=f"{OUT}/AACR_genie/panel_freq_stats_variants.tsv",
         dropout_list=f"{OUT}/AACR_genie/panel_dropout_list.tsv",
         site_blacklist=f"{OUT}/AACR_genie/site_blacklist.tsv",
+        bad_data=f"{OUT}/AACR_genie/panel_bad_data_stats.tsv",
     output:
         notebook=f"{OUT}/AACR_genie/panel_blacklist_analysis.ipynb",
         html=f"{OUT}/AACR_genie/panel_blacklist_analysis.html",

@@ -7,7 +7,7 @@
 #   bash workflow/bootstrap_tools.sh
 #
 # Requirements: wget, gunzip, samtools, python3
-# Disk space: ~4 GB total (dominated by hg38.fa, ~3.1 GB uncompressed)
+# Disk space: ~7 GB total (dominated by hg38.fa and hg19.fa, ~3.1 GB each uncompressed)
 
 set -euo pipefail
 
@@ -76,6 +76,31 @@ if [[ ! -f "$TOOLS_DIR/hg38.fa.fai" ]]; then
     echo "    OK: $TOOLS_DIR/hg38.fa.fai"
 else
     echo "    SKIP: $TOOLS_DIR/hg38.fa.fai already exists"
+fi
+
+# ---------------------------------------------------------------------------
+# hg19 reference FASTA
+# ~900 MB compressed, ~3.1 GB uncompressed.  Only genie_panel_bad_data_stats
+# reads it: GENIE ref alleles are checked on their native build, pre-liftover.
+# ---------------------------------------------------------------------------
+if [[ ! -f "$TOOLS_DIR/hg19.fa" ]]; then
+    echo "--> Downloading hg19.fa.gz (~900 MB)..."
+    wget -q --show-progress \
+        https://hgdownload.soe.ucsc.edu/goldenPath/hg19/bigZips/hg19.fa.gz \
+        -O "$TOOLS_DIR/hg19.fa.gz"
+    echo "--> Decompressing hg19.fa.gz (~3.1 GB uncompressed)..."
+    gunzip "$TOOLS_DIR/hg19.fa.gz"
+    echo "    OK: $TOOLS_DIR/hg19.fa"
+else
+    echo "    SKIP: $TOOLS_DIR/hg19.fa already exists"
+fi
+
+if [[ ! -f "$TOOLS_DIR/hg19.fa.fai" ]]; then
+    echo "--> Indexing hg19.fa with samtools faidx..."
+    samtools faidx "$TOOLS_DIR/hg19.fa"
+    echo "    OK: $TOOLS_DIR/hg19.fa.fai"
+else
+    echo "    SKIP: $TOOLS_DIR/hg19.fa.fai already exists"
 fi
 
 # ---------------------------------------------------------------------------
