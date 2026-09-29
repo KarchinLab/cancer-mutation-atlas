@@ -524,6 +524,246 @@ def compute_panel_freq_stats(
 
 
 # ---------------------------------------------------------------------------
+# Per-panel bad-data statistics (bad read counts, ref mismatches)
+# ---------------------------------------------------------------------------
+
+# Bad-read-count checks, in the order ``bad_read_count_flags`` returns them.
+BAD_READ_COUNT_CHECKS = ("negative_count", "alt_gt_depth", "depth_sum_mismatch")
+
+
+def bad_read_count_flags(
+    alt_depth: pd.Series,
+    ref_depth: pd.Series,
+    total_depth: pd.Series,
+    *,
+    max_depth_discrepancy: float,
+) -> pd.DataFrame:
+    """Flag rows whose read counts cannot be real, one boolean column per check.
+
+    * ``negative_count``: alt, ref or total count is negative.
+    * ``alt_gt_depth``: ``alt_depth > total_depth``.
+    * ``depth_sum_mismatch``: ``|alt + ref - total| / total`` exceeds
+      ``max_depth_discrepancy``.  Some gap is normal -- sequencing errors put
+      reads on a third allele, and callers drop low-quality reads from the
+      allele counts but not the depth -- so small differences are allowed.  A
+      zero depth with any allele reads counts as a mismatch; a negative depth
+      is left to ``negative_count``.
+
+    A check only fires on counts that are present: missing or non-numeric
+    counts are never bad on their own (many GENIE centres don't report depth).
+    ``negative_count`` fires even when the other counts are missing, which is
+    slightly broader than the collation-time check in ``collate`` (that one
+    needs both alt and total to compute a VAF).
+
+    Returns a DataFrame on the input index with the ``BAD_READ_COUNT_CHECKS``
+    columns plus ``bad_depth``, true when any check fires.
+    """
+    alt = cast(pd.Series, pd.to_numeric(alt_depth, errors="coerce"))
+    ref = cast(pd.Series, pd.to_numeric(ref_depth, errors="coerce"))
+    total = cast(pd.Series, pd.to_numeric(total_depth, errors="coerce"))
+    # float NaN compares False; the fillna covers nullable dtypes, whose pd.NA
+    # propagates through comparisons.  Division by a zero total gives inf (a
+    # mismatch) or, with no allele reads either, NaN (not one).
+    discrepancy = (alt + ref - total).abs() / total
+    flags = pd.DataFrame({
+        "negative_count": alt.lt(0) | ref.lt(0) | total.lt(0),
+        "alt_gt_depth": alt.gt(total),
+        "depth_sum_mismatch": discrepancy.gt(max_depth_discrepancy),
+    }).fillna(False).astype(bool)
+    flags["bad_depth"] = flags.any(axis=1)
+    return flags
+
+
+# Contigs we never check: UCSC hg19 chrM is NC_001807, not the rCRS that
+# GRCh37 "MT" calls are made against, so every MT row would look mismatched.
+_UNCHECKED_CONTIGS = frozenset({"MT", "M", "chrM", "chrMT"})
+
+
+def _resolve_contig(contig: str, fasta_contigs: set[str]) -> str | None:
+    """Map a MAF ``Chromosome`` value ("1", "X", "chr1") onto a FASTA contig."""
+    if contig in _UNCHECKED_CONTIGS:
+        return None
+    if contig in fasta_contigs:
+        return contig
+    if f"chr{contig}" in fasta_contigs:
+        return f"chr{contig}"
+    return None
+
+
+def ref_allele_status(
+    df: pd.DataFrame,
+    *,
+    contig_col: str,
+    pos_col: str,
+    ref_col: str,
+    fasta_path: Path | str,
+) -> pd.DataFrame:
+    """Compare each row's MAF ref allele with the reference genome.
+
+    ``pos_col`` is the 1-based MAF ``Start_Position``; the ref allele (SNV, MNP
+    or deleted bases) is compared with the same-length reference slice starting
+    there.  Must be run against the build the MAF was called on — for GENIE
+    that is hg19, *before* liftover, so an hg19→hg38 base change isn't mistaken
+    for bad submitter data.
+
+    Returns a DataFrame on ``df``'s index with columns:
+
+    * ``genome_ref`` — the reference bases (empty when unchecked)
+    * ``ref_status`` — one of
+
+      - ``match``: ref equals the reference
+      - ``revcomp``: only the reverse complement matches (a strand flip)
+      - ``mismatch``: neither matches
+      - ``unchecked``: insertion (``ref == "-"``), empty/non-ACGTN ref,
+        unknown or skipped contig (MT), or position off the contig end
+    """
+    import pyfaidx
+
+    from cancer_mutation_atlas.ref_validation import _revcomp
+
+    ref = df[ref_col].fillna("").astype(str).str.upper()
+    pos = cast(pd.Series, pd.to_numeric(df[pos_col], errors="coerce"))
+    contig = df[contig_col].astype(str)
+
+    genome_ref = pd.Series("", index=df.index, dtype=object)
+    status = pd.Series("unchecked", index=df.index, dtype=object)
+    checkable = ref.str.fullmatch(r"[ACGTN]+") & pos.notna() & pos.ge(1)
+
+    fasta = pyfaidx.Fasta(str(fasta_path))
+    fasta_contigs = set(fasta.keys())
+    for raw_contig, idx in df.index[checkable].groupby(contig[checkable]).items():
+        name = _resolve_contig(str(raw_contig), fasta_contigs)
+        if name is None:
+            continue
+        # One read per contig; per-row pyfaidx slicing is far slower on a
+        # million-row MAF.
+        seq = str(fasta[name][:]).upper()
+        for i in idx:
+            start = int(pos.at[i]) - 1
+            r = ref.at[i]
+            g = seq[start : start + len(r)]
+            if len(g) != len(r):
+                continue  # runs off the contig end
+            genome_ref.at[i] = g
+            if r == g:
+                status.at[i] = "match"
+            elif _revcomp(r) == g:
+                status.at[i] = "revcomp"
+            else:
+                status.at[i] = "mismatch"
+
+    return pd.DataFrame({"genome_ref": genome_ref, "ref_status": status})
+
+
+def compute_panel_bad_data_stats(
+    df: pd.DataFrame,
+    *,
+    contig_col: str,
+    pos_col: str,
+    ref_col: str,
+    alt_col: str,
+    sample_col: str,
+    panel_col: str,
+    alt_depth_col: str,
+    ref_depth_col: str,
+    total_depth_col: str,
+    fasta_path: Path | str,
+    max_depth_discrepancy: float,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Count bad read counts and ref-allele mismatches per panel.
+
+    Feeds manual panel exclusion: a panel whose submitter data is broken
+    (impossible depths, ref alleles that don't match the genome) is a candidate
+    for ``genie_artifact_filter.panel_dropout.curated``.
+
+    Rows without a panel are skipped, as in ``compute_panel_freq_stats``.
+    See ``bad_read_count_flags`` and ``ref_allele_status`` for the per-row
+    checks.
+
+    Returns
+    -------
+    (per_panel_summary, flagged_rows)
+
+    per_panel_summary: one row per panel, sorted by panel, with columns
+        panel, n_rows, n_bad_depth, n_negative_count, n_alt_gt_depth,
+        n_depth_sum_mismatch, n_ref_checked, n_ref_mismatch, n_ref_revcomp,
+        bad_depth_ratio, ref_mismatch_ratio, ref_revcomp_ratio.
+        ``n_bad_depth`` counts rows failing any read-count check (a row can
+        fail several); ``bad_depth_ratio`` is over ``n_rows``.  The two ref
+        ratios are over ``n_ref_checked`` (null when nothing was checkable).
+        Aggregate only.
+
+    flagged_rows: one row per MAF row with bad depth or a ``mismatch`` /
+        ``revcomp`` ref, for spot-checking.  Row-level, so it carries sample
+        ids — keep it inside the protected environment.  Columns: panel,
+        sample, contig, pos, ref, alt, alt_depth, ref_depth, total_depth,
+        genome_ref, bad_depth_reason (failed checks joined with ``+``, empty
+        when none), ref_status.
+    """
+    sub = df.dropna(subset=[panel_col])
+    depth_flags = bad_read_count_flags(
+        cast(pd.Series, sub[alt_depth_col]),
+        cast(pd.Series, sub[ref_depth_col]),
+        cast(pd.Series, sub[total_depth_col]),
+        max_depth_discrepancy=max_depth_discrepancy,
+    )
+    bad_depth = depth_flags["bad_depth"]
+    ref_check = ref_allele_status(
+        sub, contig_col=contig_col, pos_col=pos_col, ref_col=ref_col,
+        fasta_path=fasta_path,
+    )
+    status = ref_check["ref_status"]
+
+    per_row = pd.DataFrame({
+        "panel": sub[panel_col],
+        **{check: depth_flags[check] for check in BAD_READ_COUNT_CHECKS},
+        "bad_depth": bad_depth,
+        "checked": status != "unchecked",
+        "mismatch": status == "mismatch",
+        "revcomp": status == "revcomp",
+    })
+    summary = (
+        per_row.groupby("panel")
+        .agg(
+            n_rows=("bad_depth", "size"),
+            n_bad_depth=("bad_depth", "sum"),
+            **{f"n_{check}": (check, "sum") for check in BAD_READ_COUNT_CHECKS},
+            n_ref_checked=("checked", "sum"),
+            n_ref_mismatch=("mismatch", "sum"),
+            n_ref_revcomp=("revcomp", "sum"),
+        )
+        .astype(int)
+        .reset_index()
+    )
+    checked = summary["n_ref_checked"].replace(0, pd.NA)
+    summary["bad_depth_ratio"] = summary["n_bad_depth"] / summary["n_rows"]
+    summary["ref_mismatch_ratio"] = summary["n_ref_mismatch"] / checked
+    summary["ref_revcomp_ratio"] = summary["n_ref_revcomp"] / checked
+
+    flagged = bad_depth | status.isin(["mismatch", "revcomp"])
+    reason = pd.Series("", index=depth_flags.index, dtype=object)
+    for check in BAD_READ_COUNT_CHECKS:
+        reason = reason.mask(depth_flags[check], reason + "+" + check)
+    reason = reason.str.lstrip("+")
+    detail = pd.DataFrame({
+        "panel": sub[panel_col],
+        "sample": sub[sample_col],
+        "contig": sub[contig_col],
+        "pos": sub[pos_col],
+        "ref": sub[ref_col],
+        "alt": sub[alt_col],
+        "alt_depth": sub[alt_depth_col],
+        "ref_depth": sub[ref_depth_col],
+        "total_depth": sub[total_depth_col],
+        "genome_ref": ref_check["genome_ref"],
+        "bad_depth_reason": reason,
+        "ref_status": status,
+    }).loc[flagged].reset_index(drop=True)
+
+    return summary, detail
+
+
+# ---------------------------------------------------------------------------
 # Data-driven site-level blacklist
 # ---------------------------------------------------------------------------
 

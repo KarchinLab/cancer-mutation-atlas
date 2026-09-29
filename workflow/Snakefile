@@ -51,6 +51,8 @@ BASE             = config["base_dir"]
 LIFTOVER_BIN     = f"{BASE}/{config['liftover_bin']}"
 LIFTOVER_CHAIN   = f"{BASE}/{config['liftover_chain']}"
 REFERENCE_FASTA  = f"{BASE}/{config['reference_fasta']}"
+# hg19 FASTA: only the GENIE bad-data stats read it (ref check before liftover).
+REFERENCE_FASTA_HG19 = f"{BASE}/{config.get('reference_fasta_hg19', 'tools/hg19.fa')}"
 OC_BIN           = f"{BASE}/{config['oc_bin']}"
 
 MANIFEST_DIR        = f"{BASE}/Manifests"
