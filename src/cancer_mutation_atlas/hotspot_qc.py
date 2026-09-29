@@ -96,7 +96,12 @@ def evaluate_hotspots(
             lookup[tuple(allele)]["hotspot_sites"].append(f"{entry['gene']} {entry['change']}")
     summary: dict[str, Counter[str]] = {}
     for entry in entries:
-        states = {lookup[tuple(a)]["status"] for a in entry["alleles"]}
+        matched = [lookup[tuple(a)] for a in entry["alleles"]]
+        states = {r["status"] for r in matched}
+        entry["carriers"] = sum(r["carriers"] for r in matched)
+        entry["pon_excluded_carriers"] = sum(
+            r["carriers"] for r in matched if r["status"] == "PoN excluded"
+        )
         # Gene-wide annotation counts do not show that a protected site was missed.
         site_issues = [
             i
@@ -107,15 +112,12 @@ def evaluate_hotspots(
                 or "variants have conflicting selected-transcript coding intervals" in i
             )
         ]
-        status = next((v for v in ("Rescued", "Found / retained") if v in states), None)
+        # Any PoN loss wins: a surviving variant must not hide excluded carriers.
+        status = next(
+            (v for v in ("PoN excluded", "Rescued", "Found / retained") if v in states), None
+        )
         if status is None:
-            status = (
-                "Unassessed"
-                if site_issues or "Unassessed" in states
-                else "PoN excluded"
-                if "PoN excluded" in states
-                else "Not found"
-            )
+            status = "Unassessed" if site_issues or "Unassessed" in states else "Not found"
         entry["status"] = status
         summary.setdefault(entry["sheet"], Counter())[status] += 1
     found_entries = sum(e["status"] in {"Rescued", "Found / retained"} for e in entries)
@@ -167,14 +169,14 @@ def hotspot_section(qc: dict, rescued: int | None, artifact_rescued: int | None 
             labels.setdefault(tuple(a), set()).add(f"{e['gene']} {e['change']}")
     cards = (
         '<div class="cards">'
-        + _card(f"{qc['found']:,} / {qc['total']:,}", "Hotspot sites present in final atlas")
+        + _card(f"{qc['found']:,} / {qc['total']:,}", "Hotspot sites fully retained")
         + _card(str(rescued) if rescued is not None else "N/A", "Distinct variants rescued")
         + "</div>"
     )
     verdict = (
-        "PASS: every hotspot site is present."
+        "PASS: every hotspot site is fully retained."
         if qc["all_found"]
-        else "CHECK: some hotspot sites are absent or unassessed."
+        else "CHECK: some hotspot sites lost variants to a PoN, or are absent or unassessed."
     )
     body = f"<p><strong>{verdict}</strong></p>" + cards
     body += (
@@ -183,11 +185,13 @@ def hotspot_section(qc: dict, rescued: int | None, artifact_rescued: int | None 
         "protected splice positions associated with a splice-codon label. Multiple source "
         "protein changes at the same site are merged. Each site can overlap several distinct "
         "nucleotide variants with different filter outcomes.</p>"
-        '<p class="desc">Each site is counted once: <b>Rescued</b> if any overlapping variant '
-        "exceeded the population-frequency threshold and was retained by hotspot rescue; "
-        "otherwise <b>Found / retained</b> if any variant passed without rescue; otherwise "
-        "<b>PoN excluded</b> if matching variants were present but excluded by a Panel of Normals; "
-        "otherwise <b>Not found</b> if no matching variant was identified in the input atlas. "
+        '<p class="desc">Each site is counted once: <b>PoN excluded</b> if any overlapping '
+        "variant was excluded by a Panel of Normals, even when other variants at the site "
+        "survived; otherwise <b>Rescued</b> if any variant exceeded the population-frequency "
+        "threshold and was retained by hotspot rescue; otherwise <b>Found / retained</b> if "
+        "every observed variant passed without rescue; otherwise <b>Not found</b> if no "
+        "matching variant was identified in the input atlas. The site TSV gives each site's "
+        "pre-filter carriers and those lost to PoN exclusion. "
         "<b>Unassessed</b> denotes an unresolved site definition or unavailable filter outcome. "
         "A missing annotation on another transcript elsewhere in the gene does not make a site "
         "unassessed. Not found does not prove biological absence: annotation limitations can "

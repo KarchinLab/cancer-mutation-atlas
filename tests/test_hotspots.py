@@ -390,7 +390,8 @@ def test_site_outcome_precedence_and_gene_wide_annotation_warning(tmp_path):
 
     entries = [
         entry("MIXED", [1, 2, 3], sheet="INDEL_Variants + SNV_Variants"),
-        entry("RETAINED", [2, 3]),
+        entry("RESCUED", [1, 2]),
+        entry("RETAINED", [2]),
         entry("PON", [3]),
         entry("ABSENT", [], ["Selected transcript absent for 43 variants annotated to this gene"]),
         entry("UNASSESSED", [], ["No OncoKB GRCh38 ENST transcript"]),
@@ -414,13 +415,21 @@ def test_site_outcome_precedence_and_gene_wide_annotation_warning(tmp_path):
         )
     tree.write_text(json.dumps([{"code": "A", "parent": None, "level": 0}]))
     qc = evaluate_hotspots(audit, atlas, before, coverage, tree, outcomes)
+    # A PoN-excluded variant outranks surviving variants at the same site.
     assert [e["status"] for e in qc["entries"]] == [
+        "PoN excluded",
         "Rescued",
         "Found / retained",
         "PoN excluded",
         "Not found",
         "Unassessed",
     ]
-    assert sum(sum(c.values()) for c in qc["summary"].values()) == 5
-    assert qc["summary"]["INDEL_Variants + SNV_Variants"] == Counter({"Rescued": 1})
+    assert [(e["carriers"], e["pon_excluded_carriers"]) for e in qc["entries"][:4]] == [
+        (6, 3),
+        (3, 0),
+        (2, 0),
+        (3, 3),
+    ]
+    assert sum(sum(c.values()) for c in qc["summary"].values()) == 6
+    assert qc["summary"]["INDEL_Variants + SNV_Variants"] == Counter({"PoN excluded": 1})
     assert qc["alleles"][2]["frequency"] == 0.03

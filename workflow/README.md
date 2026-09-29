@@ -722,10 +722,12 @@ Multiple alternate protein changes at the same site are merged. A site may
 overlap several nucleotide variants; their individual outcomes can differ.
 Each site is counted once, with this precedence:
 
-1. **Rescued:** any matching variant exceeded the population AF threshold and
-   was retained by hotspot rescue.
-2. **Found / retained:** otherwise, any matching variant passed without rescue.
-3. **PoN excluded:** otherwise, matching variants were present but excluded by PoN.
+1. **PoN excluded:** any matching variant was excluded by PoN, even when other
+   variants at the site survived. A surviving variant must not hide the loss.
+2. **Rescued:** otherwise, any matching variant exceeded the population AF
+   threshold and was retained by hotspot rescue.
+3. **Found / retained:** otherwise, every observed matching variant passed
+   without rescue.
 4. **Not found:** no matching variant was identified in the input atlas.
 
 **Unassessed** is used when the site definition cannot be resolved or a matching
@@ -733,7 +735,9 @@ variant's filter outcome is unavailable. Gene-wide missing-transcript counts do
 not establish a site-specific problem and do not trigger this category. Not found
 means no identified match, not proof of biological absence. Sites represented
 in both sheets occupy a combined sheet row, avoiding double counting.
-The completeness check asks whether every site has a surviving variant.
+The completeness check asks whether every site is fully retained (Rescued or
+Found / retained). The site TSV's `carriers` and `pon_excluded_carriers` give
+each site's pre-filter carriers and those lost to PoN exclusion.
 The separate rescue count counts distinct nucleotide variants, not sites or patients.
 
 The filter writes actual variant outcomes to
