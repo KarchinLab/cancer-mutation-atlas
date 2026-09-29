@@ -1,0 +1,11 @@
+[
+  {
+    "gene": "SYNTHETIC_UNRESOLVED",
+    "position": "1",
+    "change": "M",
+    "sheet": "SNV-hotspots",
+    "source_positions": "",
+    "alleles": [],
+    "issues": ["Synthetic fixture intentionally supplies no rescue alleles"]
+  }
+]

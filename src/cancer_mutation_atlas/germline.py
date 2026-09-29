@@ -6,9 +6,9 @@ Pipeline:
      database is held to the same threshold.  For databases that report
      per-ancestry frequencies the highest ancestry group is used, not a
      pooled total — see AF_COLUMNS.
-  2. Cancer Hotspots rescue (allele-level): if the exact (chrom, pos, ref, alt)
-     appears in the Cancer Hotspots database the variant is retained even if it
-     would otherwise be flagged as a germline candidate.
+  2. Cancer Hotspots rescue: observed alleles overlapping the workbook's hotspot
+     sites on selected transcripts are retained even if they would
+     otherwise be flagged as germline candidates.
   3. Panel of Normals filter: variants in GDC or GATK PoN are removed with no
      rescue.
 
@@ -111,17 +111,16 @@ def load_oc_gene_annotations(oc_sqlite_path: Path) -> dict[VariantKey, tuple[str
 # ---------------------------------------------------------------------------
 
 def load_cancer_hotspots(path: Path) -> frozenset[VariantKey]:
-    """Load Cancer Hotspots TSV (cancerhotspots.org v2 format) into a key set.
-
-    Expected columns (tab-separated, with header): Hugo_Symbol, Reference_Amino_Acid,
-    Amino_Acid_Position, Variant_Amino_Acid, Tumor_Count, Tumor_Type_Composition,
-    Chromosome, Start_Position, End_Position, Reference_Allele, Variant_Allele, ...
-
-    Positions are 1-based GRCh38.
-    """
+    """Load observed hotspot-matching DNA alleles, with 1-based GRCh38 positions."""
     keys: set[VariantKey] = set()
     with open(path, newline="") as fh:
         reader = csv.DictReader(fh, delimiter="\t")
+        required = {"Chromosome", "Start_Position", "Reference_Allele", "Variant_Allele"}
+        if not required.issubset(reader.fieldnames or []):
+            raise ValueError(
+                "Hotspots require a matched GRCh38 allele TSV; the raw Cancer "
+                "Hotspots workbook must pass through germline_cancer_hotspots first"
+            )
         for row in reader:
             chrom = row.get("Chromosome", "")
             if not chrom.startswith("chr"):
@@ -377,15 +376,18 @@ def classify_variants(
     pon_gdc: frozenset[VariantKey],
     pon_gatk: frozenset[VariantKey],
     af_threshold: float = 0.0004,
+    hotspot_outcomes: dict[VariantKey, str] | None = None,
 ) -> tuple[list[OutputRow], GermlineFilterStats]:
     """Partition atlas rows into retained and germline-removed sets.
 
     Args:
         rows: OutputRows from the collated atlas.
         oc_data: Per-variant AF data from :func:`parse_oc_output`.
-        hotspots: Allele-level Cancer Hotspot keys (rescue set).
+        hotspots: Observed alleles matched to protein hotspots (rescue set).
         pon_gdc: Variant keys from the GDC Panel of Normals.
         pon_gatk: Variant keys from the GATK best-practices Panel of Normals.
+        hotspot_outcomes: Optional output dictionary recording the actual decision
+            for each hotspot-matching allele (retained, rescued, or PoN excluded).
         af_threshold: Population AF above which a variant is a germline
             candidate.  Applied uniformly to every database, 1000 Genomes
             included — 1000 Genomes was previously removed on any non-zero AF,
@@ -400,11 +402,18 @@ def classify_variants(
     for row in rows:
         key: VariantKey = (row.contig, row.start, row.ref, row.alt)
 
+        if hotspot_outcomes is not None and key in hotspots:
+            hotspot_outcomes[key] = "Found / retained"
+
         # --- PoN filter (no rescue) ---
         if key in pon_gdc:
+            if hotspot_outcomes is not None and key in hotspots:
+                hotspot_outcomes[key] = "PoN excluded"
             counters.removed_pon_gdc += 1
             continue
         if key in pon_gatk:
+            if hotspot_outcomes is not None and key in hotspots:
+                hotspot_outcomes[key] = "PoN excluded"
             counters.removed_pon_gatk += 1
             continue
 
@@ -431,6 +440,8 @@ def classify_variants(
 
         # --- Cancer Hotspots rescue (allele-level) ---
         if key in hotspots:
+            if hotspot_outcomes is not None:
+                hotspot_outcomes[key] = "Rescued"
             counters.rescued_hotspot += 1
             retained.append(row)
             continue

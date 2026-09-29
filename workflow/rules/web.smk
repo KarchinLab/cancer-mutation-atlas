@@ -42,6 +42,8 @@ rule web_assemble:
         landing=str(WEB_ROOT / "index.html"),
         fonts=sorted(str(p) for p in (WEB_ROOT / "fonts").rglob("*") if p.is_file()),
         report=f"{OUT}/qc_report.html",
+        hotspot_sites=f"{OUT}/hotspot_sites.tsv",
+        hotspot_variants=f"{OUT}/hotspot_variants.tsv",
         atlas=f"{OUT}/atlas.tsv",
         oncotree=f"{OUT}/atlas.oncotree.parquet",
         study=f"{OUT}/atlas.study.parquet",

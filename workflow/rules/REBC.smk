@@ -105,7 +105,7 @@ rule rebc_validate_refs:
         " --output {output.tsv} --stats {output.stats} --study REBC"
 
 
-# --- Artifact filter: GDC WGS three-filter + hotspot rescue ---------------
+# --- Artifact filter: GDC WGS three-filter -------------------------------
 
 rule gdc_wgs_repeat_track:
     """Fetch UCSC hg38 RepeatMasker and reduce to a BED (contig, start, end, class).
@@ -137,8 +137,8 @@ rule gdc_wgs_repeat_track:
 rule rebc_artifact_filter:
     """Apply the GDC WGS artifact filter to REBC MuTect2 calls.
 
-    Three filters (mismapping, slippage, unsupported recurrence) plus a hotspot
-    rescue override; see cancer_mutation_atlas.artifact_filter.  Thresholds come
+    Three filters (mismapping, slippage, unsupported recurrence).
+    Hotspot rescue applies only to the final germline filter. Thresholds come
     from the shared gdc_wgs_artifact_filter config block.  Produces the final
     REBC mutations.tsv (collate input) and a stats JSON.
     """
@@ -146,21 +146,18 @@ rule rebc_artifact_filter:
     input:
         tsv=f"{OUT}/REBC/mutations_refvalidated.tsv",
         repeat_track=f"{OUT}/resources/hg38.rmsk.reduced.bed.gz",
-        hotspots=f"{OUT}/resources/cancer_hotspots.tsv",
         samples=f"{OUT}/REBC/samples.tsv",
     output:
         tsv=f"{OUT}/REBC/mutations.tsv",
         stats=f"{OUT}/REBC/artifact_filter_stats.json",
     run:
         import json
-        from pathlib import Path
 
         from cancer_mutation_atlas.artifact_filter import (
             GDC_WGS_MUTATION_COLUMNS,
             apply_gdc_wgs_artifact_filters,
             load_repeat_intervals,
         )
-        from cancer_mutation_atlas.germline import load_cancer_hotspots
 
         muts = pd.read_csv(input.tsv, sep="\t", dtype={"contig": str})
         n_samples = int(pd.read_csv(input.samples, sep="\t")["sample"].nunique())
@@ -169,7 +166,7 @@ rule rebc_artifact_filter:
             muts,
             **GDC_WGS_MUTATION_COLUMNS,
             **GWAF_KWARGS,
-            hotspots=load_cancer_hotspots(Path(input.hotspots)),
+            hotspots=frozenset(),
             repeat_intervals=load_repeat_intervals(input.repeat_track),
             total_samples=n_samples,
         )

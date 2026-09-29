@@ -160,6 +160,10 @@ def main(argv: list[str] | None = None) -> int:
     shutil.copyfile(web_dir / VERSION_LOGO, version_dir / VERSION_LOGO)
     for name in VERSION_EXTRAS:
         shutil.copyfile(args.prepared_dir / name, version_dir / name)
+    # Older reports have no hotspot supplements. Copy them when available.
+    for name in ("hotspot_sites.tsv", "hotspot_variants.tsv"):
+        if (args.prepared_dir / name).is_file():
+            shutil.copyfile(args.prepared_dir / name, version_dir / name)
     prov = make_provenance(version_dir, args.version, args.source_db)
     (version_dir / "provenance.json").write_text(json.dumps(prov, indent=2) + "\n")
 

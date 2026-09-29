@@ -16,7 +16,7 @@ cma = "cancer_mutation_atlas.cli:main"
 workflow = [
     "snakemake", "pulp<=2.7.0", "pandas", "pyfaidx", "requests",
     "plotly>=6.7.0",
-    "nbconvert", "jupyter", "matplotlib", "numpy", "xlrd",
+    "nbconvert", "jupyter", "matplotlib", "numpy", "xlrd", "openpyxl",
 ]
 # Everything CI needs to lint, type-check, and run the test suite. Deliberately
 # excludes the heavy half of [workflow] (snakemake, jupyter, nbconvert,
@@ -25,7 +25,7 @@ workflow = [
 # clients); nothing under src/ or tests/ needs them.
 test = [
     "pytest", "pytest-cov", "ruff>=0.16.0", "pyright",
-    "pandas", "pyfaidx", "plotly>=6.7.0",
+    "pandas", "pyfaidx", "plotly>=6.7.0", "openpyxl",
     "requests", "types-requests",
 ]
 dev = [

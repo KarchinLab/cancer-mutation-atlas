@@ -972,6 +972,12 @@ def _prep_detail_section(prep_stats: list[StudyPrepStats]) -> str:
     return "".join(parts)
 
 
+def _hotspot_body(qc: dict, stats: GermlineFilterStats | None, artifact_rescued: int | None) -> str:
+    from cancer_mutation_atlas.hotspot_qc import hotspot_section
+
+    return hotspot_section(qc, stats.rescued_hotspot if stats else None, artifact_rescued)
+
+
 def generate_report(
     dropout_stats: CollateDropoutStats,
     atlas_stats: AtlasStats,
@@ -980,6 +986,8 @@ def generate_report(
     ref_validation_stats: list[RefValidationStats] | None = None,
     germline_filter_stats: GermlineFilterStats | None = None,
     prep_stats: list[StudyPrepStats] | None = None,
+    hotspot_qc: dict | None = None,
+    hotspot_artifact_rescued: int | None = None,
 ) -> None:
     """Write a self-contained HTML QC report to output_path."""
     total_patients = sum(s.total_patients for s in dropout_stats.per_study.values())
@@ -1136,6 +1144,8 @@ function cmaShowCt(val) {
         ("top-variants", "Top Variants"),
         ("top-by-type", "By Cancer Type"),
     ]
+    if hotspot_qc is not None:
+        nav_items.insert(2, ("hotspots", "Cancer Hotspots"))
     if fig_tmb is not None:
         nav_items.append(("tmb", "TMB"))
     panels_liftover_html = _panels_liftover_table(dropout_stats, atlas_stats, liftover_stats)
@@ -1164,6 +1174,11 @@ function cmaShowCt(val) {
     sections = (
         _sec("terminology", "Terminology", _TERMINOLOGY_HTML, "sec_terminology")
         + _sec("summary", "Summary", cards, "sec_summary")
+        + (
+            _sec("hotspots", "Cancer Hotspots", _hotspot_body(
+                hotspot_qc, germline_filter_stats, hotspot_artifact_rescued))
+            if hotspot_qc is not None else ""
+        )
         + _sec(
             "attrition",
             "Pipeline Attrition",

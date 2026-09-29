@@ -888,5 +888,5 @@ def test_report_generation(oc_workflow_dir: Path) -> None:
 
     html = (oc_workflow_dir / "prepared" / "qc_report.html").read_text()
     assert html.startswith("<!DOCTYPE html>")
-    for section_id in ("summary", "attrition", "studies", "variant-types", "oncotree", "top-variants"):
+    for section_id in ("summary", "hotspots", "attrition", "studies", "variant-types", "oncotree", "top-variants"):
         assert f'id="{section_id}"' in html, f"Missing section: {section_id}"

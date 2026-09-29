@@ -48,6 +48,18 @@ class OncoTree:
             raise ValueError("depth must be non-negative")
         return tuple(sorted(code for code, node in self._nodes.items() if node.level == depth))
 
+    def ancestors(self, code: str) -> tuple[str, ...]:
+        """Return a node and every ancestor, each once, for direct-count rollup."""
+        result: list[str] = []
+        while code:
+            if code in result:
+                raise ValueError(f"Cycle in OncoTree at {code!r}")
+            if code not in self._nodes:
+                raise ValueError(f"Unknown OncoTree code: {code}")
+            result.append(code)
+            code = self._nodes[code].parent or ""
+        return tuple(result)
+
     def ancestor_at_depth(self, code: str, depth: int) -> str:
         """Return ``code``'s ancestor at depth, or itself if already shallower."""
         if depth < 0:

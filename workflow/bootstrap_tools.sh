@@ -79,28 +79,35 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Cancer Hotspots v2 (hotspots_v2.xls)
+# Cancer Hotspots v3 (hotspots_v3.xls)
 # The cancerhotspots.org server may reject automated downloads; if wget fails
 # the user is shown the manual URL.
 # ---------------------------------------------------------------------------
-if [[ ! -f "$TOOLS_DIR/hotspots_v2.xls" ]]; then
-    echo "--> Downloading hotspots_v2.xls..."
+if [[ ! -f "$TOOLS_DIR/hotspots_v3.xls" ]]; then
+    echo "--> Downloading hotspots_v3.xls..."
     if wget -q --show-progress \
-            https://www.cancerhotspots.org/files/hotspots_v2.xls \
-            -O "$TOOLS_DIR/hotspots_v2.xls"; then
-        echo "    OK: $TOOLS_DIR/hotspots_v2.xls"
+            https://www.cancerhotspots.org/files/hotspots_v3.xls \
+            -O "$TOOLS_DIR/hotspots_v3.xls"; then
+        echo "    OK: $TOOLS_DIR/hotspots_v3.xls"
     else
-        rm -f "$TOOLS_DIR/hotspots_v2.xls"
+        rm -f "$TOOLS_DIR/hotspots_v3.xls"
         echo ""
-        echo "WARNING: automatic download of hotspots_v2.xls failed."
-        echo "  Visit https://www.cancerhotspots.org/files/hotspots_v2.xls in a browser"
-        echo "  and save the file to $TOOLS_DIR/hotspots_v2.xls before running the workflow."
+        echo "WARNING: automatic download of hotspots_v3.xls failed."
+        echo "  Visit https://www.cancerhotspots.org/files/hotspots_v3.xls in a browser"
+        echo "  and save the file to $TOOLS_DIR/hotspots_v3.xls before running the workflow."
     fi
 else
-    echo "    SKIP: $TOOLS_DIR/hotspots_v2.xls already exists"
+    echo "    SKIP: $TOOLS_DIR/hotspots_v3.xls already exists"
 fi
 
 # ---------------------------------------------------------------------------
+# OncoKB transcript snapshot (preserved until explicitly replaced).
+if [[ ! -f "$TOOLS_DIR/oncokb_cancer_genes.tsv" ]]; then
+    wget -q --show-progress https://www.oncokb.org/api/v1/utils/cancerGeneList.txt \
+        -O "$TOOLS_DIR/oncokb_cancer_genes.tsv.part"
+    mv "$TOOLS_DIR/oncokb_cancer_genes.tsv.part" "$TOOLS_DIR/oncokb_cancer_genes.tsv"
+fi
+
 # OpenCravat
 # Installed into a dedicated venv at $OC_DIR/oc/ to match config.yaml:
 #   oc_bin: "OC/oc/bin/oc"

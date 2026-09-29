@@ -51,9 +51,12 @@ The workflow proceeds in the following stages:
    across OncoTree types and studies.
 
 4. **Germline filtering** -- annotates variants with population allele
-   frequencies (via OpenCravat / 1000 Genomes), removes common germline
-   variants, rescues known cancer hotspots, and applies Panel of Normals
-   filters to produce the final `prepared/atlas.tsv`.
+   frequencies via OpenCRAVAT and applies Panel of Normals filters. Variants
+   above the population-frequency threshold are retained if they overlap a
+   Cancer Hotspots v3 codon, indel interval, or approved splice position;
+   the alternate amino acid need not match. Panel of Normals exclusions are
+   never rescued. See [hotspot rescue](workflow/README.md#hotspot-rescue-and-qc)
+   for matching rules and transcript exceptions. Output: `prepared/atlas.tsv`.
 
 5. **Reporting** -- generates `prepared/qc_report.html` (attrition and QC
    statistics) and `prepared/exploration.html` (interactive variant explorer).

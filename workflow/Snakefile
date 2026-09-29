@@ -121,7 +121,8 @@ _GDC_PON_URL  = GF.get("gdc_pon_url")
 # _GDC_PON_URL.  Path.__truediv__ leaves an absolute path unchanged.
 _GDC_PON_PATH = str(Path(BASE) / GF["gdc_pon_path"]) if GF.get("gdc_pon_path") else None
 _GATK_PON_URL = GF.get("gatk_pon_url", "https://storage.googleapis.com/gatk-best-practices/somatic-hg38/1000g_pon.hg38.vcf.gz")
-_HOTSPOTS_XLS = f"{BASE}/{GF.get('cancer_hotspots_xls', 'tools/hotspots_v2.xls')}"
+_HOTSPOTS_XLS = str(Path(BASE) / GF.get('cancer_hotspots_xls', 'tools/hotspots_v3.xls'))
+_ONCOKB_TRANSCRIPTS = str(Path(BASE) / GF.get('oncokb_transcripts', 'tools/oncokb_cancer_genes.tsv'))
 _AF_THRESHOLD  = GF.get("af_threshold", 0.0004)
 _MIN_TUMOR_AD  = GF.get("min_tumor_ad", 5)
 _OC_MODULES    = GF.get("oc_modules", {})
@@ -359,6 +360,12 @@ rule report_main:
         dropout_stats=f"{OUT}/collate_dropout.json",
         atlas_stats=f"{OUT}/atlas_stats.json",
         germline_stats=f"{OUT}/germline_filter_stats.json",
+        hotspot_audit=f"{OUT}/resources/cancer_hotspots.audit.json",
+        hotspot_outcomes=f"{OUT}/resources/cancer_hotspots.outcomes.tsv",
+        hotspot_atlas=f"{OUT}/atlas.tsv",
+        hotspot_unfiltered=f"{OUT}/atlas.germline_unfiltered.tsv",
+        hotspot_coverage=f"{OUT}/opencravat_coverage.sqlite",
+        hotspot_oncotree=f"{OUT}/oncotree.json",
         ref_val=_study_stat_inputs("ref_validation_stats.json", STUDIES),
         prep=_study_stat_inputs("prep_stats.json", STUDIES),
         liftover=_study_stat_inputs(
@@ -366,7 +373,9 @@ rule report_main:
             [s for s in STUDIES if STUDY_REGISTRY[s].has_liftover],
         ),
     output:
-        f"{OUT}/qc_report.html",
+        html=f"{OUT}/qc_report.html",
+        sites=f"{OUT}/hotspot_sites.tsv",
+        variants=f"{OUT}/hotspot_variants.tsv",
     params:
         ref_val_flags=lambda wildcards, input: " ".join(
             f"--ref-validation-stats {p}" for p in input.ref_val),
@@ -381,8 +390,14 @@ rule report_main:
         " {params.liftover_flags}"
         " {params.ref_val_flags}"
         " --germline-filter-stats {input.germline_stats}"
+        " --hotspot-audit {input.hotspot_audit:q}"
+        " --hotspot-outcomes {input.hotspot_outcomes:q}"
+        " --hotspot-atlas {input.hotspot_atlas:q}"
+        " --hotspot-unfiltered {input.hotspot_unfiltered:q}"
+        " --hotspot-coverage {input.hotspot_coverage:q}"
+        " --hotspot-oncotree {input.hotspot_oncotree:q}"
         " {params.prep_flags}"
-        " --output {output}"
+        " --output {output.html}"
 
 
 # ===========================================================================
@@ -390,14 +405,21 @@ rule report_main:
 # ===========================================================================
 
 rule germline_cancer_hotspots:
-    """Convert Cancer Hotspots v2 XLS from tools/ to TSV."""
+    """Match observed coding intervals to Hotspots v3 sites on selected transcripts."""
     group: "germline"
     input:
-        _HOTSPOTS_XLS,
+        xls=_HOTSPOTS_XLS,
+        oncokb=_ONCOKB_TRANSCRIPTS,
+        splice_sites=workflow.source_path("../src/cancer_mutation_atlas/data/hotspot_splice_sites.json"),
+        oc=f"{OUT}/oc_output/oc_input.tsv.sqlite",
     output:
-        f"{OUT}/resources/cancer_hotspots.tsv",
+        tsv=f"{OUT}/resources/cancer_hotspots.tsv",
+        audit=f"{OUT}/resources/cancer_hotspots.audit.json",
     run:
-        pd.read_excel(input[0]).to_csv(output[0], sep="\t", index=False)
+        from cancer_mutation_atlas.hotspots import prepare_hotspots
+
+        prepare_hotspots(Path(input.xls), Path(input.oncokb), Path(input.oc),
+                         Path(output.tsv), Path(output.audit), Path(input.splice_sites))
 
 
 rule germline_gatk_pon:
@@ -486,6 +508,7 @@ rule germline_filter:
         parquet_study=f"{OUT}/atlas.study.parquet",
         parquet_per_patient=f"{OUT}/atlas.per_patient.parquet",
         stats=f"{OUT}/germline_filter_stats.json",
+        outcomes=f"{OUT}/resources/cancer_hotspots.outcomes.tsv",
     params:
         af_threshold=_AF_THRESHOLD,
         pon_args=lambda wildcards, input: " ".join(f"--pon {p}" for p in input.pons),
@@ -502,6 +525,7 @@ rule germline_filter:
         " --parquet-per-patient-in {input.parquet_per_patient}"
         " --parquet-per-patient {output.parquet_per_patient}"
         " --stats {output.stats}"
+        " --hotspot-outcomes {output.outcomes:q}"
 
 
 rule cma_opencravat_database:

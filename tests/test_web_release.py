@@ -146,7 +146,8 @@ def test_web_release_target(tmp_path):
     prepared.mkdir()
     database = prepared / "cma.sqlite"
     make_database(database)
-    for name in ("qc_report.html", "atlas.tsv", "atlas.oncotree.parquet", "atlas.study.parquet"):
+    for name in ("qc_report.html", "atlas.tsv", "atlas.oncotree.parquet", "atlas.study.parquet",
+                 "hotspot_sites.tsv", "hotspot_variants.tsv"):
         (prepared / name).write_text("fixture\n")
     shutil.copyfile(REPO / "workflow/config.yaml", tmp_path / "config.yaml")
     command = [
@@ -182,6 +183,8 @@ def test_web_release_target(tmp_path):
             REPO / "web/studies.html"
         ).read_bytes()
         assert (release / "qc_report.html").read_text() == "fixture\n"
+        assert (release / "hotspot_sites.tsv").read_text() == "fixture\n"
+        assert (release / "hotspot_variants.tsv").read_text() == "fixture\n"
         assert (release / "data/chunks/chr7/00000.json").is_file()
         assert (release / "data/search/BR.json").is_file()
         provenance = json.loads((release / "provenance.json").read_text())
