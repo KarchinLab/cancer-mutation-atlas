@@ -1,5 +1,5 @@
 title: Cancer Mutation Atlas
-version: 0.1.0
+version: 0.2.0
 type: annotator
 level: variant
 input_format: crx
@@ -35,5 +35,30 @@ output_columns:
     type: string
     hidden: true
     desc: JSON dictionary mapping OncoTree codes to [variant_count, covered_patient_count].
+can_summarize_by_gene: true
+gene_summary_output_columns:
+  - name: positive_cases
+    title: Positive cases
+    type: int
+    width: 95
+    desc: Sum of mutation-positive case counts across atlas variants in the gene.
+  - name: gene_count
+    title: Cancer type count
+    type: string
+    width: 120
+    filterable: false
+    hidden: true
+    table: true
+    table_headers:
+      - {name: oncotree_code, title: OncoTree code, type: string}
+      - {name: positive_cases, title: Positive cases, type: int}
+      - {name: cases_tested, title: Cases tested, type: int}
+  - name: cases_tested
+    title: Cases tested
+    type: int
+    width: 120
+    desc: Total tested cases across all OncoTree codes.
 developer:
   name: Vaske Genomics
+tags:
+  - cancer
