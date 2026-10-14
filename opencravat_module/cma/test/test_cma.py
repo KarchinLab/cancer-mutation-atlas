@@ -136,3 +136,52 @@ def test_adapter_reports_genomic_location_for_variant_class_overlaps(
 
 def test_adapter_returns_no_annotation_without_any_match(annotator: Any) -> None:
     assert annotator.annotate(_variant("chr9", 900, "A", "T")) is None
+
+
+def _gene_database(path: Path) -> None:
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute(
+            "CREATE TABLE gene (gene TEXT, oncotree_code TEXT, "
+            "positive_cases INTEGER, cases_tested INTEGER)"
+        )
+        conn.executemany(
+            "INSERT INTO gene VALUES (?, ?, ?, ?)",
+            [
+                ("BRAF", "LUAD", 8, 100),
+                ("BRAF", "SKCM", 30, 80),
+                ("BRAF", "THCA", 0, 60),
+                ("KRAS", "LUAD", 99, 100),
+            ],
+        )
+        conn.commit()
+
+
+def test_gene_summary_reports_totals_and_cancer_type_table(tmp_path: Path) -> None:
+    database = tmp_path / "cma.sqlite"
+    _gene_database(database)
+    annotator = _CMA.CravatAnnotator.__new__(_CMA.CravatAnnotator)
+    with closing(sqlite3.connect(database)) as conn:
+        annotator.cursor = conn.cursor()
+        assert annotator.summarize_by_gene("BRAF", {}) == {
+            "positive_cases": 38,
+            "gene_count": '[["SKCM",30,80],["LUAD",8,100],["THCA",0,60]]',
+            "cases_tested": 240,
+        }
+        assert annotator.summarize_by_gene("NOT_A_GENE", {}) is None
+        assert annotator.summarize_by_gene('BRAF" OR 1=1 --', {}) is None
+
+
+def test_gene_summary_opens_module_database_without_setup(tmp_path: Path) -> None:
+    # Report-time summarizers are constructed but never set up, so cursor is None.
+    _gene_database(tmp_path / "cma.sqlite")
+    annotator = _CMA.CravatAnnotator.__new__(_CMA.CravatAnnotator)
+    annotator.cursor = None
+    annotator.data_dir = str(tmp_path)
+    try:
+        assert annotator.summarize_by_gene("KRAS", {}) == {
+            "positive_cases": 99,
+            "gene_count": '[["LUAD",99,100]]',
+            "cases_tested": 100,
+        }
+    finally:
+        annotator.dbconn.close()

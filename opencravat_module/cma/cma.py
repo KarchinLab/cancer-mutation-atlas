@@ -4,6 +4,7 @@
 import json
 import os
 import re
+import sqlite3
 import sys
 from collections import defaultdict
 
@@ -205,6 +206,27 @@ class CravatAnnotator(BaseAnnotator):
             "direct_counts": json.dumps(direct_map, separators=(",", ":")) if direct_map else None,
         }
 
+    def summarize_by_gene(self, hugo, input_data):
+        # OpenCRAVAT calls this at report time on an instance that never ran setup().
+        if self.cursor is None:
+            database = os.path.join(self.data_dir, "cma.sqlite")
+            self.dbconn = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+            self.cursor = self.dbconn.cursor()
+        rows = self.cursor.execute(
+            "SELECT oncotree_code,positive_cases,cases_tested FROM gene "
+            "WHERE gene=? ORDER BY positive_cases DESC,oncotree_code",
+            (hugo,),
+        ).fetchall()
+        if not rows:
+            return None
+        return {
+            "positive_cases": sum(int(count) for _code, count, _tested in rows),
+            "gene_count": json.dumps(
+                [[code, int(count), int(tested)] for code, count, tested in rows],
+                separators=(",", ":"),
+            ),
+            "cases_tested": sum(int(tested) for _code, _count, tested in rows),
+        }
 
 
 if __name__ == "__main__":
