@@ -115,7 +115,8 @@ for (const implementation of ['opencravat', 'web']) {
   test(implementation + ': fallback is announced; no coverage has a finite domain and no interval', () => {
     const w = makeWidget({ LOW: [0, 1] });
     assert.equal(w.ciMax(w.nodes).fallback, true);
-    assert.match(w.elements.get('.axis-note').textContent, /No cancer types meet/);
+    if (implementation === 'web') assert.match(w.elements.get('.axis-note').textContent, /No cancer types meet/);
+    else assert.match(w.elements.get('.minN-label').textContent, /none meet it/);
     assert.ok(w.ciMax(w.nodes).max > 0.79);
     const empty = makeWidget({ EMPTY: [0, 0] });
     assert.equal(empty.ciMax(empty.nodes).max, 1);
