@@ -20,8 +20,7 @@
 # that onboarding a study touches no file another study branch also edits.
 # ALCHEMIST WXS uses a single capture design (Nextera Rapid Capture Exome).
 # No redistributable hg38 BED is auto-fetchable for this kit (unlike TCGA's
-# Agilent V2 / VCRome), so it's a manual download like tcga_seqcap_bed -- see
-# workflow/README.md.
+# Broad designs), so it's a manual download -- see workflow/README.md.
 ALCHEMIST_PANEL = "nextera_rapid_capture_exome"
 _ALCHEMIST_CAPTURE_BED = config.get("alchemist_capture_bed")
 ALCHEMIST_CAPTURE_BED = f"{BASE}/{_ALCHEMIST_CAPTURE_BED}" if _ALCHEMIST_CAPTURE_BED else None
@@ -164,9 +163,9 @@ rule alchemist_capture_bed_hg19:
     accurately.  Padding is via pad_intervals_grouped for consistency with the
     other BED4 designs, though this study has only the one panel.
 
-    MANUAL DOWNLOAD STEP, like TCGA's seqcap_ez_v3 SeqCap EZ BED: GDC/Illumina
-    don't offer this kit's target-region BED anywhere it can be auto-fetched at
-    run time (unlike TCGA's Agilent V2 / VCRome, pulled from GitHub), so it must
+    MANUAL DOWNLOAD STEP: GDC/Illumina don't offer this kit's target-region BED
+    anywhere it can be auto-fetched at run time (unlike TCGA's Broad designs,
+    pulled from OpenPBTA), so it must
     be fetched by hand from Illumina and placed under tools/, then pointed to via
     alchemist_capture_bed in config.yaml.  GDC read-group metadata for ALCHEMIST's
     WXS BAMs confirms the exact source: catalog FC-140-1003, target region

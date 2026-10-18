@@ -1,73 +1,111 @@
 #!/usr/bin/env python3
 """
-Populate <output_dir> with hg38 BED files for the WXS capture *designs* used by
-TCGA, ready for the tcga_coverage Snakemake rule.  Invoked by the
-tcga_capture_kit_beds rule (output_dir = prepared/TCGA/capture_kits); can also be
-run by hand with any output directory.
+Populate <output_dir> with one hg38 BED per TCGA coverage *panel*, ready for the
+tcga_coverage Snakemake rule.  Invoked by the tcga_capture_kit_beds rule
+(output_dir = prepared/TCGA/capture_kits); can also be run by hand.
 
-gdc_tcga_capture_kits.py has already collapsed TCGA's ~20 vendor kits onto a
-small set of canonical coverage designs (the `kit_safe_name` column).  This
-script supplies one hg38 BED per design that actually appears in that CSV:
+capture_panels_by_maf.TCGA.csv gives every MAF a panel (cancer_mutation_atlas.
+tcga_panels): agilent_1.1 or '<design>_x_agilent_1.1' for MAFs whose tumour sample
+is in MC3, the MAF's own capture design otherwise.  This script builds the panels
+that appear there:
 
-  * agilent_v2   — Agilent SureSelect All Exon V2 (~38.8 Mb), already hg38:
-        AstraZeneca-NGS/reference_data  Exome-Agilent_V2.bed   (auto-downloaded)
-    Covers the Broad "Custom V2 Exome Bait" (~96% of TCGA) and SureSelect kits.
+  * agilent_1.1, agilent_designed_120, agilent_plus_tcga_6k, tcga_6k_genes —
+        Broad's target BEDs (GDC kit name "Custom V2 Exome Bait"), hg19 from
+        OpenPBTA (release-v23-20230115; the original CGHub URLs are dead),
+        md5-checked against OpenPBTA's release manifest.
 
-  * vcrome       — NimbleGen VCRome 2.1, hg19 -> liftover:
-        ExpressionAnalysis/CNV_Radar  VCRome_2_1_hg19_primary_targets.bed.gz
-        (auto-downloaded)
+  * agilent_v2 — Agilent SureSelect All Exon V2.0, GRCh37 without 'chr', from a
+        figshare record (doi:10.6084/m9.figshare.19115102.v1, uploaded by
+        Panagiotis Moulos; Agilent no longer distributes it), md5-checked.  It
+        covers 99.0-99.3% of these cases' open-MAF calls, against 86.6-87.8% for
+        AstraZeneca-NGS's Exome-Agilent_V2.bed used before.
 
-  * seqcap_ez_v3 — NimbleGen SeqCap EZ Exome V3 + UTR (Synapse syn63181687,
-        auth-gated so NOT auto-downloaded — pass the local file via --seqcap-bed).
-        Covers the NimbleGen SeqCap EZ / hg18-nimblegen / Gapfiller kits.  This is
-        the capture/BAIT design in hg19; two file layouts are accepted, both
-        treated as hg19 and lifted to hg38:
-          - plain hg19 BED (hg19 coords in col 1-3)
-          - file with non-standard col-1 contigs (T2T-CHM13 CP068* accessions)
-            but the original hg19 region in COLUMN 4 ("chr1:14568-14646", 1-based)
-        Because it is baits (each exon tiled by short intervals with small gaps),
-        the lifted intervals are then padded by --seqcap-bait-pad bp per side and
-        merged, to approximate the target regions (Agilent/VCRome are targets).
+  * vcrome — NimbleGen VCRome 2.1 primary targets, hg19, from
+        ExpressionAnalysis/CNV_Radar on GitHub, md5-checked.
 
-Output: one BED per design present, named <output_dir>/<design>.bed
-(the panel ids the Snakefile coverage/sample rules join on).  Designs with no
-BED available are reported; tcga_samples drops the samples on them.
+  * seqcap_ez_v2, seqcap_ez_v3 — Roche SeqCap EZ Exome v2.0 / v3 design files
+        (SeqCap_EZ_Exome_v2.bed, SeqCap_EZ_Exome_v3_hg19_UCSCBrowser.bed), hg19,
+        obtained privately (Roche's links are dead), so NOT auto-downloaded: pass
+        --seqcap-v2-bed / --seqcap-bed.  Only each file's 'target_region' track is
+        used (the primary targets), not the 'tiled_region' bait/capture track.
+
+  * nimblegen_2.1m — NimbleGen Sequence Capture 2.1M Human Exome Array (2008),
+        NimbleGen's annotation zip from the Internet Archive (nimblegen.com is
+        gone), md5-checked; its 2.1M_Human_Exome.bed 'target_region' track is hg18
+        and is lifted with UCSC's hg18ToHg38 chain (downloaded, md5-checked).
+
+  * intersection — the fallback for cases with no single resolvable design:
+        the regions every exome design above covers (all but tcga_6k_genes).
+
+  * <design>_x_agilent_1.1 — a smaller design intersected with agilent_1.1.
+
+All builds are lifted to hg38 with UCSC liftOver; BEDs are unpadded (tcga_coverage
+pads them).
+
+Output: <output_dir>/<panel>.bed for each panel present.
 
 Usage:
     uv run scripts/prepare_tcga_capture_kits.py \\
-        <capture_kits.TCGA.csv> <output_dir> \\
-        [--liftover PATH] [--chain PATH] [--seqcap-bed PATH] [--seqcap-bait-pad N]
+        <capture_panels_by_maf.TCGA.csv> <output_dir> --liftover PATH --chain PATH \\
+        [--seqcap-bed PATH] [--seqcap-v2-bed PATH]
 
---liftover / --chain are needed for vcrome and seqcap_ez_v3 (both hg19);
-defaults match workflow/config.yaml (<base_dir>/tools/liftOver and
-<base_dir>/tools/hg19ToHg38.over.chain.gz).  --seqcap-bed is needed only if the
-seqcap_ez_v3 design is present.
+--liftover / --chain (hg19ToHg38) default to workflow/config.yaml's
+<base_dir>/tools/liftOver and <base_dir>/tools/hg19ToHg38.over.chain.gz.
 """
 
 from __future__ import annotations
 
 import argparse
 import gzip
-import re
+import hashlib
+import io
 import shutil
 import subprocess
 import sys
 import tempfile
 import urllib.request
+import zipfile
 from pathlib import Path
 
-AGILENT_V2_URL = (
-    "https://raw.githubusercontent.com/AstraZeneca-NGS/reference_data/"
-    "master/hg38/bed/Exome-Agilent_V2.bed"
+from cancer_mutation_atlas.tcga_panels import BROAD_DESIGN, FALLBACK_DESIGN, panel_design
+
+# Broad target-interval BEDs (hg19) redistributed by OpenPBTA: design ->
+# (file name, md5 from OpenPBTA's release md5sum.txt).
+OPENPBTA_URL = (
+    "https://s3.amazonaws.com/d3b-openaccess-us-east-1-prd-pbta/data/release-v23-20230115/"
 )
+OPENPBTA_BEDS = {
+    "agilent_1.1": ("whole_exome_agilent_1.1_refseq_plus_3_boosters.targetIntervals.bed",
+                    "6315c2c97d45382895aaf2bbe3a31c05"),
+    "agilent_designed_120": ("whole_exome_agilent_designed_120.targetIntervals.bed",
+                             "be697438f4fe38d85ffc5a9e470ee580"),
+    "agilent_plus_tcga_6k": ("whole_exome_agilent_plus_tcga_6k.targetIntervals.bed",
+                             "6c2c756769ace5c6032afad1c0c61306"),
+    "tcga_6k_genes": ("tcga_6k_genes.targetIntervals.bed",
+                      "6f64f40cb49337e2591d73f7c2ad76c5"),
+}
+# SureSelect All Exon V2.0 (GRCh37, no 'chr'), figshare 19115102.
+AGILENT_V2_URL = "https://ndownloader.figshare.com/files/33961505"
+AGILENT_V2_MD5 = "8c72b4f8518c1a6f2d7bfbc1def46117"
 VCROME_HG19_URL = (
     "https://raw.githubusercontent.com/ExpressionAnalysis/CNV_Radar/"
     "master/Vignette/VCRome_2_1_hg19_primary_targets.bed.gz"
 )
+VCROME_MD5 = "0b8ee60683b0f413d1b05f49dc3572fd"
+# NimbleGen 2.1M Human Exome Array annotation zip (hg18), from the Internet
+# Archive's 2013 capture of nimblegen.com, and UCSC's hg18 -> hg38 chain.
+NIMBLEGEN_21M_URL = (
+    "https://web.archive.org/web/20130620181426id_/http://www.nimblegen.com/"
+    "downloads/annotation/seqcap_exome/2.1M_Human_Exome_Annotation.zip"
+)
+NIMBLEGEN_21M_MD5 = "eecaed97cf8fa59fdf67eabf523f7806"
+NIMBLEGEN_21M_BED = "2.1M_Human_Exome_Annotation/2.1M_Human_Exome.bed"
+HG18_CHAIN_URL = "https://hgdownload.soe.ucsc.edu/goldenPath/hg18/liftOver/hg18ToHg38.over.chain.gz"
+HG18_CHAIN_MD5 = "cb4ba08996a10b0ded40fae00987d1c8"
 
-# Designs that need hg19 -> hg38 liftover (agilent_v2 is already hg38).  Both the
-# VCRome and SeqCap source BEDs are hg19.
-NEEDS_LIFTOVER = {"vcrome", "seqcap_ez_v3"}
+# Gene panels, not exomes: left out of the intersection fallback, which would
+# otherwise shrink to the panel's genes.
+NOT_IN_INTERSECTION = {"tcga_6k_genes"}
 
 
 def download(url: str, dest: Path) -> None:
@@ -76,34 +114,58 @@ def download(url: str, dest: Path) -> None:
         shutil.copyfileobj(r, f)
 
 
-def write_bed3(src_lines, dest: Path) -> int:
-    """Write 3-column BED from raw BED lines (drops any extra columns). Returns count."""
+def download_checked(url: str, dest: Path, md5: str) -> None:
+    download(url, dest)
+    got = hashlib.md5(dest.read_bytes()).hexdigest()
+    if got != md5:
+        sys.exit(f"ERROR: md5 mismatch for {url}: got {got}, expected {md5}")
+
+
+def write_bed3(src_lines, dest: Path, add_chr: bool = False) -> int:
+    """Write 3-column BED from raw BED lines (drops any extra columns, and stray
+    lines without integer start/end -- the OpenPBTA files each carry a bare
+    'chr' line). Returns count."""
     n = 0
     with open(dest, "w") as f:
         for line in src_lines:
             if not line.strip() or line.startswith(("#", "track", "browser")):
                 continue
             fields = line.split("\t")
-            f.write(f"{fields[0]}\t{fields[1]}\t{fields[2]}\n")
+            if len(fields) < 3 or not (fields[1].isdigit() and fields[2].strip().isdigit()):
+                continue
+            chrom = fields[0] if not add_chr or fields[0].startswith("chr") else f"chr{fields[0]}"
+            f.write(f"{chrom}\t{fields[1]}\t{fields[2].strip()}\n")
             n += 1
     return n
 
 
+def target_track(lines):
+    """The lines of a multi-track BED's 'target_region' track (Roche/NimbleGen
+    design files also carry the baits as 'tiled_region').  A file with no track
+    lines is all targets."""
+    keep = True
+    for line in lines:
+        if line.startswith("track"):
+            keep = "name=target_region" in line
+            continue
+        if keep:
+            yield line
+
+
 def _open_text(path: Path):
-    return gzip.open(path, "rt") if path.suffix == ".gz" else open(path, "rt")
+    return gzip.open(path, "rt") if path.suffix == ".gz" else open(path)
 
 
-def _liftover(hg19_bed3: Path, liftover: Path, chain: Path, tmp: Path, label: str):
-    """liftOver a BED3 from hg19 to hg38; return the hg38 lines."""
+def _liftover(bed3: Path, liftover: Path, chain: Path, tmp: Path, label: str, build: str = "hg19"):
+    """liftOver a BED3 from `build` to hg38; return the hg38 lines."""
     if not liftover.exists():
         sys.exit(f"ERROR: liftOver binary not found at {liftover} (needed for {label})")
     if not chain.exists():
         sys.exit(f"ERROR: liftOver chain not found at {chain} (needed for {label})")
     hg38 = tmp / f"{label}.hg38.bed"
     unmapped = tmp / f"{label}.unmapped.bed"
-    print(f"  lifting {label} hg19 -> hg38", file=sys.stderr)
-    subprocess.run([str(liftover), str(hg19_bed3), str(chain), str(hg38), str(unmapped)],
-                   check=True)
+    print(f"  lifting {label} {build} -> hg38", file=sys.stderr)
+    subprocess.run([str(liftover), str(bed3), str(chain), str(hg38), str(unmapped)], check=True)
     n_unmapped = sum(1 for ln in unmapped.read_text().splitlines()
                      if ln.strip() and not ln.startswith("#"))
     if n_unmapped:
@@ -111,93 +173,74 @@ def _liftover(hg19_bed3: Path, liftover: Path, chain: Path, tmp: Path, label: st
     return hg38.read_text().splitlines()
 
 
-# --- per-design builders: each returns hg38 BED lines (write_bed3 strips extras) ---
+# --- per-design builders: each returns hg38 BED lines -------------------------
 
-def build_agilent_v2(tmp, **kw):
-    bed = tmp / "agilent_v2.dl.bed"
-    download(AGILENT_V2_URL, bed)              # already hg38
-    return bed.read_text().splitlines()
+def _openpbta_builder(design):
+    def build(tmp, liftover, chain, **kw):
+        name, md5 = OPENPBTA_BEDS[design]
+        src = tmp / name
+        download_checked(OPENPBTA_URL + name, src, md5)
+        hg19 = tmp / f"{design}.hg19.bed3"
+        with open(src) as r:
+            write_bed3(r, hg19)                # drops the stray bare 'chr' line
+        return _liftover(hg19, liftover, chain, tmp, design)
+    return build
+
+
+def build_agilent_v2(tmp, liftover, chain, **kw):
+    gz = tmp / "SureSelect_All_Exon_V2.bed.gz"
+    download_checked(AGILENT_V2_URL, gz, AGILENT_V2_MD5)
+    hg19 = tmp / "agilent_v2.hg19.bed3"
+    with gzip.open(gz, "rt") as r:
+        write_bed3(r, hg19, add_chr=True)      # GRCh37 contig names have no 'chr'
+    return _liftover(hg19, liftover, chain, tmp, "agilent_v2")
 
 
 def build_vcrome(tmp, liftover, chain, **kw):
     gz = tmp / "vcrome.hg19.bed.gz"
-    download(VCROME_HG19_URL, gz)
+    download_checked(VCROME_HG19_URL, gz, VCROME_MD5)
     hg19 = tmp / "vcrome.hg19.bed3"
     with gzip.open(gz, "rt") as r:
         write_bed3(r, hg19)
     return _liftover(hg19, liftover, chain, tmp, "vcrome")
 
 
-# Column-4 region tag in the hg38-lifted SeqCap file, e.g. "chr1:14568-14646"
-# (UCSC region syntax: 1-based, fully closed).
-_REGION_RE = re.compile(r"^(chr[\w.]+):(\d+)-(\d+)$")
-
-
-def build_seqcap_ez_v3(tmp, liftover, chain, seqcap_bed, seqcap_bait_pad=50, **kw):
-    if not seqcap_bed:
-        sys.exit("ERROR: seqcap_ez_v3 design present but --seqcap-bed not given.\n"
-                 "  Get SeqCap EZ Exome V3+UTR from Synapse syn63181687 and pass it\n"
-                 "  with --seqcap-bed (hg19 BED, or the file whose column 4 holds the\n"
-                 "  original hg19 region as chr:start-end).")
-    src = Path(seqcap_bed)
-    if not src.exists():
-        sys.exit(f"ERROR: --seqcap-bed file not found: {src}")
-    if liftover is None or chain is None:
-        sys.exit("ERROR: seqcap_ez_v3 is hg19 and needs liftover; pass --liftover/--chain.")
-
-    # Extract hg19 coords to a BED3.  Two layouts:
-    #  - col 4 holds the hg19 region "chr:start-end" (1-based, fully closed) while
-    #    col 1 is a non-standard T2T-CHM13 CP068* contig -> parse col 4.
-    #  - plain hg19 BED -> col 1-3.
-    first = None
-    with _open_text(src) as r:
-        for line in r:
-            if line.strip() and not line.startswith(("#", "track", "browser")):
-                first = line.rstrip("\n").split("\t")
-                break
-
-    hg19 = tmp / "seqcap_ez_v3.hg19.bed3"
-    if first and len(first) >= 4 and _REGION_RE.match(first[3]):
-        print("  seqcap_ez_v3: hg19 coords from column 4 (1-based) -> liftover",
-              file=sys.stderr)
-        with open(hg19, "w") as out, _open_text(src) as r:
-            for line in r:
-                if not line.strip() or line.startswith(("#", "track", "browser")):
-                    continue
-                fields = line.rstrip("\n").split("\t")
-                m = _REGION_RE.match(fields[3]) if len(fields) >= 4 else None
-                if not m:
-                    continue
-                chrom, s1, e1 = m.group(1), int(m.group(2)), int(m.group(3))
-                out.write(f"{chrom}\t{s1 - 1}\t{e1}\n")  # 1-based closed -> 0-based half-open
-    else:
-        print("  seqcap_ez_v3: hg19 BED (col 1-3) -> liftover", file=sys.stderr)
+def _seqcap_builder(design, option):
+    def build(tmp, liftover, chain, seqcap_files=None, **kw):
+        path = (seqcap_files or {}).get(design)
+        if not path:
+            sys.exit(f"ERROR: {design} is needed but {option} was not given (see workflow/README.md).")
+        src = Path(path)
+        if not src.exists():
+            sys.exit(f"ERROR: {option} file not found: {src}")
+        print(f"  {design}: {src} (md5 {hashlib.md5(src.read_bytes()).hexdigest()})", file=sys.stderr)
+        hg19 = tmp / f"{design}.hg19.bed3"
         with _open_text(src) as r:
-            write_bed3(r, hg19)                    # strips the annotation column
+            write_bed3(target_track(r), hg19)
+        return _liftover(hg19, liftover, chain, tmp, design)
+    return build
 
-    lifted = _liftover(hg19, liftover, chain, tmp, "seqcap_ez_v3")
 
-    # The file is BAITS: each exon is tiled by short intervals with small gaps.
-    # Pad each lifted bait by `seqcap_bait_pad` bp per side and merge, to close the
-    # inter-bait gaps (and add a small flank) so it approximates the target regions
-    # the other designs use.  Inter-exon gaps (kb) stay separate.
-    if seqcap_bait_pad and seqcap_bait_pad > 0:
-        n_before = len(lifted)
-        lifted = _pad_and_merge(lifted, seqcap_bait_pad)
-        print(f"  seqcap_ez_v3: padded baits +/-{seqcap_bait_pad} bp and merged "
-              f"({n_before} -> {len(lifted)} intervals)", file=sys.stderr)
-    return lifted
+def build_nimblegen_21m(tmp, liftover, **kw):
+    zpath = tmp / "nimblegen_2.1m.zip"
+    download_checked(NIMBLEGEN_21M_URL, zpath, NIMBLEGEN_21M_MD5)
+    chain = tmp / "hg18ToHg38.over.chain.gz"
+    download_checked(HG18_CHAIN_URL, chain, HG18_CHAIN_MD5)
+    hg18 = tmp / "nimblegen_2.1m.hg18.bed3"
+    with zipfile.ZipFile(zpath) as z, z.open(NIMBLEGEN_21M_BED) as r:
+        write_bed3(target_track(io.TextIOWrapper(r)), hg18)
+    return _liftover(hg18, liftover, chain, tmp, "nimblegen_2.1m", build="hg18")
 
 
 BUILDERS = {
+    **{design: _openpbta_builder(design) for design in OPENPBTA_BEDS},
     "agilent_v2": build_agilent_v2,
     "vcrome": build_vcrome,
-    "seqcap_ez_v3": build_seqcap_ez_v3,
+    "seqcap_ez_v2": _seqcap_builder("seqcap_ez_v2", "--seqcap-v2-bed"),
+    "seqcap_ez_v3": _seqcap_builder("seqcap_ez_v3", "--seqcap-bed"),
+    "nimblegen_2.1m": build_nimblegen_21m,
 }
-
-# Panel for cases with no resolvable design (must match FALLBACK_DESIGN in
-# gdc_tcga_capture_kits.py).  Its BED is the intersection of the real designs.
-FALLBACK_DESIGN = "intersection"
+EXOME_DESIGNS = sorted(set(BUILDERS) - NOT_IN_INTERSECTION)
 
 
 def _merged_by_chrom(bed_lines):
@@ -220,22 +263,6 @@ def _merged_by_chrom(bed_lines):
                 out.append((s, e))
         merged[c] = out
     return merged
-
-
-def _pad_and_merge(bed_lines, pad):
-    """Extend each interval by `pad` bp per side, then merge overlaps.
-
-    Closes gaps up to 2*pad between neighbouring intervals (and extends the outer
-    edges by pad).  Returns sorted BED3 lines."""
-    padded = []
-    for ln in bed_lines:
-        if not ln.strip() or ln.startswith(("#", "track", "browser")):
-            continue
-        f = ln.split("\t")
-        c, s, e = f[0], int(f[1]), int(f[2])
-        padded.append(f"{c}\t{max(0, s - pad)}\t{e + pad}")
-    merged = _merged_by_chrom(padded)
-    return [f"{c}\t{s}\t{e}" for c in sorted(merged) for s, e in merged[c]]
 
 
 def intersect_designs(design_line_lists):
@@ -266,71 +293,60 @@ def intersect_designs(design_line_lists):
     return out
 
 
+def designs_needed(panels):
+    """The source designs needed to build `panels`."""
+    need = set()
+    for panel in panels:
+        design, clipped = panel_design(panel)
+        need |= set(EXOME_DESIGNS) if design == FALLBACK_DESIGN else {design}
+        if clipped:
+            need.add(BROAD_DESIGN)
+    return need
+
+
+def panel_lines(panel, built):
+    """A panel's BED lines from the built designs."""
+    design, clipped = panel_design(panel)
+    lines = (intersect_designs([built[d] for d in EXOME_DESIGNS])
+             if design == FALLBACK_DESIGN else built[design])
+    return intersect_designs([lines, built[BROAD_DESIGN]]) if clipped else lines
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("capture_kits_csv")
+    ap.add_argument("panels_csv", help="capture_panels_by_maf.TCGA.csv")
     ap.add_argument("output_dir")
-    ap.add_argument("--liftover", default=None, help="path to UCSC liftOver binary")
-    ap.add_argument("--chain", default=None, help="path to hg19ToHg38 chain file")
+    ap.add_argument("--liftover", required=True, help="path to UCSC liftOver binary")
+    ap.add_argument("--chain", required=True, help="path to hg19ToHg38 chain file")
     ap.add_argument("--seqcap-bed", default=None,
-                    help="local hg19 BED for the seqcap_ez_v3 design (Synapse syn63181687)")
-    ap.add_argument("--seqcap-bait-pad", type=int, default=50,
-                    help="pad seqcap baits by this many bp per side, then merge, to "
-                         "approximate target regions (default 50; 0 disables)")
+                    help="SeqCap_EZ_Exome_v3_hg19_UCSCBrowser.bed, for seqcap_ez_v3")
+    ap.add_argument("--seqcap-v2-bed", default=None,
+                    help="SeqCap_EZ_Exome_v2.bed, for seqcap_ez_v2")
     args = ap.parse_args()
 
     import pandas as pd
 
-    df = pd.read_csv(args.capture_kits_csv)
+    df = pd.read_csv(args.panels_csv, dtype={"panel": str}, keep_default_na=False)
+    df = df[~df["excluded"].astype(str).str.lower().isin({"true", "1"})]
+    panels = sorted(set(df["panel"]) - {""})
+    unknown = sorted(d for d in designs_needed(panels) if d not in BUILDERS)
+    if unknown:
+        sys.exit(f"ERROR: panels need design(s) with no builder: {unknown}")
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-
-    # kit_safe_name is already the design id (agilent_v2 / vcrome / seqcap_ez_v3,
-    # or 'intersection' for the fallback).
-    designs = set(df["kit_safe_name"].dropna().unique())
-    known = sorted(designs & set(BUILDERS))
-    want_fallback = FALLBACK_DESIGN in designs
-    unknown = sorted(designs - set(BUILDERS) - {FALLBACK_DESIGN})
-
-    liftover = Path(args.liftover) if args.liftover else None
-    chain = Path(args.chain) if args.chain else None
-    if (set(known) & NEEDS_LIFTOVER) and (liftover is None or chain is None):
-        sys.exit("ERROR: hg19 design(s) present but --liftover/--chain not given.\n"
-                 "  Re-run with --liftover <base_dir>/tools/liftOver "
-                 "--chain <base_dir>/tools/hg19ToHg38.over.chain.gz")
+    seqcap_files = {"seqcap_ez_v3": args.seqcap_bed, "seqcap_ez_v2": args.seqcap_v2_bed}
+    liftover, chain = Path(args.liftover), Path(args.chain)
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        built = {}
-        for design in known:
-            lines = BUILDERS[design](tmp, liftover=liftover, chain=chain,
-                                     seqcap_bed=args.seqcap_bed,
-                                     seqcap_bait_pad=args.seqcap_bait_pad)
-            built[design] = lines
-            dest = out_dir / f"{design}.bed"
-            n = write_bed3(lines, dest)
-            n_cases = int((df["kit_safe_name"] == design).sum())
-            print(f"  wrote {dest}  ({n} intervals, {n_cases} cases)", file=sys.stderr)
-
-        if want_fallback:
-            if not built:
-                sys.exit(f"ERROR: '{FALLBACK_DESIGN}' fallback requested but no real "
-                         "designs were built to intersect.")
-            print(f"  computing {FALLBACK_DESIGN} = intersection of "
-                  f"{sorted(built)}", file=sys.stderr)
-            inter = intersect_designs(list(built.values()))
-            dest = out_dir / f"{FALLBACK_DESIGN}.bed"
-            n = write_bed3(inter, dest)
-            n_cases = int((df["kit_safe_name"] == FALLBACK_DESIGN).sum())
-            print(f"  wrote {dest}  ({n} intervals, {n_cases} cases)", file=sys.stderr)
-
-    n_written = len(known) + (1 if want_fallback else 0)
-    print(f"\nDesigns written: {n_written}  ({known}"
-          f"{' + ' + FALLBACK_DESIGN if want_fallback else ''})", file=sys.stderr)
-    if unknown:
-        print(f"\nWARNING: CSV has design id(s) with no builder: {unknown}\n"
-              "  (expected only agilent_v2 / vcrome / seqcap_ez_v3 / "
-              f"{FALLBACK_DESIGN} — check the CSV)", file=sys.stderr)
+        built = {d: BUILDERS[d](tmp, liftover=liftover, chain=chain, seqcap_files=seqcap_files)
+                 for d in sorted(designs_needed(panels))}
+        for panel in panels:
+            dest = out_dir / f"{panel}.bed"
+            n = write_bed3(panel_lines(panel, built), dest)
+            n_mafs = int((df["panel"] == panel).sum())
+            print(f"  wrote {dest}  ({n} intervals, {n_mafs} MAFs)", file=sys.stderr)
+    print(f"\nPanels written: {len(panels)}  {panels}", file=sys.stderr)
 
 
 if __name__ == "__main__":

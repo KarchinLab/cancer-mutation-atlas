@@ -172,7 +172,8 @@ def _all_targets():
     # TSVs, etc.) is produced transitively by these, so listing them here only
     # adds noise to the rule graph.  The panel-blacklist analysis is an
     # AACR_genie artifact-filter output, so it is only requested when GENIE is
-    # among the selected studies.
+    # among the selected studies; likewise TCGA's capture-design audit table,
+    # which nothing downstream reads.
     targets = [
         f"{OUT}/qc_report.html",       # report_main
         f"{OUT}/exploration.html",     # exploration notebook
@@ -180,6 +181,8 @@ def _all_targets():
     ]
     if "AACR_genie" in STUDIES:
         targets.append(f"{OUT}/AACR_genie/panel_blacklist_analysis.html")
+    if "TCGA" in STUDIES:
+        targets.append(f"{METADATA_DIR}/capture_kits_table.TCGA.tsv")
     return targets
 
 

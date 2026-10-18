@@ -33,7 +33,8 @@ The workflow proceeds in the following stages:
    hg19 coordinates to hg38 where the source isn't already hg38-native,
    validates reference alleles against hg38.fa, and writes the three
    normalised files every study must produce: `mutations.tsv`,
-   `samples.tsv`, and `coverage.bed`. The studies currently onboarded --
+   `samples.tsv`, and `coverage.bed` (TCGA's coverage for Broad's Agilent
+   exome designs uses the target BEDs redistributed by OpenPBTA [^2]). The studies currently onboarded --
    `cancer_mutation_atlas.studies.ALL_STUDIES` is the live list -- span GDC
    MAFs, GDC VCFs, a Synapse MAF release, and staged cBioPortal exports; see
    [workflow/README.md's Study Data Documentation](workflow/README.md#study-data-documentation)
@@ -248,3 +249,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for setup instructions, coding convention
 ## Citations
 
 [^1]: Kundra et al 2021 [OncoTree: A Cancer Classification System for Precision Oncology](https://ascopubs.org/doi/10.1200/CCI.20.00108) JCO Clin Cancer Inform.
+[^2]: Shapiro et al 2023 [OpenPBTA: The Open Pediatric Brain Tumor Atlas](https://doi.org/10.1016/j.xgen.2023.100340) Cell Genomics.

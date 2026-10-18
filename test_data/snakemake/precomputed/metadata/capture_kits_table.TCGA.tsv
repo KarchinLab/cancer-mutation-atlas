@@ -1,0 +1,4 @@
+design	design_source	target_bed	kit_name	cases
+agilent_v2	kit_name	(none)	SureSelect Human All Exon 38 Mb v2	1
+intersection	fallback	(none)	(none)	1
+vcrome	kit_name	(none)	VCRome	1

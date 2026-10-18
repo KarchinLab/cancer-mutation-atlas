@@ -226,7 +226,8 @@ Contents:
 | `metadata/metadata.TCGA.txt` | Live GDC API call + cBioPortal/oncotree_mapping OncoTree resolution (`tcga_metadata`) |
 | `metadata/dropped.TCGA.csv` | Companion output of the same TCGA metadata rule |
 | `metadata/capture_kits.TCGA.csv` | GDC BAM read-group query for per-case capture kit -> design (`tcga_capture_kits`) |
-| `TCGA/capture_kits/*.bed` | GitHub Agilent V2 / VCRome downloads + hg19->hg38 liftover + intersection (`tcga_capture_kit_beds`); one BED3 per design (`agilent_v2`, `vcrome`, `intersection`). `tcga_coverage` and `tcga_samples` then run for real against these. Includes a `.snakemake_timestamp` marker so the copied `directory()` output reads as complete. |
+| `metadata/capture_panels_by_maf.TCGA.csv` | Per-MAF coverage panel (`tcga_capture_panels`); bypasses the MC3 sample list. The synthetic samples are not in MC3, so each panel is its design |
+| `TCGA/capture_kits/*.bed` | public design BED downloads + hg19->hg38 liftover (`tcga_capture_kit_beds`); one BED3 per design (`agilent_v2`, `vcrome`, `intersection`). `tcga_coverage` and `tcga_samples` then run for real against these. Includes a `.snakemake_timestamp` marker so the copied `directory()` output reads as complete. |
 | `resources/cancer_hotspots.tsv` | Precomputed hotspot-matching allele set; header only (no rows), so the germline filter rescues nothing. This fixture does not exercise v3 workbook/transcript matching. |
 | `resources/cancer_hotspots.outcomes.tsv` | Header-only actual-outcome fixture; there are no matching variants to classify. |
 | `resources/cancer_hotspots.audit.json` | Synthetic unresolved hotspot entry for the report; intentionally has no matching alleles. |

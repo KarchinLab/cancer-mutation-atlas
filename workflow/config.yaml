@@ -22,22 +22,14 @@ reference_fasta_hg19: "tools/hg19.fa"
 # OpenCravat binary.  Relative to base_dir (or an absolute path).
 oc_bin: "OC/oc/bin/oc"
 
-# SeqCap EZ Exome V3+UTR capture BED, for the TCGA seqcap_ez_v3 design.  This is
-# the hg19 bait design (its column 4 holds the original hg19 region; column 1 has
-# T2T-CHM13 contigs).  Manual download (Synapse syn63181687 — auth-gated; see
-# workflow/README.md), placed under tools/.  Relative to base_dir.  Leave unset
-# (null) if no TCGA case maps to seqcap_ez_v3; those samples are then dropped.
-tcga_seqcap_bed: "tools/sorted-SeqCap_EZ_ExomeV3_Plus_UTR_hg38_liftover_capture_annotated.bed"
-
-# SeqCap is a BAIT design (each exon tiled by short intervals with small gaps).
-# After lifting to hg38, pad each bait by this many bp per side and merge, to
-# approximate the target regions the other designs use.  Affects the seqcap_ez_v3
-# coverage denominator; 0 disables (raw baits).  This is a SEPARATE, narrower
-# correction than coverage_pad_bp below (bait -> target approximation for one
-# design, vs. every panel's general target -> callable-region padding) and is
-# applied first, upstream in tcga_capture_kit_beds; coverage_pad_bp then
-# applies on top of it like every other TCGA design.
-tcga_seqcap_bait_pad: 50
+# Roche SeqCap EZ Exome v3 and v2.0 design files, for TCGA MAFs not in MC3 on the
+# seqcap_ez_v3 / seqcap_ez_v2 designs.  hg19, each with a "target_region" track
+# (the primary targets; used) and a "tiled_region" bait/capture track (ignored).
+# Obtained privately (Roche's links are dead; not auto-downloadable); placed under
+# tools/.  Relative to base_dir.  Required when a MAF needs them.
+# md5 a13eaaab4896b931e7127799848f6206 (v3), a336a6622b506a7c6367ab3980c0c206 (v2).
+tcga_seqcap_bed: "tools/SeqCap_EZ_Exome_v3_hg19_UCSCBrowser.bed"
+tcga_seqcap_v2_bed: "tools/SeqCap_EZ_Exome_v2.bed"
 
 # All panel-based coverage designs (AACR_genie per-panel exons, TCGA per-design
 # targets, FM's reconstructed intersection) are built from exon/target-only

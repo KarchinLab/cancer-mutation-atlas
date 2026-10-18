@@ -30,7 +30,8 @@ SPEC = StudySpec(
             "(primary > new-primary > recurrent > metastatic) existed to stop a "
             "sample's count becoming the union of biologically distinct tumours, "
             "which counting patients rather than samples now handles.  Coverage is "
-            "per capture design, with an intersection fallback."
+            "per MAF: Broad agilent_1.1 for MC3 samples, whose open calls GDC masked "
+            "to it, else the MAF's own capture design."
         ),
     ),
 )
