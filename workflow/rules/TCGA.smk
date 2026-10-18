@@ -9,12 +9,12 @@
 # TCGA coverage BEDs are built by the tcga_capture_kit_beds rule into the
 # prepared/ output tree (one <panel>.bed per coverage panel).
 TCGA_KIT_DIR   = f"{OUT}/TCGA/capture_kits"
-# Roche SeqCap EZ Exome v3 and v2.0 design files (obtained privately; manual).
-_TCGA_SEQCAP = config.get("tcga_seqcap_bed")
-TCGA_SEQCAP_BED = f"{BASE}/{_TCGA_SEQCAP}" if _TCGA_SEQCAP else None
-_TCGA_SEQCAP_V2 = config.get("tcga_seqcap_v2_bed")
-TCGA_SEQCAP_V2_BED = f"{BASE}/{_TCGA_SEQCAP_V2}" if _TCGA_SEQCAP_V2 else None
 TCGA_PANELS = f"{METADATA_DIR}/capture_panels_by_maf.TCGA.csv"
+# Capture-design source files for tcga_capture_kit_beds: the downloadable ones,
+# pre-fetched (scripts/fetch_tcga_capture_sources.py), and the manual Roche SeqCap
+# EZ files.  hg18ToHg38 chain for NimbleGen 2.1M (tools/, like the hg19 chain).
+TCGA_CAPTURE_SOURCE_DIR = f"{BASE}/{config.get('tcga_capture_source_dir', 'data/TCGA_capture_kits')}"
+LIFTOVER_CHAIN_HG18 = f"{BASE}/{config.get('liftover_chain_hg18', 'tools/hg18ToHg38.over.chain.gz')}"
 
 # --- Metadata: query GDC API, annotate oncotree codes ---------------------
 
@@ -271,40 +271,38 @@ rule tcga_samples:
 
 # --- Coverage: per-design BED4, clipped to Broad agilent_1.1 ---------------
 
-def _tcga_seqcap_inputs(wildcards):
-    """The SeqCap EZ v3/v2 design files, when configured (manual; see README)."""
-    return {k: ancient(v) for k, v in (("seqcap", TCGA_SEQCAP_BED), ("seqcap_v2", TCGA_SEQCAP_V2_BED)) if v}
-
-
 rule tcga_capture_kit_beds:
     """Build one hg38 BED per coverage panel into prepared/TCGA/capture_kits/.
 
     For each panel in capture_panels_by_maf.TCGA.csv: a capture design's BED
     (Broad's from OpenPBTA, SureSelect V2 from figshare, VCRome from GitHub,
-    NimbleGen 2.1M from the Internet Archive, all md5-checked; SeqCap EZ v2/v3
-    from the manual tcga_seqcap_v2_bed / tcga_seqcap_bed files), the
+    NimbleGen 2.1M from the Internet Archive; SeqCap EZ v2/v3 from manual Roche
+    files; all md5-checked), the
     'intersection' fallback (the overlap of every exome design), or a design
     intersected with agilent_1.1.  Lifted to hg38.  See
     prepare_tcga_capture_kits.py.
 
-    Needs outbound HTTPS at run time (s3.amazonaws.com, ndownloader.figshare.com,
-    raw.githubusercontent.com, web.archive.org, hgdownload.soe.ucsc.edu)."""
+    Each source is read from TCGA_CAPTURE_SOURCE_DIR (config
+    tcga_capture_source_dir) when present, else downloaded over HTTPS
+    (s3.amazonaws.com, ndownloader.figshare.com, raw.githubusercontent.com,
+    web.archive.org); the two SeqCap EZ files must be there.  The hg18 chain is
+    LIFTOVER_CHAIN_HG18 (tools/), downloaded from UCSC if absent.  All
+    md5-checked.  On a host without internet access, fill the source directory
+    with scripts/fetch_tcga_capture_sources.py and run workflow/bootstrap_tools.sh."""
     group: "tcga"
     input:
-        unpack(_tcga_seqcap_inputs),
         panels=TCGA_PANELS,
         liftover=ancient(LIFTOVER_BIN),
         chain=ancient(LIFTOVER_CHAIN),
     output:
         directory(TCGA_KIT_DIR),
     params:
-        seqcap_args=lambda wildcards, input: " ".join(
-            f"--{opt} {input[key]}" for key, opt in (("seqcap", "seqcap-bed"), ("seqcap_v2", "seqcap-v2-bed"))
-            if key in input.keys()
-        ),
+        source_dir=TCGA_CAPTURE_SOURCE_DIR,
+        chain_hg18=LIFTOVER_CHAIN_HG18,
     shell:
         "python {SCRIPTS}/prepare_tcga_capture_kits.py {input.panels} {output}"
-        " --liftover {input.liftover} --chain {input.chain} {params.seqcap_args}"
+        " --liftover {input.liftover} --chain {input.chain}"
+        " --chain-hg18 {params.chain_hg18} --source-dir {params.source_dir}"
 
 
 rule tcga_coverage:

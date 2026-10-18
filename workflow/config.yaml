@@ -13,6 +13,9 @@ base_dir: "../../.."
 # Relative to base_dir.
 liftover_bin: "tools/liftOver"
 liftover_chain: "tools/hg19ToHg38.over.chain.gz"
+# hg18 -> hg38 chain, used only for TCGA's NimbleGen 2.1M design (downloaded by the
+# rule if absent; workflow/bootstrap_tools.sh installs it).
+liftover_chain_hg18: "tools/hg18ToHg38.over.chain.gz"
 reference_fasta: "tools/hg38.fa"
 # hg19 FASTA (UCSC, chr-prefixed, samtools-faidx indexed).  Used only by
 # genie_panel_bad_data_stats to check GENIE ref alleles on their native build,
@@ -22,14 +25,16 @@ reference_fasta_hg19: "tools/hg19.fa"
 # OpenCravat binary.  Relative to base_dir (or an absolute path).
 oc_bin: "OC/oc/bin/oc"
 
-# Roche SeqCap EZ Exome v3 and v2.0 design files, for TCGA MAFs not in MC3 on the
-# seqcap_ez_v3 / seqcap_ez_v2 designs.  hg19, each with a "target_region" track
-# (the primary targets; used) and a "tiled_region" bait/capture track (ignored).
-# Obtained privately (Roche's links are dead; not auto-downloadable); placed under
-# tools/.  Relative to base_dir.  Required when a MAF needs them.
-# md5 a13eaaab4896b931e7127799848f6206 (v3), a336a6622b506a7c6367ab3980c0c206 (v2).
-tcga_seqcap_bed: "tools/SeqCap_EZ_Exome_v3_hg19_UCSCBrowser.bed"
-tcga_seqcap_v2_bed: "tools/SeqCap_EZ_Exome_v2.bed"
+# TCGA capture-design source files for tcga_capture_kit_beds, md5-checked:
+#  - pre-fetched copies of the downloadable ones (OpenPBTA's Broad BEDs, figshare
+#    SureSelect V2, VCRome, NimbleGen 2.1M zip), used instead of downloading when
+#    present -- fill with scripts/fetch_tcga_capture_sources.py on a networked host;
+#  - Roche's SeqCap EZ design files, which must be here:
+#    SeqCap_EZ_Exome_v3_hg19_UCSCBrowser.bed (md5 a13eaaab4896b931e7127799848f6206)
+#    and SeqCap_EZ_Exome_v2.bed (md5 a336a6622b506a7c6367ab3980c0c206), obtained
+#    privately (Roche's links are dead).
+# Relative to base_dir.
+tcga_capture_source_dir: "data/TCGA_capture_kits"
 
 # All panel-based coverage designs (AACR_genie per-panel exons, TCGA per-design
 # targets, FM's reconstructed intersection) are built from exon/target-only

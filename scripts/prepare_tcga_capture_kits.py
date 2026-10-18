@@ -25,14 +25,15 @@ that appear there:
 
   * seqcap_ez_v2, seqcap_ez_v3 — Roche SeqCap EZ Exome v2.0 / v3 design files
         (SeqCap_EZ_Exome_v2.bed, SeqCap_EZ_Exome_v3_hg19_UCSCBrowser.bed), hg19,
-        obtained privately (Roche's links are dead), so NOT auto-downloaded: pass
-        --seqcap-v2-bed / --seqcap-bed.  Only each file's 'target_region' track is
-        used (the primary targets), not the 'tiled_region' bait/capture track.
+        obtained privately (Roche's links are dead), so NOT downloadable: place
+        them in --source-dir (md5-checked).  Only each file's 'target_region'
+        track is used (the primary targets), not the 'tiled_region' bait track.
 
   * nimblegen_2.1m — NimbleGen Sequence Capture 2.1M Human Exome Array (2008),
         NimbleGen's annotation zip from the Internet Archive (nimblegen.com is
         gone), md5-checked; its 2.1M_Human_Exome.bed 'target_region' track is hg18
-        and is lifted with UCSC's hg18ToHg38 chain (downloaded, md5-checked).
+        and is lifted with UCSC's hg18ToHg38 chain (--chain-hg18, config
+        liftover_chain_hg18; downloaded if absent; md5-checked).
 
   * intersection — the fallback for cases with no single resolvable design:
         the regions every exome design above covers (all but tcga_6k_genes).
@@ -42,12 +43,18 @@ that appear there:
 All builds are lifted to hg38 with UCSC liftOver; BEDs are unpadded (tcga_coverage
 pads them).
 
+Source files are looked for first in --source-dir (config
+tcga_capture_source_dir, default <base_dir>/data/TCGA_capture_kits), under the file
+names in SOURCES, and downloaded only when absent (the two SeqCap files must be
+there); either way the md5 is checked.  On a host without internet access, fill
+that directory beforehand with scripts/fetch_tcga_capture_sources.py.
+
 Output: <output_dir>/<panel>.bed for each panel present.
 
 Usage:
     uv run scripts/prepare_tcga_capture_kits.py \\
         <capture_panels_by_maf.TCGA.csv> <output_dir> --liftover PATH --chain PATH \\
-        [--seqcap-bed PATH] [--seqcap-v2-bed PATH]
+        [--chain-hg18 PATH] [--source-dir DIR]
 
 --liftover / --chain (hg19ToHg38) default to workflow/config.yaml's
 <base_dir>/tools/liftOver and <base_dir>/tools/hg19ToHg38.over.chain.gz.
@@ -103,6 +110,19 @@ NIMBLEGEN_21M_BED = "2.1M_Human_Exome_Annotation/2.1M_Human_Exome.bed"
 HG18_CHAIN_URL = "https://hgdownload.soe.ucsc.edu/goldenPath/hg18/liftOver/hg18ToHg38.over.chain.gz"
 HG18_CHAIN_MD5 = "cb4ba08996a10b0ded40fae00987d1c8"
 
+# Every downloaded source: local file name -> (URL, md5).
+SOURCES = {
+    **{name: (OPENPBTA_URL + name, md5) for name, md5 in OPENPBTA_BEDS.values()},
+    "SureSelect_All_Exon_V2.bed.gz": (AGILENT_V2_URL, AGILENT_V2_MD5),
+    "VCRome_2_1_hg19_primary_targets.bed.gz": (VCROME_HG19_URL, VCROME_MD5),
+    "2.1M_Human_Exome_Annotation.zip": (NIMBLEGEN_21M_URL, NIMBLEGEN_21M_MD5),
+    # Roche SeqCap EZ design files: obtained privately, no URL.
+    "SeqCap_EZ_Exome_v3_hg19_UCSCBrowser.bed": (None, "a13eaaab4896b931e7127799848f6206"),
+    "SeqCap_EZ_Exome_v2.bed": (None, "a336a6622b506a7c6367ab3980c0c206"),
+}
+# Where fetch() looks for pre-fetched sources (set from --source-dir).
+SOURCE_DIR: Path | None = None
+
 # Gene panels, not exomes: left out of the intersection fallback, which would
 # otherwise shrink to the panel's genes.
 NOT_IN_INTERSECTION = {"tcga_6k_genes"}
@@ -114,11 +134,30 @@ def download(url: str, dest: Path) -> None:
         shutil.copyfileobj(r, f)
 
 
-def download_checked(url: str, dest: Path, md5: str) -> None:
-    download(url, dest)
-    got = hashlib.md5(dest.read_bytes()).hexdigest()
+def fetch(name: str, tmp: Path) -> Path:
+    """A SOURCES file: SOURCE_DIR/<name> if present, else downloaded into tmp;
+    md5-checked either way."""
+    url, md5 = SOURCES[name]
+    local = SOURCE_DIR / name if SOURCE_DIR else None
+    if local is not None and local.exists():
+        path = local
+        print(f"  using {path}", file=sys.stderr)
+    elif url is None:
+        sys.exit(f"ERROR: {name} is needed but not found at {local or '--source-dir/' + name}.\n"
+                 "  It is a Roche SeqCap EZ design file, not downloadable (see workflow/README.md).")
+    else:
+        path = tmp / name
+        try:
+            download(url, path)
+        except OSError as exc:
+            where = f"{local}" if local else f"--source-dir/{name}"
+            sys.exit(f"ERROR: cannot download {url} ({exc}).\n"
+                     f"  Without internet access, place the file at {where}\n"
+                     f"  (scripts/fetch_tcga_capture_sources.py fetches them all).")
+    got = hashlib.md5(path.read_bytes()).hexdigest()
     if got != md5:
-        sys.exit(f"ERROR: md5 mismatch for {url}: got {got}, expected {md5}")
+        sys.exit(f"ERROR: md5 mismatch for {path}: got {got}, expected {md5}")
+    return path
 
 
 def write_bed3(src_lines, dest: Path, add_chr: bool = False) -> int:
@@ -177,9 +216,7 @@ def _liftover(bed3: Path, liftover: Path, chain: Path, tmp: Path, label: str, bu
 
 def _openpbta_builder(design):
     def build(tmp, liftover, chain, **kw):
-        name, md5 = OPENPBTA_BEDS[design]
-        src = tmp / name
-        download_checked(OPENPBTA_URL + name, src, md5)
+        src = fetch(OPENPBTA_BEDS[design][0], tmp)
         hg19 = tmp / f"{design}.hg19.bed3"
         with open(src) as r:
             write_bed3(r, hg19)                # drops the stray bare 'chr' line
@@ -188,8 +225,7 @@ def _openpbta_builder(design):
 
 
 def build_agilent_v2(tmp, liftover, chain, **kw):
-    gz = tmp / "SureSelect_All_Exon_V2.bed.gz"
-    download_checked(AGILENT_V2_URL, gz, AGILENT_V2_MD5)
+    gz = fetch("SureSelect_All_Exon_V2.bed.gz", tmp)
     hg19 = tmp / "agilent_v2.hg19.bed3"
     with gzip.open(gz, "rt") as r:
         write_bed3(r, hg19, add_chr=True)      # GRCh37 contig names have no 'chr'
@@ -197,23 +233,16 @@ def build_agilent_v2(tmp, liftover, chain, **kw):
 
 
 def build_vcrome(tmp, liftover, chain, **kw):
-    gz = tmp / "vcrome.hg19.bed.gz"
-    download_checked(VCROME_HG19_URL, gz, VCROME_MD5)
+    gz = fetch("VCRome_2_1_hg19_primary_targets.bed.gz", tmp)
     hg19 = tmp / "vcrome.hg19.bed3"
     with gzip.open(gz, "rt") as r:
         write_bed3(r, hg19)
     return _liftover(hg19, liftover, chain, tmp, "vcrome")
 
 
-def _seqcap_builder(design, option):
-    def build(tmp, liftover, chain, seqcap_files=None, **kw):
-        path = (seqcap_files or {}).get(design)
-        if not path:
-            sys.exit(f"ERROR: {design} is needed but {option} was not given (see workflow/README.md).")
-        src = Path(path)
-        if not src.exists():
-            sys.exit(f"ERROR: {option} file not found: {src}")
-        print(f"  {design}: {src} (md5 {hashlib.md5(src.read_bytes()).hexdigest()})", file=sys.stderr)
+def _seqcap_builder(design, name):
+    def build(tmp, liftover, chain, **kw):
+        src = fetch(name, tmp)
         hg19 = tmp / f"{design}.hg19.bed3"
         with _open_text(src) as r:
             write_bed3(target_track(r), hg19)
@@ -221,11 +250,26 @@ def _seqcap_builder(design, option):
     return build
 
 
-def build_nimblegen_21m(tmp, liftover, **kw):
-    zpath = tmp / "nimblegen_2.1m.zip"
-    download_checked(NIMBLEGEN_21M_URL, zpath, NIMBLEGEN_21M_MD5)
-    chain = tmp / "hg18ToHg38.over.chain.gz"
-    download_checked(HG18_CHAIN_URL, chain, HG18_CHAIN_MD5)
+def hg18_chain(path: Path | None, tmp: Path) -> Path:
+    """UCSC's hg18ToHg38 chain: `path` if it exists, else downloaded; md5-checked."""
+    if path is None or not path.exists():
+        dest = tmp / "hg18ToHg38.over.chain.gz"
+        try:
+            download(HG18_CHAIN_URL, dest)
+        except OSError as exc:
+            sys.exit(f"ERROR: cannot download {HG18_CHAIN_URL} ({exc}).\n"
+                     f"  Without internet access, place it at {path or '--chain-hg18'} "
+                     "(workflow/bootstrap_tools.sh installs it).")
+        path = dest
+    got = hashlib.md5(path.read_bytes()).hexdigest()
+    if got != HG18_CHAIN_MD5:
+        sys.exit(f"ERROR: md5 mismatch for {path}: got {got}, expected {HG18_CHAIN_MD5}")
+    return path
+
+
+def build_nimblegen_21m(tmp, liftover, chain_hg18=None, **kw):
+    zpath = fetch("2.1M_Human_Exome_Annotation.zip", tmp)
+    chain = hg18_chain(chain_hg18, tmp)
     hg18 = tmp / "nimblegen_2.1m.hg18.bed3"
     with zipfile.ZipFile(zpath) as z, z.open(NIMBLEGEN_21M_BED) as r:
         write_bed3(target_track(io.TextIOWrapper(r)), hg18)
@@ -236,8 +280,8 @@ BUILDERS = {
     **{design: _openpbta_builder(design) for design in OPENPBTA_BEDS},
     "agilent_v2": build_agilent_v2,
     "vcrome": build_vcrome,
-    "seqcap_ez_v2": _seqcap_builder("seqcap_ez_v2", "--seqcap-v2-bed"),
-    "seqcap_ez_v3": _seqcap_builder("seqcap_ez_v3", "--seqcap-bed"),
+    "seqcap_ez_v2": _seqcap_builder("seqcap_ez_v2", "SeqCap_EZ_Exome_v2.bed"),
+    "seqcap_ez_v3": _seqcap_builder("seqcap_ez_v3", "SeqCap_EZ_Exome_v3_hg19_UCSCBrowser.bed"),
     "nimblegen_2.1m": build_nimblegen_21m,
 }
 EXOME_DESIGNS = sorted(set(BUILDERS) - NOT_IN_INTERSECTION)
@@ -318,11 +362,13 @@ def main() -> None:
     ap.add_argument("output_dir")
     ap.add_argument("--liftover", required=True, help="path to UCSC liftOver binary")
     ap.add_argument("--chain", required=True, help="path to hg19ToHg38 chain file")
-    ap.add_argument("--seqcap-bed", default=None,
-                    help="SeqCap_EZ_Exome_v3_hg19_UCSCBrowser.bed, for seqcap_ez_v3")
-    ap.add_argument("--seqcap-v2-bed", default=None,
-                    help="SeqCap_EZ_Exome_v2.bed, for seqcap_ez_v2")
+    ap.add_argument("--chain-hg18", default=None,
+                    help="path to hg18ToHg38 chain file (downloaded if absent)")
+    ap.add_argument("--source-dir", default=None,
+                    help="directory of pre-fetched SOURCES files (used instead of downloading)")
     args = ap.parse_args()
+    global SOURCE_DIR
+    SOURCE_DIR = Path(args.source_dir) if args.source_dir else None
 
     import pandas as pd
 
@@ -334,12 +380,12 @@ def main() -> None:
         sys.exit(f"ERROR: panels need design(s) with no builder: {unknown}")
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    seqcap_files = {"seqcap_ez_v3": args.seqcap_bed, "seqcap_ez_v2": args.seqcap_v2_bed}
     liftover, chain = Path(args.liftover), Path(args.chain)
+    chain_hg18 = Path(args.chain_hg18) if args.chain_hg18 else None
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        built = {d: BUILDERS[d](tmp, liftover=liftover, chain=chain, seqcap_files=seqcap_files)
+        built = {d: BUILDERS[d](tmp, liftover=liftover, chain=chain, chain_hg18=chain_hg18)
                  for d in sorted(designs_needed(panels))}
         for panel in panels:
             dest = out_dir / f"{panel}.bed"
