@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -58,12 +59,16 @@ def prepare_maf(
     drop_counts: str | Path,
     min_tumor_ad: int,
     samples: str | Path | None = None,
+    exclude_files: Collection[str] | None = None,
 ) -> None:
     """Read selected MAFs, filter, deduplicate and write TSV plus drop counts.
 
     FM charges flagged shallow rows to source QC first and keeps the first
     duplicate from its single-file source. Merge-all studies choose the best
     supported duplicate using the same ranking as patient collation.
+    ``exclude_files`` names MAF file_ids never to open (TCGA: MAFs called from a
+    BAM on a capture design with no BED, or not on their case's largest coverage
+    panel); their count is recorded when given.
     """
     policy = spec.study.policy
     policy.validate(spec.study.name)
@@ -83,6 +88,11 @@ def prepare_maf(
     # TCGA does so after selecting the samples with usable capture designs.
     if spec.unique_files and samples is None:
         meta = meta.drop_duplicates(subset="file_id")
+    n_excluded = 0
+    if exclude_files is not None:
+        drop = meta["file_id"].isin(list(exclude_files))
+        n_excluded = int(meta.loc[drop, "file_id"].nunique())
+        meta = cast(pd.DataFrame, meta[~drop]).copy()
     meta["cma_sample"], _ = gdc_sample_ids(meta)
     if samples is not None:
         kept = list(pd.read_csv(samples, sep="\t")["sample"])
@@ -90,6 +100,8 @@ def prepare_maf(
         if spec.unique_files:
             meta = meta.drop_duplicates(subset="file_id")
     counts = {}
+    if exclude_files is not None:
+        counts["files_excluded"] = n_excluded
     if spec.file_counts == "replicates":
         counts.update(
             files_read=len(meta), extra_aliquot_mafs_merged=len(meta) - meta["cma_sample"].nunique()

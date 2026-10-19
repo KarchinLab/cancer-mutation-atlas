@@ -31,7 +31,9 @@ def run_rule(study, root, rule_path=None, threshold=5):
             "STUDY_REGISTRY": STUDY_REGISTRY,
             f"{study.upper()}_DATA_DIR": str(root),
             "input": SimpleNamespace(
-                metadata=str(root / "meta.csv"), samples=str(root / "samples.tsv")
+                metadata=str(root / "meta.csv"),
+                samples=str(root / "samples.tsv"),
+                maf_selection=str(root / "maf_selection.tsv"),
             ),
             "output": output,
             "params": SimpleNamespace(min_tumor_ad=threshold),
@@ -78,6 +80,9 @@ def make_inputs(root):
     pd.DataFrame(records).to_csv(root / "meta.csv", index=False)
     pd.DataFrame({"sample": ["sample", "other"]}).to_csv(
         root / "samples.tsv", sep="\t", index=False
+    )
+    pd.DataFrame({"file_id": [r["file_id"] for r in records], "selected": True}).to_csv(
+        root / "maf_selection.tsv", sep="\t", index=False
     )
 
 
@@ -127,6 +132,19 @@ def test_tcga_does_not_open_excluded_samples(tmp_path):
     assert drops["files_read"] == 1
     assert drops["variants_total_raw"] == 1
     assert drops["files_error"] == drops["files_missing"] == 0
+
+
+def test_tcga_does_not_open_unselected_mafs(tmp_path):
+    """A MAF tcga_samples did not select (excluded design, or not on its case's
+    largest panel) is never opened, even though another MAF keeps its sample."""
+    make_inputs(tmp_path)
+    selection = pd.read_csv(tmp_path / "maf_selection.tsv", sep="\t")
+    selection["selected"] = selection["file_id"] != "b"
+    selection.to_csv(tmp_path / "maf_selection.tsv", sep="\t", index=False)
+    _, drops = run_rule("TCGA", tmp_path)
+    assert drops["files_excluded"] == 1
+    assert drops["files_read"] == 5
+    assert drops["variants_total_raw"] == 8
 
 
 @pytest.mark.parametrize("study", STUDIES)

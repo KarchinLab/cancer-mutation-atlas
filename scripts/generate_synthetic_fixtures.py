@@ -76,7 +76,7 @@ masked MAFs):
     TCGA-CC-0003 (LUAD, intersection): single Primary Tumor MAF (chr3 CTNNB1).
     Precomputed (bypass network, mirroring REBC): metadata.TCGA.txt + dropped
         (GDC API + oncotree), capture_kits.TCGA.csv (GDC BAM query), and the
-        per-design capture_kits/<design>.bed (GitHub/Synapse + liftover).
+        per-design capture_kits/<design>.bed (OpenPBTA download + liftover).
         tcga_coverage / tcga_samples / tcga_mutations run for real.
     Net: 4 covered variants from TCGA in the atlas, over 3 patient units (both
     of TCGA-AA-0001's samples contribute, provided its design covers both loci).
@@ -204,7 +204,7 @@ _REBC_UUID2 = "b2c3d4e5-f6a7-8901-bcde-f12345678901"
 #
 #   2. Capture-kit -> coverage-design assignment.  Normally tcga_capture_kits
 #      queries GDC BAM read-group metadata and tcga_capture_kit_beds downloads
-#      public Agilent V2 / VCRome BEDs from GitHub (+ lifts them) at run time.
+#      Broad's target BEDs from OpenPBTA (+ lifts them) at run time.
 #      Both are bypassed here exactly as REBC bypasses its live UCSC coverage
 #      call: capture_kits.TCGA.csv and the assembled per-design BEDs under
 #      prepared/TCGA/capture_kits/ are precomputed and committed, so tcga_coverage
@@ -297,15 +297,16 @@ _TCGA_FILES: list[_TcgaFile] = [
 # Capture-kit -> design assignment (precomputed capture_kits.TCGA.csv).  Bypasses
 # the live GDC BAM read-group query in tcga_capture_kits.  kit_name is cosmetic
 # here (the design is already resolved); kept comma-free for the plain CSV.
-# (submitter_id, kit_name, kit_safe_name)
+# (submitter_id, kit_name, kit_safe_name, design_source)
 _TCGA_CAPTURE_KITS = [
-    ("TCGA-AA-0001", "Custom V2 Exome Bait", "agilent_v2"),
-    ("TCGA-BB-0002", "VCRome", "vcrome"),
-    ("TCGA-CC-0003", "", "intersection"),   # no resolvable kit -> intersection fallback
+    ("TCGA-AA-0001", "SureSelect Human All Exon 38 Mb v2", "agilent_v2", "kit_name"),
+    ("TCGA-BB-0002", "VCRome", "vcrome", "kit_name"),
+    # no resolvable kit -> intersection fallback
+    ("TCGA-CC-0003", "", "intersection", "fallback"),
 ]
 
 # Per-design hg38 coverage BEDs (BED3, 0-based half-open), precomputed to bypass
-# the GitHub/Synapse downloads + liftover in tcga_capture_kit_beds.  Each design's
+# the OpenPBTA downloads + liftover in tcga_capture_kit_beds.  Each design's
 # single ~150 kb interval spans that design's case's variant locus and clears the
 # 100 kb TMB-coverage floor, so the covered TCGA variants reach the atlas.
 # design -> list of (chrom, start0, end)
@@ -891,24 +892,51 @@ def _write_tcga_metadata(out_dir: Path) -> None:
 
 
 def _write_tcga_capture_kits(out_dir: Path) -> None:
-    """Write precomputed capture_kits.TCGA.csv (bypass GDC BAM read-group query).
+    """Write precomputed capture_kits.TCGA.csv, capture_kits_by_maf.TCGA.csv and
+    capture_kits_table.TCGA.tsv (bypass GDC BAM read-group query).
 
-    Output of the tcga_capture_kits rule.  tcga_samples joins on submitter_id and
-    tcga_coverage reads kit_safe_name from here to discover which per-design BEDs
-    to assemble; both run for real against this file.
+    Outputs of the tcga_capture_kits rule, plus capture_panels_by_maf.TCGA.csv
+    (tcga_capture_panels), which bypasses the MC3 sample list.  tcga_coverage and
+    tcga_samples read each MAF's panel from it and run for real.
     """
     metadata_dir = out_dir / "precomputed" / "metadata"
     metadata_dir.mkdir(parents=True, exist_ok=True)
     path = metadata_dir / "capture_kits.TCGA.csv"
-    rows = ["submitter_id,kit_name,kit_safe_name\n"]
-    for submitter_id, kit_name, kit_safe_name in _TCGA_CAPTURE_KITS:
-        rows.append(f"{submitter_id},{kit_name},{kit_safe_name}\n")
+    rows = ["submitter_id,kit_name,kit_target_region,kit_safe_name,design_source,n_designs_seen\n"]
+    for submitter_id, kit_name, kit_safe_name, source in _TCGA_CAPTURE_KITS:
+        rows.append(f"{submitter_id},{kit_name},,{kit_safe_name},{source},1\n")
     path.write_text("".join(rows))
     print(f"  TCGA kits       -> {path}")
 
+    path = metadata_dir / "capture_kits_by_maf.TCGA.csv"
+    design = {sid: d for sid, _, d, _ in _TCGA_CAPTURE_KITS}
+    rows = ["file_id,submitter_id,bam_file_ids,target_beds,designs,excluded,excluded_target\n"]
+    for rec in _TCGA_FILES:
+        sid = rec["submitter_id"]
+        rows.append(f"{rec['uuid']},{sid},,,{design[sid]},False,\n")
+    path.write_text("".join(rows))
+    print(f"  TCGA kits/MAF   -> {path}")
+
+    # Output of tcga_capture_panels.  The synthetic tumour samples are not in MC3,
+    # so each MAF's panel is its design, matching the precomputed design BEDs.
+    path = metadata_dir / "capture_panels_by_maf.TCGA.csv"
+    rows = ["file_id,submitter_id,tumor_sample_barcode,design,in_mc3,panel,excluded,excluded_target\n"]
+    for rec in _TCGA_FILES:
+        sid = rec["submitter_id"]
+        rows.append(f"{rec['uuid']},{sid},{rec['barcode']},{design[sid]},False,{design[sid]},False,\n")
+    path.write_text("".join(rows))
+    print(f"  TCGA panels     -> {path}")
+
+    path = metadata_dir / "capture_kits_table.TCGA.tsv"
+    rows = ["design\tdesign_source\ttarget_bed\tkit_name\tcases\n"]
+    for _, kit_name, kit_safe_name, source in sorted(_TCGA_CAPTURE_KITS, key=lambda r: r[2]):
+        rows.append(f"{kit_safe_name}\t{source}\t(none)\t{kit_name or '(none)'}\t1\n")
+    path.write_text("".join(rows))
+    print(f"  TCGA kits table -> {path}")
+
 
 def _write_tcga_capture_kit_beds(out_dir: Path) -> None:
-    """Write precomputed per-design hg38 BEDs (bypass GitHub/Synapse + liftover).
+    """Write precomputed per-design hg38 BEDs (bypass the OpenPBTA download + liftover).
 
     This is the directory output of the tcga_capture_kit_beds rule
     (prepared/TCGA/capture_kits/<design>.bed).  Pre-populating it lets tcga_coverage

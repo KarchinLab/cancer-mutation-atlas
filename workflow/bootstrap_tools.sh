@@ -54,6 +54,19 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# hg18 -> hg38 chain file (TCGA's NimbleGen 2.1M capture design only)
+# ---------------------------------------------------------------------------
+if [[ ! -f "$TOOLS_DIR/hg18ToHg38.over.chain.gz" ]]; then
+    echo "--> Downloading hg18ToHg38.over.chain.gz..."
+    wget -q --show-progress \
+        https://hgdownload.soe.ucsc.edu/goldenPath/hg18/liftOver/hg18ToHg38.over.chain.gz \
+        -P "$TOOLS_DIR/"
+    echo "    OK: $TOOLS_DIR/hg18ToHg38.over.chain.gz"
+else
+    echo "    SKIP: $TOOLS_DIR/hg18ToHg38.over.chain.gz already exists"
+fi
+
+# ---------------------------------------------------------------------------
 # hg38 reference FASTA
 # Canonical chromosomes (chr1-22, X, Y, M); ~825 MB compressed, ~3.1 GB uncompressed.
 # pyfaidx uses this for ref-allele validation (validate-refs step).

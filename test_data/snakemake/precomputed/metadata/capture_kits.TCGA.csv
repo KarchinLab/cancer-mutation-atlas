@@ -1,4 +1,4 @@
-submitter_id,kit_name,kit_safe_name
-TCGA-AA-0001,Custom V2 Exome Bait,agilent_v2
-TCGA-BB-0002,VCRome,vcrome
-TCGA-CC-0003,,intersection
+submitter_id,kit_name,kit_target_region,kit_safe_name,design_source,n_designs_seen
+TCGA-AA-0001,SureSelect Human All Exon 38 Mb v2,,agilent_v2,kit_name,1
+TCGA-BB-0002,VCRome,,vcrome,kit_name,1
+TCGA-CC-0003,,,intersection,fallback,1
