@@ -39,8 +39,8 @@ Usage
 -----
     # Phase A only -- GENIE per-panel audit from MAF + clinical sample sheet
     uv run python scripts/silent_variant_audit.py \
-        --genie-maf      <base>/data/AACR_genie/data_mutations_extended.txt \
-        --genie-clinical <base>/data/AACR_genie/data_clinical_sample.txt \
+        --genie-maf      <base>/data/AACR_genie/v20/data_mutations_extended.txt \
+        --genie-clinical <base>/data/AACR_genie/v20/data_clinical_sample.txt \
         --out silent_audit.tsv --flags silent_filtered_panels.tsv \
         --json silent_variant_stats.json          # standardized QC artifact
 

@@ -57,7 +57,7 @@ Usage:
         --fm-samples     <out>/FM/samples.tsv \\
         --genie-coverage <out>/AACR_genie/coverage.bed \\
         --fm-coverage    <out>/FM/coverage.bed \\
-        --genie-clinical <base>/data/AACR_genie/data_clinical_sample.txt \\
+        --genie-clinical <base>/data/AACR_genie/v20/data_clinical_sample.txt \\
         --out-summary    duplicate_audit_summary.json \\
         --out-pairs      duplicate_audit_pairs.tsv
 

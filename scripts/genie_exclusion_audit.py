@@ -35,8 +35,8 @@ Two roots are involved (see scripts/duplicate_audit_feasibility.py):
 Usage (from the repository root):
     A=<out>/AACR_genie
     uv run python scripts/genie_exclusion_audit.py \\
-        --genie-maf            <base>/data/AACR_genie/data_mutations_extended.txt \\
-        --genie-clinical       <base>/data/AACR_genie/data_clinical_sample.txt \\
+        --genie-maf            <base>/data/AACR_genie/v20/data_mutations_extended.txt \\
+        --genie-clinical       <base>/data/AACR_genie/v20/data_clinical_sample.txt \\
         --bad-data-stats       $A/panel_bad_data_stats.tsv \\
         --bad-data-rows        $A/panel_bad_data_rows.tsv \\
         --freq-summary         $A/panel_freq_stats_summary.tsv \\
@@ -86,7 +86,7 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    base = "<base>/data/AACR_genie/"
+    base = "<base>/data/AACR_genie/v20/"
     out = "<out>/AACR_genie/"
     for flag, where in [
         ("--genie-maf", base + "data_mutations_extended.txt (raw hg19 MAF)"),

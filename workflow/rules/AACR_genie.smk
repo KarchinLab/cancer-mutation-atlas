@@ -375,7 +375,7 @@ rule genie_validate_refs:
 # --- Coverage: filter includeInPanel, chr-prefix, liftover -----------------
 
 rule genie_coverage_hg19:
-    """Convert GENIE genomic_information.txt to BED4 (chrom, start0, end,
+    """Convert GENIE genie_combined.bed to BED4 (chrom, start0, end,
     panel) filtered to includeInPanel == True, then pad each panel's
     intervals by COVERAGE_PAD_BP (config coverage_pad_bp, default 15bp) per
     side and re-merge -- exon-targeted panel designs under-cover the flanking
@@ -384,7 +384,7 @@ rule genie_coverage_hg19:
     merged together even if padding makes them overlap."""
     group: "genie"
     input:
-        f"{GENIE_DIR}/genomic_information.txt",
+        f"{GENIE_DIR}/genie_combined.bed",
     output:
         temp(f"{OUT}/AACR_genie/coverage_hg19.bed"),
     run:

@@ -35,7 +35,7 @@ test_data/snakemake/
 
 ### `data/` — workflow inputs
 
-#### `data/AACR_genie/`
+#### `data/AACR_genie/v20/`
 
 Synthetic GENIE study data in hg19 (the workflow lifts these over to hg38).
 
@@ -49,7 +49,7 @@ Synthetic GENIE study data in hg19 (the workflow lifts these over to hg38).
 | SYN_GENIE_0004 | SYNPANEL_B | COAD | normal |
 | SYN_GENIE_0005 | SYNPANEL_B | *(blank)* | exercises `samples_missing_oncotree` |
 
-**`genomic_information.txt`** — panel coverage intervals (hg19, 1-based):
+**`genie_combined.bed`** — panel coverage intervals (hg19, 1-based):
 
 | Panel | Region | Size | Purpose |
 |---|---|---|---|
@@ -166,7 +166,7 @@ by `fm_samples`/`fm_mutations`, exercising the `no_aggregated_maf` counter.
 
 GDC-format manifest for the three FM cases.
 
-#### `data/AACR_genie/genomic_information.txt` — FM panel rows
+#### `data/AACR_genie/v20/genie_combined.bed` — FM panel rows
 
 The same file GENIE's own coverage reads from also carries 9 synthetic
 FoundationOne panel-generation disclosures (`fm_coverage_hg19` reads this

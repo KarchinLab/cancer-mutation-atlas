@@ -104,7 +104,7 @@ FM — 3 cases, one aggregated MAF per case (hg38 native mutations; coverage
         dropped by fm_samples/fm_mutations (no_aggregated_maf counter).
     Net: 4 unique variants survive into FM's mutations.tsv (indel + SNV1 +
     NonExonic SNV from case 1, deduped SNV2 from case 2).
-    Coverage: 9 synthetic genomic_information.txt rows across 3 institutions
+    Coverage: 9 synthetic genie_combined.bed rows across 3 institutions
     (DUKE/VICC/WAKE) x 3 FMI panel generations (T5A/T7/DX1), all sub-windows
     of the same EGFR gene body GENIE's own panel already uses. Each
     generation's regions union to a shared core at chr7:55,150,000-55,170,000
@@ -145,7 +145,7 @@ KRAS_1 = dict(chrom="chr12", pos=25_398_284, ref_hg19="C", alt="T",
 CHR2_OUT = dict(chrom="chr2", pos=198_266_834, ref_hg19="T", alt="A",
                 note="Outside all panels; tests uncovered_unique_variants")
 
-# Panel coverage regions (hg19, 1-based closed, i.e. genomic_information format)
+# Panel coverage regions (hg19, 1-based closed, i.e. genie_combined.bed format)
 PANEL_A_INTERVALS = [
     # EGFR full gene body — ~188 kb → TMB computable (> 100 kb)
     dict(chrom="7", start=55_086_725, end=55_275_031, panel="SYNPANEL_A"),
@@ -348,7 +348,7 @@ FM_SNV_COMMON_GNOMAD = dict(chrom="chr5", pos=1_295_184, ref="G", alt="T",
                              gdc_filter="NonExonic;common_in_gnomAD")
 
 # Synthetic FMI panel-generation disclosures (hg19, 1-based closed — same
-# genomic_information.txt format/convention as PANEL_A/B_INTERVALS), all
+# genie_combined.bed format/convention as PANEL_A/B_INTERVALS), all
 # sub-windows of the same chr7 EGFR gene body GENIE's own SYNPANEL_A already
 # uses (55,086,725-55,275,031), so they're expected to liftover as reliably.
 #
@@ -496,7 +496,7 @@ def _resolve_rebc_refs(
 
 def _write_genie_clinical(out_dir: Path) -> None:
     """Write data_clinical_sample.txt (GENIE format with # comment header)."""
-    out = out_dir / "data" / "AACR_genie" / "data_clinical_sample.txt"
+    out = out_dir / "data" / "AACR_genie" / "v20" / "data_clinical_sample.txt"
     out.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         "# SAMPLE_ID: unique sample identifier\n",
@@ -521,7 +521,7 @@ def _write_genie_maf(
     hg38_refs: dict[str, str],
 ) -> None:
     """Write data_mutations_extended.txt (minimal MAF, hg19 coords)."""
-    out = out_dir / "data" / "AACR_genie" / "data_mutations_extended.txt"
+    out = out_dir / "data" / "AACR_genie" / "v20" / "data_mutations_extended.txt"
     out.parent.mkdir(parents=True, exist_ok=True)
 
     # Use hg19 ref for MAF (the workflow lifts over coords and then validates
@@ -577,14 +577,14 @@ def _write_genie_maf(
 
 
 def _write_genie_coverage(out_dir: Path) -> None:
-    """Write genomic_information.txt (GENIE coverage panel format, hg19 1-based).
+    """Write genie_combined.bed (GENIE coverage panel format, hg19 1-based).
 
     Also carries the synthetic FM_PANEL_INTERVALS rows — fm_coverage_hg19
     reads this same file for its FoundationOne-derived SEQ_ASSAY_IDs, exactly
-    like the real data/AACR_genie/genomic_information.txt bundles panels from
+    like the real data/AACR_genie/v20/genie_combined.bed bundles panels from
     many institutions (including the ones FM's coverage design is built
     from) in one file."""
-    out = out_dir / "data" / "AACR_genie" / "genomic_information.txt"
+    out = out_dir / "data" / "AACR_genie" / "v20" / "genie_combined.bed"
     out.parent.mkdir(parents=True, exist_ok=True)
     rows = ["Chromosome\tStart_Position\tEnd_Position\tSEQ_ASSAY_ID\tincludeInPanel\n"]
     for ivl in PANEL_A_INTERVALS + PANEL_B_INTERVALS + FM_PANEL_INTERVALS:

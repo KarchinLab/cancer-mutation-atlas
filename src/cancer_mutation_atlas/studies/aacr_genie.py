@@ -10,7 +10,7 @@ from ._spec import PANEL_MANIFEST_EXTRA, StudyPolicy, StudySpec
 
 SPEC = StudySpec(
     name="AACR_genie",
-    dir="AACR_genie",
+    dir="AACR_genie/v20",
     has_liftover=True,
     manifest_extra=dict(PANEL_MANIFEST_EXTRA),
     extra_manifest_input_templates=(),
