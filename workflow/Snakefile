@@ -160,8 +160,11 @@ STUDIES = [s for s in ALL_STUDIES if s in set(STUDIES)]   # canonical order, ded
 # own name (TCGA_DATA_DIR, FM_DATA_DIR, ...); a new study gets one for free.
 for _name, _spec in STUDY_REGISTRY.items():
     globals()[f"{_name.upper()}_DATA_DIR"] = _spec.data_dir(BASE)
-# Legacy alias: AACR_genie's rules say GENIE_DIR, not AACR_GENIE_DATA_DIR.
-GENIE_DIR = STUDY_REGISTRY["AACR_genie"].data_dir(BASE)
+# AACR_genie's rules say GENIE_DIR, not AACR_GENIE_DATA_DIR.  It points at the
+# release subdirectory (data/AACR_genie/v20/); spec.dir stays "AACR_genie"
+# because it also names the prepared/ output directory.
+GENIE_DIR = f"{STUDY_REGISTRY['AACR_genie'].data_dir(BASE)}/v20"
+AACR_GENIE_DATA_DIR = GENIE_DIR
 
 # ---------------------------------------------------------------------------
 # Top-level target
