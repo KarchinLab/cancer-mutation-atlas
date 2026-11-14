@@ -50,7 +50,7 @@ Only --genie-clinical comes from <base>; everything else comes from <out>.
 
 Usage:
     uv run python scripts/duplicate_audit_feasibility.py \\
-        --genie-clinical    <base>/data/AACR_genie/data_clinical_sample.txt \\
+        --genie-clinical    <base>/data/AACR_genie/v20/data_clinical_sample.txt \\
         --genie-samples     <out>/AACR_genie/samples.tsv \\
         --fm-samples        <out>/FM/samples.tsv \\
         --panel-dropout     <out>/AACR_genie/panel_dropout_list.tsv \\
@@ -105,7 +105,7 @@ def parse_args() -> argparse.Namespace:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     p.add_argument("--genie-clinical", type=Path, default=None,
-                   help="data/AACR_genie/data_clinical_sample.txt (PATIENT_ID source)")
+                   help="data/AACR_genie/v20/data_clinical_sample.txt (PATIENT_ID source)")
     p.add_argument("--genie-samples", type=Path, default=None,
                    help="prepared/AACR_genie/samples.tsv (retained cohort, with panel)")
     p.add_argument("--fm-samples", type=Path, default=None,

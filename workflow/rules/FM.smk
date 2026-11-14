@@ -21,7 +21,7 @@
 # plus the WAKE-CLINICAL-AB*/CF*/R2D2 panels (institution-specific naming that
 # doesn't map cleanly onto a T5a/T7/DX1 generation).
 #
-# fm_coverage_hg19 therefore depends on data/AACR_genie/genomic_information.txt
+# fm_coverage_hg19 therefore depends on data/AACR_genie/v20/genie_combined.bed
 # even when AACR_genie is not among the selected studies — real cross-study
 # data coupling, not just a build-graph artifact.
 # The generation -> SEQ_ASSAY_ID mapping itself lives in
@@ -251,7 +251,7 @@ rule fm_coverage_hg19:
     intersection rationale and the excluded SEQ_ASSAY_IDs."""
     group: "fm"
     input:
-        f"{GENIE_DIR}/genomic_information.txt",
+        f"{GENIE_DIR}/genie_combined.bed",
     output:
         temp(f"{OUT}/FM/coverage_hg19.bed"),
     run:
@@ -267,7 +267,7 @@ rule fm_coverage_hg19:
         if not intersected:
             raise ValueError(
                 "FM panel-generation intersection is empty — check "
-                "FM_PANEL_SEQ_ASSAY_IDS against genomic_information.txt SEQ_ASSAY_ID values"
+                "FM_PANEL_SEQ_ASSAY_IDS against genie_combined.bed SEQ_ASSAY_ID values"
             )
         if COVERAGE_PAD_BP:
             intersected = pad_intervals(intersected, COVERAGE_PAD_BP)

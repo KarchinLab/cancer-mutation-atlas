@@ -35,7 +35,7 @@ test_data/snakemake/
 
 ### `data/` — workflow inputs
 
-#### `data/AACR_genie/`
+#### `data/AACR_genie/v20/`
 
 Synthetic GENIE study data in hg19 (the workflow lifts these over to hg38).
 
@@ -49,7 +49,7 @@ Synthetic GENIE study data in hg19 (the workflow lifts these over to hg38).
 | SYN_GENIE_0004 | SYNPANEL_B | COAD | normal |
 | SYN_GENIE_0005 | SYNPANEL_B | *(blank)* | exercises `samples_missing_oncotree` |
 
-**`genomic_information.txt`** — panel coverage intervals (hg19, 1-based):
+**`genie_combined.bed`** — panel coverage intervals (hg19, 1-based):
 
 | Panel | Region | Size | Purpose |
 |---|---|---|---|
@@ -166,7 +166,7 @@ by `fm_samples`/`fm_mutations`, exercising the `no_aggregated_maf` counter.
 
 GDC-format manifest for the three FM cases.
 
-#### `data/AACR_genie/genomic_information.txt` — FM panel rows
+#### `data/AACR_genie/v20/genie_combined.bed` — FM panel rows
 
 The same file GENIE's own coverage reads from also carries 9 synthetic
 FoundationOne panel-generation disclosures (`fm_coverage_hg19` reads this
@@ -230,5 +230,6 @@ Contents:
 | `TCGA/capture_kits/*.bed` | public design BED downloads + hg19->hg38 liftover (`tcga_capture_kit_beds`); one BED3 per design (`agilent_v2`, `vcrome`, `intersection`). `tcga_coverage` and `tcga_samples` then run for real against these. Includes a `.snakemake_timestamp` marker so the copied `directory()` output reads as complete. |
 | `resources/cancer_hotspots.tsv` | Precomputed hotspot-matching allele set; header only (no rows), so the germline filter rescues nothing. This fixture does not exercise v3 workbook/transcript matching. |
 | `resources/cancer_hotspots.outcomes.tsv` | Header-only actual-outcome fixture; there are no matching variants to classify. |
+| `oncotree.json` | The vendored `workflow/resources/oncotree.json` snapshot (`oncotree` rule). A minimal tree: the five fixture codes plus their real ancestors, with `parent`/`level`. Keeps `GBM`, which the real snapshot has retired but the TCGA/REBC fixtures use. |
 | `resources/cancer_hotspots.audit.json` | Synthetic unresolved hotspot entry for the report; intentionally has no matching alleles. |
 | `resources/gatk_pon.vcf.gz` | GATK best-practices PoN download (~1.9 GB); header only (no variants) so the PoN filter removes nothing |
