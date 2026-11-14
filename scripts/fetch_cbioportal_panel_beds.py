@@ -45,7 +45,7 @@ Panels covered
         supply).
 
         They are kept anyway, for one purpose: GENIE's own MSK-IMPACT panel
-        disclosures in genomic_information.txt are now load-bearing for every
+        disclosures in genie_combined.bed are now load-bearing for every
         MSK-IMPACT sample in the atlas, and MSK's published target files are
         the only independent check on them.  Comparing these BEDs against the
         GENIE-derived footprints is a QC job, not a coverage input -- nothing

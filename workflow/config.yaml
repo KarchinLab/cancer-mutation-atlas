@@ -106,7 +106,7 @@ genie_artifact_filter:
     # QC stats look fine, so no cohort-internal rule can see this.  The GENIE
     # side is dropped rather than the FM side: 472 samples against FM-AD's
     # 18,004, those patients remain represented through their sites' other
-    # panels, and FM's coverage design is built from genomic_information.txt
+    # panels, and FM's coverage design is built from genie_combined.bed
     # rather than GENIE samples, so the reconstruction is unaffected.
     #
     # Panels excluded for broken submitter data (see
