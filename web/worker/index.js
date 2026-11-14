@@ -8,7 +8,9 @@
  *   GET /fonts/*              → landing-page fonts (day cache)
  *   GET /images/*             → site images, incl. the logo (day cache)
  *   GET /favicon.ico          → site favicon (day cache)
- *   GET /versions.json        → the manifest (short cache; the only mutable asset)
+ *   GET /versions.json        → the manifest (short cache)
+ *   GET /sitemap.xml          → sitemap of published pages (short cache)
+ *   GET /robots.txt           → crawler instructions (short cache)
  *   GET /version/<id>/        → that version's locus_browser.html
  *   GET /version/<id>/<path>  → immutable versioned assets (data/, provenance.json)
  *
@@ -27,6 +29,7 @@ const MANIFEST_CACHE = "public, max-age=300";
 const CONTENT_TYPES = {
   html: "text/html; charset=utf-8",
   json: "application/json",
+  xml: "application/xml; charset=utf-8",
   svg: "image/svg+xml",
   png: "image/png",
   ico: "image/x-icon",
@@ -123,6 +126,10 @@ export default {
     // the mutable manifest
     if (pathname === "/versions.json") {
       return serveObject(request, env, ctx, "versions.json", url, MANIFEST_CACHE);
+    }
+
+    if (pathname === "/sitemap.xml" || pathname === "/robots.txt") {
+      return serveObject(request, env, ctx, pathname.slice(1), url, LANDING_CACHE);
     }
 
     // site root → landing page (mutable, short cache); the landing page links

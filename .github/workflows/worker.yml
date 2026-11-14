@@ -1,0 +1,24 @@
+name: Worker
+# Runs only when the Cloudflare Worker or its tests change; the Python CI
+# workflow doesn't cover the Worker's JavaScript.
+on:
+  push:
+    paths:
+      - "web/worker/**"
+      - "tests/*.mjs"
+      - ".github/workflows/worker.yml"
+  pull_request:
+    paths:
+      - "web/worker/**"
+      - "tests/*.mjs"
+      - ".github/workflows/worker.yml"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test tests/*.mjs

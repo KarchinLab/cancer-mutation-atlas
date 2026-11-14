@@ -8,6 +8,7 @@ import json
 import shutil
 import sqlite3
 import subprocess
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -196,3 +197,18 @@ def test_web_release_target(tmp_path):
     assert len(manifest["versions"]) == 2
     assert (prepared / "website/version/2026.09.09/data/meta.json").is_file()
     assert not (prepared / "webstage").exists()
+    site = prepared / "website"
+    root = ET.parse(site / "sitemap.xml").getroot()
+    ns = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
+    assert root.tag == f"{ns}urlset"
+    assert [loc.text for loc in root.findall(f"{ns}url/{ns}loc")] == [
+        "https://cancermutationatlas.org/",
+        "https://cancermutationatlas.org/version/2026.09.09/locus_browser.html",
+        "https://cancermutationatlas.org/version/2026.09.09/qc_report.html",
+        "https://cancermutationatlas.org/version/2026.09.09-2/locus_browser.html",
+        "https://cancermutationatlas.org/version/2026.09.09-2/qc_report.html",
+    ]
+    assert (site / "robots.txt").read_text() == (
+        "User-agent: *\nAllow: /\n\n"
+        "Sitemap: https://cancermutationatlas.org/sitemap.xml\n"
+    )
