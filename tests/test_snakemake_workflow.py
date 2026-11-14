@@ -4,7 +4,7 @@ These tests run the full Snakemake workflow on the committed synthetic fixture
 data under test_data/snakemake/ and require a bootstrapped tools directory:
 
     BASE_DIR – directory containing tools/ (liftOver, hg19ToHg38.over.chain.gz,
-               hg38.fa) and optionally OC/ (OpenCravat with thousandgenomes)
+               hg38.fa, hg19.fa) and optionally OC/ (OpenCravat with thousandgenomes)
 
 Bootstrap the tools directory once with:
 
@@ -48,6 +48,8 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+
+from cancer_mutation_atlas.studies import STUDY_REGISTRY
 
 REPO_ROOT = Path(__file__).parent.parent
 FIXTURE_DIR = REPO_ROOT / "test_data" / "snakemake"
@@ -100,7 +102,7 @@ def _skip_unless_ready() -> None:
         pytest.skip(
             f"No tools directory found. Either place a bootstrapped test_base/ at the "
             f"repo root ({_DEFAULT_BASE_DIR}) or set {_ENV_BASE_DIR}=/path/to/base. "
-            "The directory must contain tools/ with liftOver, hg19ToHg38.over.chain.gz, hg38.fa. "
+            "The directory must contain tools/ with liftOver, hg19ToHg38.over.chain.gz, hg38.fa, hg19.fa. "
             "Run workflow/bootstrap_test_env.sh to create it."
         )
 
@@ -193,8 +195,11 @@ def workflow_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
     tools_dir = _tools_dir()
     assert tools_dir is not None
-    work = tmp_path_factory.mktemp("snakemake_run")
+    return _prepare_workdir(tmp_path_factory.mktemp("snakemake_run"), tools_dir)
 
+
+def _prepare_workdir(work: Path, tools_dir: Path) -> Path:
+    """Lay out the fixture working directory described in workflow_dir."""
     # Copy committed fixture data so Snakemake input files are readable
     base = work / "base"
     shutil.copytree(FIXTURE_DIR, base, symlinks=True)
@@ -274,6 +279,68 @@ def _run_snakemake(work: Path, *targets: str) -> subprocess.CompletedProcess[str
         *targets,
     ]
     return subprocess.run(cmd, text=True, cwd=work, check=False)
+
+
+# ---------------------------------------------------------------------------
+# Workflow structure -- no external tools needed, so these run in CI
+# ---------------------------------------------------------------------------
+
+_needs_snakemake = pytest.mark.skipif(
+    not shutil.which("snakemake"), reason="requires workflow extra"
+)
+
+
+def _list_rules(tmp_path: Path, *extra: str) -> list[str]:
+    result = subprocess.run(
+        [
+            "snakemake",
+            "--snakefile", str(SNAKEFILE),
+            "--directory", str(tmp_path),
+            "--configfile", str(SNAKEFILE.parent / "config.yaml"),
+            "--list",
+            *extra,
+        ],
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return sorted(result.stdout.split())
+
+
+@_needs_snakemake
+def test_workflow_lists_rules(tmp_path: Path) -> None:
+    """Every .smk include loads, and study selection never changes the rule set."""
+    rules = _list_rules(tmp_path)
+    assert "all" in rules and "cma_manifest" in rules
+    for study in STUDY_REGISTRY:
+        assert _list_rules(tmp_path, "--config", f"studies=[\"{study}\"]") == rules, study
+
+
+@_needs_snakemake
+def test_workflow_dry_run(tmp_path: Path) -> None:
+    """Build the full fixture DAG with empty stand-ins for the reference files.
+
+    Catches rules whose inputs no rule produces and paths that don't line up
+    between a study's rules and cma_manifest -- the class of break the
+    end-to-end tests above would find, without needing their real tools.
+    """
+    tools_dir = tmp_path / "tools"
+    tools_dir.mkdir()
+    for name in ("hg19ToHg38.over.chain.gz", "hg38.fa", "hg19.fa"):
+        (tools_dir / name).touch()
+    work = _prepare_workdir(tmp_path / "work", tools_dir)
+
+    result = subprocess.run(
+        [
+            "snakemake",
+            "--snakefile", str(SNAKEFILE),
+            "--directory", str(work),
+            "--configfile", str(work / "config.yaml"),
+            "--dry-run",
+        ],
+        capture_output=True, text=True, cwd=work, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "cma_manifest" in result.stdout
 
 
 # ---------------------------------------------------------------------------

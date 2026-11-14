@@ -15,3 +15,34 @@ jobs:
       - run: uv run --no-sync ruff check src/ tests/ scripts/
       - run: uv run --no-sync pyright src/ tests/ scripts/
       - run: uv run --no-sync pytest
+
+  # Snakemake rule-list and fixture dry-run tests (skipped above: no snakemake in the test extra).
+  workflow:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --locked --extra test --extra workflow
+      - run: uv run --no-sync pytest tests/test_snakemake_workflow.py -k "lists_rules or dry_run" --no-cov
+
+  # End-to-end snakemake_integration tests against references cached from bootstrap_test_env.sh.
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - id: test-base
+        uses: actions/cache@v4
+        with:
+          path: test_base
+          key: test-base-${{ runner.os }}-${{ hashFiles('workflow/bootstrap_test_env.sh') }}
+      - if: steps.test-base.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y samtools
+          bash workflow/bootstrap_test_env.sh test_base
+      - run: uv sync --locked --extra test --extra workflow
+      # These tests skip rather than fail when an input is missing, so any skip fails the job.
+      - shell: bash
+        run: |
+          uv run --no-sync pytest -m snakemake_integration --no-cov -rs | tee pytest.log
+          ! grep -q '^SKIPPED' pytest.log
