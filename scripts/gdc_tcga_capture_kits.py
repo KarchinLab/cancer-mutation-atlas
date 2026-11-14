@@ -39,8 +39,11 @@ Output: per-case CSV with columns:
           target_beds (BED basenames), designs, excluded, excluded_target.
           tcga_samples and tcga_mutations drop the MAFs with excluded=True.
 
-Each design has ONE hg38 BED, built by the tcga_capture_kit_beds rule
-(prepare_tcga_capture_kits.py) at prepared/TCGA/capture_kits/<design>.bed.
+The design is not the final coverage region: cancer_mutation_atlas.tcga_panels
+turns each MAF's design into a coverage *panel* (agilent_1.1 or
+'<design>_x_agilent_1.1' for MC3 samples, the design itself otherwise), and the
+tcga_capture_kit_beds rule (prepare_tcga_capture_kits.py) builds one hg38 BED per
+panel at prepared/TCGA/capture_kits/<panel>.bed.
 """
 
 from __future__ import annotations
@@ -125,9 +128,10 @@ KIT_RULES = [
     ("gapfiller",            "seqcap_ez_v3"),   # NimbleGen Gapfiller
 ]
 
-# Panel assigned to cases with no resolvable single design (unknown kit,
-# multi-design, or no kit info).  prepare_tcga_capture_kits.py gives it the
-# agilent_1.1 BED, which the open MAFs are clipped to anyway.
+# Design assigned to cases with no resolvable single design (unknown kit,
+# multi-design, or no kit info).  prepare_tcga_capture_kits.py builds it as the
+# regions every exome design covers; an MC3 MAF on it still gets the agilent_1.1
+# panel (tcga_panels.maf_panel).
 FALLBACK_DESIGN = "intersection"
 
 # kit_safe_name of a case whose every MAF is excluded.  It has no BED; its samples

@@ -269,7 +269,7 @@ rule tcga_samples:
         Path(output.stats).write_text(json.dumps(stats, indent=2) + "\n")
 
 
-# --- Coverage: per-design BED4, clipped to Broad agilent_1.1 ---------------
+# --- Coverage: per-panel BED4 (a design, or a design clipped to agilent_1.1)
 
 rule tcga_capture_kit_beds:
     """Build one hg38 BED per coverage panel into prepared/TCGA/capture_kits/.
