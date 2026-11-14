@@ -29,6 +29,10 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     steps:
+      # The references and OC data need more disk than the runner image leaves free.
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
       - id: test-base

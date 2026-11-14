@@ -131,13 +131,12 @@ else
     echo "    SKIP: $OC_BIN already exists"
 fi
 
-echo "--> Installing OC base modules (hg38, go, etc.)..."
-"$OC_BIN" module install-base --user-email-opt-out
-echo "    OK: base modules installed"
-
-echo "--> Installing thousandgenomes OC module..."
-"$OC_BIN" module install -y thousandgenomes
-echo "    OK: thousandgenomes installed"
+# Only what germline_opencravat's `oc run -l hg38 -t text` needs, not
+# `module install-base`, whose GUI widgets and hg38wgs/go data add ~3 GB.
+echo "--> Installing OC modules (hg38, cravat-converter, textreporter, thousandgenomes)..."
+"$OC_BIN" module install -y hg38 cravat-converter textreporter \
+    tagsampler varmeta vcfinfo thousandgenomes
+echo "    OK: OC modules installed"
 
 echo ""
 echo "==> Done. Run integration tests with:"
