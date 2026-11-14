@@ -132,7 +132,7 @@ else
 fi
 
 echo "--> Installing OC base modules (hg38, go, etc.)..."
-"$OC_BIN" module install-base -y
+"$OC_BIN" module install-base --user-email-opt-out
 echo "    OK: base modules installed"
 
 echo "--> Installing thousandgenomes OC module..."
