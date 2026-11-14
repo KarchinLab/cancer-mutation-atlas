@@ -76,7 +76,7 @@ masked MAFs):
     TCGA-CC-0003 (LUAD, intersection): single Primary Tumor MAF (chr3 CTNNB1).
     Precomputed (bypass network, mirroring REBC): metadata.TCGA.txt + dropped
         (GDC API + oncotree), capture_kits.TCGA.csv (GDC BAM query), and the
-        per-design capture_kits/<design>.bed (OpenPBTA download + liftover).
+        per-panel capture_kits/<panel>.bed (download + liftover).
         tcga_coverage / tcga_samples / tcga_mutations run for real.
     Net: 4 covered variants from TCGA in the atlas, over 3 patient units (both
     of TCGA-AA-0001's samples contribute, provided its design covers both loci).
@@ -936,10 +936,10 @@ def _write_tcga_capture_kits(out_dir: Path) -> None:
 
 
 def _write_tcga_capture_kit_beds(out_dir: Path) -> None:
-    """Write precomputed per-design hg38 BEDs (bypass the OpenPBTA download + liftover).
+    """Write precomputed per-panel hg38 BEDs (bypass the source download + liftover).
 
     This is the directory output of the tcga_capture_kit_beds rule
-    (prepared/TCGA/capture_kits/<design>.bed).  Pre-populating it lets tcga_coverage
+    (prepared/TCGA/capture_kits/<panel>.bed).  Pre-populating it lets tcga_coverage
     assemble coverage.bed for real without the network downloads and liftover the
     real rule performs.  A .snakemake_timestamp marker is written so Snakemake
     treats the copied directory as a completed directory output.
