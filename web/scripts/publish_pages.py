@@ -18,7 +18,10 @@ import os
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
+
+SITE_URL = "https://cancermutationatlas.org"
 
 HEADERS = """/
   Cache-Control: public, max-age=300
@@ -36,6 +39,12 @@ HEADERS = """/
   Cache-Control: public, max-age=86400
 
 /versions.json
+  Cache-Control: public, max-age=300
+
+/sitemap.xml
+  Cache-Control: public, max-age=300
+
+/robots.txt
   Cache-Control: public, max-age=300
 
 /provenance.json
@@ -203,6 +212,23 @@ def main(argv: list[str] | None = None) -> int:
             print(f"linked {n} image files into {args.pages_dir / 'images'}")
     else:
         print("warning: web/index.html missing; site root will 404", file=sys.stderr)
+
+    # List human-facing pages, using the same browser URL as the landing page.
+    # Do not invent lastmod dates from the data export's build time.
+    urlset = ET.Element("urlset", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
+    urls = [f"{SITE_URL}/"]
+    for version in sorted({v["id"] for v in manifest["versions"]}):
+        urls.extend(f"{SITE_URL}/version/{version}/{page}" for page in
+                    ("locus_browser.html", "qc_report.html"))
+    for url in urls:
+        ET.SubElement(ET.SubElement(urlset, "url"), "loc").text = url
+    sitemap_path = args.pages_dir / "sitemap.xml"
+    sitemap_tmp = sitemap_path.with_suffix(".xml.tmp")
+    ET.ElementTree(urlset).write(sitemap_tmp, encoding="utf-8", xml_declaration=True)
+    sitemap_tmp.replace(sitemap_path)
+    (args.pages_dir / "robots.txt").write_text(
+        f"User-agent: *\nAllow: /\n\nSitemap: {SITE_URL}/sitemap.xml\n", encoding="utf-8"
+    )
 
     # Advertise the release only after all files are ready.
     manifest_tmp = manifest_path.with_suffix(".json.tmp")

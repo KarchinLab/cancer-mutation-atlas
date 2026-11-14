@@ -70,6 +70,8 @@ release, repeat the upload, and purge the manifest cache.
 /index.html
 /fonts/
 /versions.json                 # release list and latest version
+/sitemap.xml                   # homepage, version browsers, and QC reports
+/robots.txt                    # advertises the sitemap to crawlers
 /version/2026.09.09/
 ├── locus_browser.html
 ├── qc_report.html
@@ -100,6 +102,20 @@ rclone copy /export/site r2:cma-web --transfers 32
 ```
 
 Keep `/export/site/` between releases.
+
+## Google Search Console
+
+Release assembly regenerates `sitemap.xml` from the complete release manifest,
+using the production hostname `https://cancermutationatlas.org`. It includes the
+homepage and each release's browser and QC report, excluding data downloads and
+query-string variations. `robots.txt` advertises its URL.
+
+Deploy the updated Worker as well as uploading the assembled site when first
+enabling the sitemap. Verify `/sitemap.xml` returns XML and `/robots.txt` returns
+plain text with HTTP 200, then submit
+`https://cancermutationatlas.org/sitemap.xml` in the property's **Sitemaps** report
+in Google Search Console. Later releases refresh it through the normal upload.
+Both files cache for 300 seconds.
 
 ## Hosting
 
