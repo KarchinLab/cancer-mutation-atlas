@@ -212,3 +212,40 @@ def test_web_release_target(tmp_path):
         "User-agent: *\nAllow: /\n\n"
         "Sitemap: https://cancermutationatlas.org/sitemap.xml\n"
     )
+
+
+def test_pages_only_refreshes_root_without_new_version(tmp_path, capsys):
+    spec = importlib.util.spec_from_file_location(
+        "publish_pages", REPO / "web/scripts/publish_pages.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    site = tmp_path / "site"
+    site.mkdir()
+    assert module.main(["--pages-only", "--pages-dir", str(site)]) == 1
+    assert "versions.json missing" in capsys.readouterr().err
+
+    manifest = site / "versions.json"
+    manifest_text = '{"latest":"b","versions":[{"id":"a"},{"id":"b"}]}'
+    manifest.write_text(manifest_text)
+    old_page = site / "version/b/locus_browser.html"
+    old_page.parent.mkdir(parents=True)
+    old_page.write_text("published")
+
+    assert module.main(["--pages-only", "--pages-dir", str(site)]) == 0
+    assert manifest.read_text() == manifest_text
+    assert old_page.read_text() == "published"
+    assert sorted(p.name for p in (site / "version").iterdir()) == ["b"]
+    for page in ("index.html", "studies.html"):
+        assert (site / page).read_bytes() == (REPO / "web" / page).read_bytes()
+    locs = [e.text for e in ET.parse(site / "sitemap.xml").iter() if e.tag.endswith("loc")]
+    assert "https://cancermutationatlas.org/version/a/locus_browser.html" in locs
+    assert "Sitemap: https://cancermutationatlas.org/sitemap.xml" in (
+        site / "robots.txt"
+    ).read_text()
+
+    with pytest.raises(SystemExit):
+        module.main(["--pages-only", "--pages-dir", str(site), "--version", "c"])
+    with pytest.raises(SystemExit):
+        module.main(["--pages-dir", str(site)])

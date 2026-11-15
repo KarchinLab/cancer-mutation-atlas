@@ -118,3 +118,14 @@ def test_every_page_is_checked() -> None:
 def test_site_name_is_consistent() -> None:
     names = {page: _meta(page).get("og:site_name") for page in PAGES}
     assert len({tuple(v or ()) for v in names.values()}) == 1, names
+
+
+GOOGLE_TAG_SRC = "https://www.googletagmanager.com/gtm.js?id=GTM-T5TLX3L2"
+
+
+@pytest.mark.parametrize("page", sorted(PAGES))
+def test_google_tag_once(page: str) -> None:
+    """Each page loads the Google tag exactly once (Google's install rule)."""
+    html = (WEB_DIR / page).read_text(encoding="utf-8")
+    assert html.count("googletagmanager.com/") == 1
+    assert f'<script async src="{GOOGLE_TAG_SRC}"></script>' in html

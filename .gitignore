@@ -29,3 +29,6 @@ web/version/
 
 # Pages deploy staging (assembled by scripts/publish_pages.py)
 web/dist/
+
+# Wrangler local state (created by wrangler deploy/dev)
+.wrangler/
