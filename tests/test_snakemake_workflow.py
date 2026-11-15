@@ -916,8 +916,10 @@ def test_full_atlas_collation(rebc_workflow_dir: Path) -> None:
         "SYN_GHOST_0001 mutation should be the only unknown record"
     )
     # SYN_GENIE_0005 has a blank oncotree → excluded from collation entirely and
-    # counted in samples_missing_oncotree (top-level dict keyed by study name)
-    assert dropout["samples_missing_oncotree"].get("AACR_genie", 0) == 1, (
+    # counted in samples_missing_oncotree (top-level dict keyed by study name).
+    # Every other fixture code (GB, THPA, BRCNOS, ...) is valid in the vendored
+    # OncoTree snapshot, so no other study loses a sample here.
+    assert dropout["samples_missing_oncotree"] == {"AACR_genie": 1}, (
         "SYN_GENIE_0005 (blank oncotree) should be the only excluded sample"
     )
     # Panel B covers ~65 kb < 100 kb threshold.  Both Panel B samples are below

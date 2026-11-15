@@ -72,7 +72,7 @@ masked MAFs):
         barcode ...-01A) and a Metastatic MAF (chr10 PTEN, barcode ...-06A).
         Each keeps its own sample id through prep; collation unions them into
         the single patient TCGA-AA-0001 and counts each variant once.
-    TCGA-BB-0002 (GBM, vcrome):        single Primary Tumor MAF (chr17 TP53).
+    TCGA-BB-0002 (GB, vcrome):         single Primary Tumor MAF (chr17 TP53).
     TCGA-CC-0003 (LUAD, intersection): single Primary Tumor MAF (chr3 CTNNB1).
     Precomputed (bypass network, mirroring REBC): metadata.TCGA.txt + dropped
         (GDC API + oncotree), capture_kits.TCGA.csv (GDC BAM query), and the
@@ -224,7 +224,7 @@ _TCGA_AA_PRIMARY_VARIANTS = [
 _TCGA_AA_MET_VARIANTS = [
     ("chr10", 87_864_470, "A", "C"),   # PTEN region -- Metastatic aliquot (merged in)
 ]
-# Case TCGA-BB-0002 (GBM, vcrome) -- single Primary Tumor MAF.
+# Case TCGA-BB-0002 (GB, vcrome) -- single Primary Tumor MAF.
 _TCGA_BB_VARIANTS = [
     ("chr17", 7_674_232, "C", "A"),    # TP53 R175H (hg38) -- verified locus
 ]
@@ -282,7 +282,7 @@ _TCGA_FILES: list[_TcgaFile] = [
      "barcode": "TCGA-BB-0002-01A-01D-A000-10", "sample_type": "Primary Tumor",
      "project_id": "TCGA-GBM", "disease_type": "Glioblastoma",
      "primary_site": "Brain", "primary_diagnosis": "Glioblastoma",
-     "tissue": "Brain NOS", "oncotree": "GBM",
+     "tissue": "Brain NOS", "oncotree": "GB",
      "variants": _TCGA_BB_VARIANTS},
     {"uuid": _TCGA_UUID_CC,
      "file_name": "TCGA-CC-0003.primary.wxs.aliquot_ensemble_masked.maf.gz",
@@ -713,10 +713,10 @@ def _write_rebc_metadata(
         "case_id,primary_diagnosis,tissue_or_organ_of_origin,file_name,"
         "tumor_sample_barcode,tumor_sample_type\n"
         f"SYN-REBC-0001,{uuid1},GATK4 MuTect2,Raw Simple Somatic Mutation,"
-        f"BRCA,SYNTHETIC,SYNTHETIC,SYNTHETIC,{fname1},"
+        f'THPA,SYNTHETIC,"Papillary adenocarcinoma, NOS",Thyroid gland,{fname1},'
         f"SYN-REBC-0001-01A,Primary Tumor\n"
         f"SYN-REBC-0002,{uuid2},GATK4 MuTect2,Raw Simple Somatic Mutation,"
-        f"GBM,SYNTHETIC,SYNTHETIC,SYNTHETIC,{fname2},"
+        f'THPA,SYNTHETIC,"Papillary adenocarcinoma, NOS",Thyroid gland,{fname2},'
         f"SYN-REBC-0002-01A,Primary Tumor\n"
     )
     print(f"  REBC metadata   → {path}")
