@@ -79,7 +79,7 @@ specific attrition counter:
 Two synthetic MuTect2 VCFs (hg38 native, one per case), each in its own
 UUID subdirectory matching the GDC manifest.
 
-**Case 1 — SYN-REBC-0001 (BRCA):**
+**Case 1 — SYN-REBC-0001 (THPA):**
 
 | Position | Filter | Normal GT | Tumor alt AD | Outcome |
 |---|---|---|---|---|
@@ -89,7 +89,7 @@ UUID subdirectory matching the GDC manifest.
 | chr7:55,191,822  | PASS | 0/1 | 8 | `normal_not_ref` drop |
 | chr9:107,545,380 | PASS | 0/0 | 15 | → atlas |
 
-**Case 2 — SYN-REBC-0002 (GBM):**
+**Case 2 — SYN-REBC-0002 (THPA):**
 
 | Position | Filter | Normal GT | Tumor alt AD | Outcome |
 |---|---|---|---|---|
@@ -230,6 +230,10 @@ Contents:
 | `TCGA/capture_kits/*.bed` | public design BED downloads + hg19->hg38 liftover (`tcga_capture_kit_beds`); one BED3 per design (`agilent_v2`, `vcrome`, `intersection`). `tcga_coverage` and `tcga_samples` then run for real against these. Includes a `.snakemake_timestamp` marker so the copied `directory()` output reads as complete. |
 | `resources/cancer_hotspots.tsv` | Precomputed hotspot-matching allele set; header only (no rows), so the germline filter rescues nothing. This fixture does not exercise v3 workbook/transcript matching. |
 | `resources/cancer_hotspots.outcomes.tsv` | Header-only actual-outcome fixture; there are no matching variants to classify. |
-| `oncotree.json` | The vendored `workflow/resources/oncotree.json` snapshot (`oncotree` rule). A minimal tree: the five fixture codes plus their real ancestors, with `parent`/`level`. Keeps `GBM`, which the real snapshot has retired but the TCGA/REBC fixtures use. |
 | `resources/cancer_hotspots.audit.json` | Synthetic unresolved hotspot entry for the report; intentionally has no matching alleles. |
 | `resources/gatk_pon.vcf.gz` | GATK best-practices PoN download (~1.9 GB); header only (no variants) so the PoN filter removes nothing |
+
+`oncotree.json` is deliberately **not** precomputed: the `oncotree` rule copies
+the vendored `workflow/resources/oncotree.json` snapshot, so every fixture
+OncoTree code must be a real code in that snapshot. A code missing from it
+is excluded at collation and counted in `samples_missing_oncotree`.
