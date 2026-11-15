@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
       - id: test-base
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: test_base
           key: test-base-${{ runner.os }}-${{ hashFiles('workflow/bootstrap_test_env.sh') }}
