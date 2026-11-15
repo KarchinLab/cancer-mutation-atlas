@@ -64,6 +64,21 @@ The manifest caches for 300 seconds; purge `/versions.json` to update immediatel
 To roll back, set `latest` in `prepared/website/versions.json` to the previous
 release, repeat the upload, and purge the manifest cache.
 
+## Pages-only update
+
+To ship changes to the site-root files (`index.html`, `studies.html`, images,
+fonts, `sitemap.xml`, `robots.txt`) without a new data version, run from the
+repo root, where `prepared/website/` holds the current `versions.json`:
+
+```sh
+uv run python web/scripts/publish_pages.py --pages-only \
+    --pages-dir workflow/prepared/website
+rclone copy workflow/prepared/website r2:cma-web --transfers 32
+```
+
+This needs no `cma.sqlite` and never touches `version/`, so `locus_browser.html`
+changes only reach users with the next full release.
+
 ## Published layout
 
 ```text
