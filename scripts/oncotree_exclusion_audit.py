@@ -56,8 +56,8 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument("--oncotree", type=Path, default=DEFAULT_ONCOTREE,
                    help="Vendored OncoTree taxonomy JSON (default: the repo's copy)")
-    p.add_argument("--samples", type=Path, action="append", required=True,
-                   help="A CMA samples.tsv (repeatable)")
+    p.add_argument("--samples", type=Path, action="extend", nargs="+", required=True,
+                   help="One or more CMA samples.tsv paths (a shell glob is fine)")
     p.add_argument("--out", type=Path, required=True,
                    help="Output JSON (aggregate-only)")
     return p.parse_args()
