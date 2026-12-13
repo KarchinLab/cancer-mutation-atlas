@@ -100,6 +100,11 @@ CARRIER_BINS = ((1, 1), (2, 5), (6, 20), (21, 100), (101, None))
 COUNT_BINS = ((1, 1), (2, 2), (3, 5), (6, None))
 VAF_EDGES = (0.0, 0.1, 0.2, 0.3, 0.4, 0.6, 0.8, 0.9, 1.0)
 AF_EDGES = (0.0, 1e-5, 1e-4, 4e-4)
+# af_label() values, lowest population frequency first.
+AF_BIN_ORDER = (
+    "no_af_annotation", "af_0", "af_[0,1e-05)", "af_[1e-05,0.0001)",
+    "af_[0.0001,0.0004)", "af_>=0.0004",
+)
 
 SPOTCHECK_STRATA = (("top_carriers", 8), ("multi_carrier_random", 6), ("single_carrier_random", 6))
 SPOTCHECK_COLUMNS = (
@@ -402,6 +407,83 @@ def pon_source(key: VariantKey, pon_gdc: frozenset[VariantKey], pon_gatk: frozen
     return "neither"
 
 
+# --- substitution spectrum ---------------------------------------------------
+
+SUB_CLASSES = ("C>A", "C>G", "C>T", "T>A", "T>C", "T>G")
+_COMPLEMENT = str.maketrans("ACGT", "TGCA")
+
+
+def substitution_class(ref: str, alt: str) -> str | None:
+    """SNV class on the pyrimidine strand (G>T counts as C>A); None for non-SNVs."""
+    if len(ref) != 1 or len(alt) != 1:
+        return None
+    ref, alt = ref.upper(), alt.upper()
+    if ref in ("G", "A"):
+        ref, alt = ref.translate(_COMPLEMENT), alt.translate(_COMPLEMENT)
+    label = f"{ref}>{alt}"
+    return label if label in SUB_CLASSES else None
+
+
+def _spectrum(counts: Counter[str]) -> dict[str, Any]:
+    n = sum(counts.values())
+    return {
+        "snvs": n,
+        "counts": {c: counts.get(c, 0) for c in SUB_CLASSES},
+        "fractions": {c: round(counts.get(c, 0) / n, 4) if n else None for c in SUB_CLASSES},
+    }
+
+
+def substitution_spectra(
+    rows: list[OutputRow],
+    arms: dict[str, tuple[set[VariantKey], GermlineFilterStats]],
+    hotspots: frozenset[VariantKey],
+) -> dict[str, Any]:
+    """SNV substitution classes of kept, frequency-removed and newly kept variants.
+
+    Counts distinct variants, not carriers, so a few recurrent variants do not
+    dominate.  Split by study as well, because a study's tumour mix moves the
+    spectrum (smoking-related lung cancers are rich in C>A).
+    """
+    kept_today = arms["current"][0]
+    kept_no_pon = arms["no_pon"][0]
+    overall: dict[str, Counter[str]] = defaultdict(Counter)
+    per_study: dict[str, dict[str, Counter[str]]] = defaultdict(lambda: defaultdict(Counter))
+    for row in rows:
+        sub = substitution_class(row.ref, row.alt)
+        if sub is None:
+            continue
+        key = row_key(row)
+        if key in kept_today:
+            groups = ["kept_today"]
+        elif key not in kept_no_pon:
+            groups = ["removed_by_frequency"]
+        elif key in hotspots:
+            continue
+        else:
+            groups = [
+                "newly_kept_non_hotspot",
+                "newly_kept_non_hotspot_single_carrier" if carriers(row) == 1
+                else "newly_kept_non_hotspot_multi_carrier",
+            ]
+        for g in groups:
+            overall[g][sub] += 1
+        for study, count in zip(row.studies, row.study_variant_counts):
+            if count:
+                per_study[study][groups[0]][sub] += 1
+    order = (
+        "kept_today", "removed_by_frequency", "newly_kept_non_hotspot",
+        "newly_kept_non_hotspot_single_carrier", "newly_kept_non_hotspot_multi_carrier",
+    )
+    return {
+        "unit": "distinct SNVs, on the pyrimidine strand",
+        "overall": {g: _spectrum(overall[g]) for g in order},
+        "by_study": {
+            study: {g: _spectrum(groups[g]) for g in ("kept_today", "removed_by_frequency", "newly_kept_non_hotspot")}
+            for study, groups in sorted(per_study.items())
+        },
+    }
+
+
 # --- per-patient: VAF and per-patient variant counts --------------------------
 
 VAF_CLASSES = ("kept_today", "removed_by_frequency", "newly_kept_non_hotspot", "newly_kept_hotspot")
@@ -412,8 +494,15 @@ def per_patient_checks(
     rows: list[OutputRow],
     arms: dict[str, tuple[set[VariantKey], GermlineFilterStats]],
     hotspots: frozenset[VariantKey],
+    oc_data: dict[VariantKey, dict[str, float | None]],
 ) -> tuple[dict[str, Any], dict[VariantKey, list[float]], set[str]]:
     """VAF by variant class and per-patient-unit variant counts.
+
+    Newly kept non-hotspot VAFs are also split by population-AF bin and by
+    study, each study set beside its own kept-today and removed-by-frequency
+    baselines: tumour-only panels carry more germline than matched-normal
+    calls, so a germline peak should show in the higher AF bins of
+    tumour-only studies if rare germline is getting through.
 
     Returns the report section, the VAFs of newly kept variants (for the
     spot-check), and the set of patient IDs seen (for the redaction check).
@@ -446,6 +535,7 @@ def per_patient_checks(
         "ref": [k[2] for k in keys],
         "alt": [k[3] for k in keys],
         "vaf_class": vaf_class,
+        "af_bin": [af_label(oc_data.get(k)) for k in keys],
         "kept_current": pa.array([int(k in kept["current"]) for k in keys], pa.int32()),
         "kept_no_pon": pa.array([int(k in kept["no_pon"]) for k in keys], pa.int32()),
         "kept_pon_hotspot_rescue": pa.array([int(k in kept["pon_hotspot_rescue"]) for k in keys], pa.int32()),
@@ -460,25 +550,33 @@ def per_patient_checks(
     patient_ids = set(pc.unique(joined["patient"]).to_pylist())
 
     # Per-carrier VAF histogram for each class.
-    vaf_section: dict[str, Any] = {}
-    for cls in VAF_CLASSES:
-        sub = joined.filter(pc.equal(joined["vaf_class"], cls))
-        vafs = sub["vaf"]
-        n_with = len(vafs) - vafs.null_count
-        hist = {}
-        for i, (lo, hi) in enumerate(zip(VAF_EDGES, VAF_EDGES[1:])):
-            last = i == len(VAF_EDGES) - 2
-            mask = pc.and_(
-                pc.greater_equal(vafs, lo),
-                pc.less_equal(vafs, hi) if last else pc.less(vafs, hi),
-            )
-            hist[f"[{lo:g},{hi:g}{']' if last else ')'}"] = int(pc.sum(pc.cast(mask, pa.int64())).as_py() or 0)
-        germline_like = hist["[0.4,0.6)"] + hist["[0.9,1]"]
-        vaf_section[cls] = {
-            "carrier_rows": len(vafs),
-            "carrier_rows_with_vaf": n_with,
-            "histogram": hist,
-            "share_germline_like": round(germline_like / n_with, 4) if n_with else None,
+    vaf_section = {
+        cls: _vaf_summary(joined.filter(pc.equal(joined["vaf_class"], cls))["vaf"])
+        for cls in VAF_CLASSES
+    }
+
+    # Newly kept non-hotspot VAFs, split by population-AF bin and by study.
+    new_nh = joined.filter(pc.equal(joined["vaf_class"], "newly_kept_non_hotspot"))
+
+    def by_af_bin(tbl: Any, full: bool) -> dict[str, Any]:
+        present = set(tbl["af_bin"].to_pylist())
+        out = {}
+        for b in sorted(present, key=lambda x: AF_BIN_ORDER.index(x) if x in AF_BIN_ORDER else 99):
+            summary = _vaf_summary(tbl.filter(pc.equal(tbl["af_bin"], b))["vaf"])
+            out[b] = summary if full else _brief(summary)
+        return out
+
+    by_study: dict[str, Any] = {}
+    for study in sorted(pc.unique(joined["study"]).to_pylist()):
+        in_study = joined.filter(pc.equal(joined["study"], study))
+        sub = new_nh.filter(pc.equal(new_nh["study"], study))
+        by_study[study] = {
+            "kept_today": _brief(_vaf_summary(
+                in_study.filter(pc.equal(in_study["vaf_class"], "kept_today"))["vaf"])),
+            "removed_by_frequency": _brief(_vaf_summary(
+                in_study.filter(pc.equal(in_study["vaf_class"], "removed_by_frequency"))["vaf"])),
+            "newly_kept_non_hotspot": _vaf_summary(sub["vaf"]),
+            "newly_kept_non_hotspot_by_af_bin": by_af_bin(sub, full=False),
         }
 
     # Per-variant median VAF for newly kept variants (small set).
@@ -513,6 +611,8 @@ def per_patient_checks(
         "note": "A patient unit is (study, patient, OncoTree type). Units with no "
         "variants in the unfiltered per-patient table are not counted.",
         "vaf_by_class": vaf_section,
+        "newly_kept_non_hotspot_vaf_by_af_bin": by_af_bin(new_nh, full=True),
+        "vaf_by_study": by_study,
         "newly_kept_median_vaf_per_variant": {
             "variants_with_vaf": len(new_vafs),
             "histogram": dict(sorted(median_bins.items())),
@@ -520,6 +620,33 @@ def per_patient_checks(
         "variants_per_patient_unit": tmb,
     }
     return section, new_vafs, patient_ids
+
+
+def _vaf_summary(vafs: Any) -> dict[str, Any]:
+    """Histogram of a pyarrow VAF column, and its share near 0.5 or 1.0."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    n_with = len(vafs) - vafs.null_count
+    hist = {}
+    for i, (lo, hi) in enumerate(zip(VAF_EDGES, VAF_EDGES[1:])):
+        last = i == len(VAF_EDGES) - 2
+        mask = pc.and_(
+            pc.greater_equal(vafs, lo),
+            pc.less_equal(vafs, hi) if last else pc.less(vafs, hi),
+        )
+        hist[f"[{lo:g},{hi:g}{']' if last else ')'}"] = int(pc.sum(pc.cast(mask, pa.int64())).as_py() or 0)
+    germline_like = hist["[0.4,0.6)"] + hist["[0.9,1]"]
+    return {
+        "carrier_rows": len(vafs),
+        "carrier_rows_with_vaf": n_with,
+        "histogram": hist,
+        "share_germline_like": round(germline_like / n_with, 4) if n_with else None,
+    }
+
+
+def _brief(summary: dict[str, Any]) -> dict[str, Any]:
+    return {k: summary[k] for k in ("carrier_rows_with_vaf", "share_germline_like")}
 
 
 # --- spot-check --------------------------------------------------------------
@@ -718,7 +845,9 @@ def main(argv: list[str] | None = None) -> int:
         for arm, keys in newly.items()
     }
 
-    per_patient, new_vafs, patient_ids = per_patient_checks(args.per_patient, rows, arms, hotspots)
+    report["substitution_spectrum"] = substitution_spectra(rows, arms, hotspots)
+
+    per_patient, new_vafs, patient_ids = per_patient_checks(args.per_patient, rows, arms, hotspots, oc_data)
     report["per_patient"] = per_patient
 
     spot_rows: list[dict[str, Any]] = []
